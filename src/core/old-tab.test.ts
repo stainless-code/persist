@@ -663,6 +663,105 @@ describe("a tab that is older than what is saved", () => {
     expect(JSON.parse(memory.getItem("notes:2")!).version).toBe(1);
   });
 
+  it("looks again when it heard of a newer tab before the start was known", async () => {
+    for (const crossTab of [false, true]) {
+      memory.clear();
+      let answer = () => {};
+      const own = createStorage<Notes>(() => memory, jsonCodec())!;
+      let isFirst = true;
+      const { api, heard, source } = await open({
+        crossTab,
+        migrate: (state) => state as Notes,
+        storage: {
+          ...own,
+          peek: async (name) => {
+            const stamp = await own.getItem(name);
+            if (isFirst) {
+              isFirst = false;
+              await new Promise<void>((resolve) => (answer = resolve));
+            }
+            return stamp;
+          },
+        },
+      });
+      saveNewer();
+      tell();
+      answer();
+      await settle();
+      source.setState(() => ({ notes: ["old"] }));
+      await settle();
+      expect(heard).toEqual(["outdated"]);
+      expect(saved().version).toBe(2);
+      api.destroy();
+    }
+  });
+
+  it("stays `failed` when `onOutdated` changes the store during a load", async () => {
+    const { api, source } = await open({
+      onOutdated: () => source.setState(() => ({ notes: ["warned"] })),
+    });
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    await api.rehydrate();
+    expect(api.getSaveStatus()).toBe("failed");
+    expect(saved().version).toBe(2);
+  });
+
+  it("remembers the start, also when a storage changes its own object", async () => {
+    const entry = { state: { notes: ["a"] }, version: 2, timestamp: 1 };
+    const { heard } = await open({
+      onError: () => {},
+      storage: {
+        getItem: () => entry,
+        setItem: () => {},
+        removeItem: () => {},
+      },
+    });
+    entry.timestamp = 2;
+    page.look();
+    await settle();
+    expect(heard).toEqual(["outdated"]);
+  });
+
+  it("stops the retries of a write-back when an older one ends meanwhile", async () => {
+    memory.setItem("notes", '{"state":{"notes":["a"]},"version":0}');
+    let writes = 0;
+    let endFirst = () => {};
+    let retry = () => {};
+    const { api, heard } = await open({
+      skipHydration: true,
+      migrate: (state) => state as Notes,
+      retryWrite: async ({ state }) => {
+        await new Promise<void>((resolve) => (retry = resolve));
+        return state;
+      },
+      storage: {
+        ...createStorage<Notes>(() => memory, jsonCodec())!,
+        setItem: async (name, value) => {
+          writes++;
+          if (writes === 1)
+            return new Promise<void>((resolve) => (endFirst = resolve));
+          if (writes === 2) throw new Error("full");
+          memory.setItem(name, JSON.stringify(value));
+        },
+      },
+    });
+    void api.rehydrate();
+    await settle();
+    void api.rehydrate();
+    await settle();
+    expect(writes).toBe(2);
+    endFirst();
+    await settle();
+    saveNewer();
+    tell();
+    await settle();
+    retry();
+    await settle();
+    expect(heard).toEqual(["outdated"]);
+    expect(saved().version).toBe(2);
+  });
+
   it("doesn’t keep a store that nobody holds, and keeps one that is held", async () => {
     const refs: WeakRef<object>[] = [];
     for (let index = 0; index < 100; index++) {

@@ -1071,7 +1071,7 @@ export function persistSource<TState, TPersistedState = TState>(
   /** The latest question about the start. The answer to an older one doesn't count. */
   let latestQuestion: object | undefined;
   let isOutdated = false;
-  /** Something was heard while loading, so look again before the end. */
+  /** Something was heard while loading, or before the start was known: look again after. */
   let lookAgain = false;
   /** The end of a load: the result of `migrate` is written, maybe with `retryWrite`. */
   let isWritingBack = false;
@@ -1267,8 +1267,8 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** Saving never waits for this. It only finds out whether to stop. */
   const lookForNewer = () => {
-    // There is nothing to compare with before the first load, and a load looks itself.
-    lookAgain = !hasHydratedFlag && !isWritingBack;
+    // There is nothing to compare with before the start is known, and a load looks itself.
+    lookAgain = isAskingStart || (!hasHydratedFlag && !isWritingBack);
     if (isOutdated || !hasLoaded || lookAgain) return;
     const [version, start, known] = [hydrationVersion, era, accepted];
     const judge = (stamp: SavedStamp | null) => {
@@ -1399,7 +1399,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // persist-core-driven merge (`internalSetState`) — not a user write to recover.
       if (internalSetState) return;
       writeAfterLoad = true;
-      if (isLoading) setSaveStatus("saving");
+      if (isLoading && !isOutdated) setSaveStatus("saving");
       return;
     }
     scheduleWrite();
@@ -1591,8 +1591,14 @@ export function persistSource<TState, TPersistedState = TState>(
   // sits directly at an await boundary — no state mutation can slip between
   // an await and its guard.
   const rememberStart = (stored: SavedStamp | null | undefined) => {
+    // A copy, as a storage may hand out the object that it changes later.
+    const accept = (stamp: SavedStamp | null | undefined) => {
+      accepted = stamp
+        ? { version: stamp.version, timestamp: stamp.timestamp }
+        : undefined;
+    };
     hasLoaded = true;
-    accepted = stored ?? undefined;
+    accept(stored);
     if (stored || !storage?.peek) return;
     // Nothing usable, but there may be an entry that a schema rejects. Loading doesn't
     // wait for the answer, and until then nobody can say that something is newer.
@@ -1601,7 +1607,8 @@ export function persistSource<TState, TPersistedState = TState>(
     const answer = (stamp: SavedStamp | null) => {
       if (question !== latestQuestion) return;
       isAskingStart = false;
-      accepted = stamp ?? undefined;
+      accept(stamp);
+      if (lookAgain) lookForNewer();
     };
     try {
       const stamp = peek();
@@ -1651,7 +1658,7 @@ export function persistSource<TState, TPersistedState = TState>(
       const start = era;
       // A save that ends meanwhile doesn't count: this may read what was there before it.
       const isReload = hasLoaded;
-      lookAgain = false;
+      lookAgain = isAskingStart;
       // A tab that has loaded before looks first: `maxAge`, `buster` and the clean-up of
       // a codec would delete the newer data.
       let first = isReload ? peekSafely() : null;
@@ -1707,7 +1714,8 @@ export function persistSource<TState, TPersistedState = TState>(
         // finishes normally. Not throttled — the write-back is one-shot.
         isWritingBack = true;
         await writeSafe();
-        isWritingBack = false;
+        // A later load may be writing back by now.
+        if (currentVersion === hydrationVersion) isWritingBack = false;
       }
 
       if (currentVersion !== hydrationVersion) return;
