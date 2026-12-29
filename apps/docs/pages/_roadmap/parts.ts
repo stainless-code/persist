@@ -78,9 +78,10 @@ export const parts: Part[] = [
   {
     id: "drafts",
     name: "Drafts",
-    state: "idea",
+    state: "today",
     question: "What if someone closes a half-written form?",
-    text: "The text is there again, and your app can ask: go on, or start over? For React Hook Form and TanStack Form first.",
+    text: "The text is there when they come back, and gone once it was sent. With React Hook Form and TanStack Form.",
+    page: "/guides/drafts",
   },
   {
     id: "inspect",

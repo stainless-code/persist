@@ -1,0 +1,142 @@
+---
+title: Keep a half-written form
+seo:
+  title: Save form drafts with React Hook Form or TanStack Form
+description: Someone closes the tab in the middle of a form. When they come back, their text is there again. For React Hook Form and TanStack Form.
+sidebar:
+  label: Form drafts
+search:
+  boost: 2
+  keywords: ["draft", "form", "autosave", "persistForm", "react-hook-form", "TanStack Form", "unsaved changes", "restore"]
+related:
+  - /guides/save-less-often
+  - /guides/old-data
+---
+
+Someone writes half an application and closes the tab. With `persistForm`, the text is there when they come back. Your form library keeps the form, Persist only saves it.
+
+<Tabs>
+<Tab title="React Hook Form">
+
+```tsx
+import { persistForm } from "{{pkg}}/sources/react-hook-form";
+import { useEffect } from "react";
+import { useForm } from "react-hook-form";
+
+export function Application() {
+  const form = useForm({
+    defaultValues: { name: "", letter: "", password: "" },
+  });
+
+  useEffect(() => {
+    const draft = persistForm(form, {
+      name: "application",
+      fields: ["name", "letter"],
+    });
+    return draft.destroy;
+  }, [form]);
+
+  // … your form, as always
+}
+```
+
+</Tab>
+<Tab title="TanStack Form">
+
+```tsx
+import { persistForm } from "{{pkg}}/sources/tanstack-form";
+import { useForm } from "@tanstack/react-form";
+import { useEffect } from "react";
+
+export function Application() {
+  const form = useForm({
+    defaultValues: { name: "", letter: "", password: "" },
+  });
+
+  useEffect(() => {
+    const draft = persistForm(form, {
+      name: "application",
+      fields: ["name", "letter"],
+    });
+    return draft.destroy;
+  }, [form]);
+
+  // … your form, as always
+}
+```
+
+</Tab>
+</Tabs>
+
+You need React Hook Form 7.61 or newer, or TanStack Form 1.
+
+## Name what may be saved
+
+`fields` is required. Only these fields are saved, so a password never gets into the storage because somebody forgot about it. Leave out card numbers too, and files: a browser can't put them back.
+
+A field with parts, such as a list of jobs, is saved as a whole.
+
+## When a draft ends
+
+You don't have to delete anything. There is a draft only while the form differs from its default values:
+
+- **It was sent.** The draft is gone. If sending fails, it stays. For that, your submit function has to throw, or its promise has to reject.
+- **It was reset**, or every field is empty again.
+- **It is too old**, if you set [`maxAge`](/guides/old-data).
+
+What someone writes while the form is still being sent stays in the draft.
+
+## Offer to start over
+
+The text is back, and some people want an empty form. Show them a button when the form isn't at its defaults:
+
+<Tabs>
+<Tab title="React Hook Form">
+
+```tsx
+{form.formState.isDirty && (
+  <button type="button" onClick={() => form.reset()}>
+    Start over
+  </button>
+)}
+```
+
+</Tab>
+<Tab title="TanStack Form">
+
+```tsx
+<form.Subscribe selector={(state) => state.isDefaultValue}>
+  {(isEmpty) =>
+    !isEmpty && (
+      <button type="button" onClick={() => form.reset()}>
+        Start over
+      </button>
+    )
+  }
+</form.Subscribe>
+```
+
+</Tab>
+</Tabs>
+
+## One draft for each record
+
+If the form edits a record, put its id into the name, and into the list of the effect:
+
+```tsx
+useEffect(() => {
+  const draft = persistForm(form, {
+    name: `job:${job.id}`,
+    fields: ["title", "text"],
+  });
+  return draft.destroy;
+}, [form, job.id]);
+```
+
+When the form moves on to another record, the draft of the first one stays as it was.
+
+**Load the record first**, and show the form after that. If its default values arrive later, they replace what the draft put there.
+
+## The other options
+
+`persistForm` takes [the options](/reference/options) of every store, such as `storage`, `throttleMs` and `version`. The draft decides `partialize`, `merge` and `skipPersist` itself. With a storage that answers later, such as IndexedDB, what someone has already typed isn't replaced.

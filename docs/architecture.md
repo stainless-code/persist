@@ -36,6 +36,8 @@ Persistence is bound to a structural `PersistableSource` (`getState` / `setState
 | `@stainless-code/persist/sources/mobx`            | `adapters/sources/mobx`                     | `mobx`                                        |
 | `@stainless-code/persist/sources/pinia`           | `adapters/sources/pinia`                    | `pinia`                                       |
 | `@stainless-code/persist/sources/redux`           | `adapters/sources/redux`                    | `redux`                                       |
+| `@stainless-code/persist/sources/react-hook-form` | `adapters/sources/react-hook-form`          | `react-hook-form` (>=7.61, types only)        |
+| `@stainless-code/persist/sources/tanstack-form`   | `adapters/sources/tanstack-form`            | `@tanstack/form-core` (>=1)                   |
 | `@stainless-code/persist/frameworks/react`        | `adapters/frameworks/react`                 | `react`                                       |
 | `@stainless-code/persist/frameworks/preact`       | `adapters/frameworks/preact`                | `preact` (>=10.19)                            |
 | `@stainless-code/persist/frameworks/solid`        | `adapters/frameworks/solid`                 | `solid-js`                                    |
@@ -52,12 +54,12 @@ No barrel — importing a subpath is the dependency opt-in. Each subpath entry o
 
 `src/` splits at the dependency-direction boundary:
 
-- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter.
+- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter. `form.ts` holds what the two form adapters share: when a draft is worth saving, and when it is over. The `.` entry doesn't export it.
 - **`adapters/<seam>/`** — opt-in entries that own an optional peer and import only from `core/`:
   - `codecs/` — `StorageCodec` adapters (seroval, Standard Schema) + Standard Schema `PersistStorage` wraps
   - `backends/` — `StateStorage` adapters + wrappers (idb, async-storage, mmkv, secure-store, encrypted, compressed, node-fs)
   - `transport/` — `CrossTabEventTarget` adapters (crosstab — BroadcastChannel bridge)
-  - `sources/` — `PersistableSource` adapters (tanstack-store, zustand, jotai, valtio, mobx, pinia, redux). Shape-named, not library-named — same persistable shape → same name → same merge semantics; the subpath carries the library. Alias when importing two same-shape adapters into one module.
+  - `sources/` — `PersistableSource` adapters (tanstack-store, zustand, jotai, valtio, mobx, pinia, redux, react-hook-form, tanstack-form). Shape-named, not library-named — same persistable shape → same name → same merge semantics; the subpath carries the library. Alias when importing two same-shape adapters into one module.
   - `frameworks/` — `HydrationSignal` framework adapters (react, preact, solid, angular, vue, lit, alpine, svelte, svelte-store)
 
 A per-entry self-check test pins the invariant: every adapter's relative imports resolve into `core/` (no cross-adapter coupling). `dist/` mirrors `src/` (`dist/<seam>/<name>.mjs` via tsdown's record-form `entry` keyed by `<seam>/<name>`) — src folder → tsdown key → dist path → subpath, all 1:1.

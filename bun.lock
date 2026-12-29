@@ -13,6 +13,7 @@
         "@reduxjs/toolkit": "2.11.2",
         "@size-limit/preset-small-lib": "12.1.0",
         "@stainless-code/codemap": "0.17.0",
+        "@tanstack/form-core": "1.33.6",
         "@tanstack/intent": "0.3.5",
         "@tanstack/store": "0.11.0",
         "@testing-library/dom": "10.4.1",
@@ -40,6 +41,7 @@
         "publint": "0.3.21",
         "react": "19.2.7",
         "react-dom": "19.2.7",
+        "react-hook-form": "7.94.0",
         "react-native-mmkv": "4.3.2",
         "redux": "5.0.1",
         "seroval": "1.6.8",
@@ -60,6 +62,7 @@
       "peerDependencies": {
         "@angular/core": ">=17.0.0",
         "@react-native-async-storage/async-storage": ">=1.0.0",
+        "@tanstack/form-core": ">=1.0.0",
         "@tanstack/store": ">=0.10.0",
         "alpinejs": ">=3.0.0",
         "expo-secure-store": ">=12.0.0",
@@ -70,6 +73,7 @@
         "pinia": ">=2.0.0",
         "preact": ">=10.19.0",
         "react": "^18.0.0 || ^19.0.0",
+        "react-hook-form": ">=7.61.0",
         "react-native-mmkv": ">=4.0.0",
         "redux": ">=5.0.0",
         "seroval": ">=1.0.0",
@@ -82,6 +86,7 @@
       "optionalPeers": [
         "@angular/core",
         "@react-native-async-storage/async-storage",
+        "@tanstack/form-core",
         "@tanstack/store",
         "alpinejs",
         "expo-secure-store",
@@ -92,6 +97,7 @@
         "pinia",
         "preact",
         "react",
+        "react-hook-form",
         "react-native-mmkv",
         "redux",
         "seroval",
@@ -1104,7 +1110,13 @@
 
     "@takumi-rs/wasm": ["@takumi-rs/wasm@2.17.1", "", { "dependencies": { "@takumi-rs/helpers": "2.17.1" }, "peerDependencies": { "csstype": "*" }, "optionalPeers": ["csstype"] }, "sha512-f9gWUUO4afRBhvSRJVpRaqu4WthGYODtareygjgJJjzp6SCJnHLhFXx7AjuHh+kMjNfQyzCjCqpMeGXzIMJLjg=="],
 
+    "@tanstack/devtools-event-client": ["@tanstack/devtools-event-client@0.5.2", "", {}, "sha512-FKOQ6l5f8W7NtV2E+lrzI3cShSP4zYGTjypI1Zf1dQChD0txt6i7/qpdS3q05Fcfqff29VD/WNFPnVO6lvxX4g=="],
+
+    "@tanstack/form-core": ["@tanstack/form-core@1.33.6", "", { "dependencies": { "@tanstack/devtools-event-client": "^0.5.1", "@tanstack/pacer-lite": "^0.1.1", "@tanstack/store": "^0.11.0" } }, "sha512-kyJN+qYVIxv4dXatQzKkay++NwEDkwS2hmZe80lRGxs4i+AbWKAucbKPndYgwSczbEoZms2VRqNeR+WnM4jucg=="],
+
     "@tanstack/intent": ["@tanstack/intent@0.3.5", "", { "dependencies": { "cac": "^6.7.14", "jsonc-parser": "^3.3.1", "semver": "^7.8.4", "std-env": "^4.1.0", "yaml": "2.9.0" }, "bin": { "intent": "dist/cli.mjs" } }, "sha512-OVeyLejsN+LYGVNCJNhcCOlFkpqdkWG/ZB6mDDVOzfoLYDn/9uKaCmZkV6GsIkF0aKY7uu05RTJNibZ+uaZ1ig=="],
+
+    "@tanstack/pacer-lite": ["@tanstack/pacer-lite@0.1.1", "", {}, "sha512-y/xtNPNt/YeyoVxE/JCx+T7yjEzpezmbb+toK8DDD1P4m7Kzs5YR956+7OKexG3f8aXgC3rLZl7b1V+yNUSy5w=="],
 
     "@tanstack/store": ["@tanstack/store@0.11.0", "", {}, "sha512-WlzzCt3xi0G6pCAJu1U+2jiECwabETDpQDi3hfkFZvJii9AuZqEKbOiVarX1/bWhTNjU486yQtJCCasi/0q+Cw=="],
 
@@ -2511,6 +2523,8 @@
     "react-devtools-core": ["react-devtools-core@8.0.1", "", { "dependencies": { "shell-quote": "^1.11.0", "ws": "^7.5.11" } }, "sha512-JhdgABVy6Rj6I1xt6Yw0ORaYO/Ph6NjiP7+66BI3B6XrAXBsf7OnUbyCIJdVGjwhC0Z/8saPoYG52/6jOJnqXw=="],
 
     "react-dom": ["react-dom@19.2.7", "", { "dependencies": { "scheduler": "^0.27.0" }, "peerDependencies": { "react": "^19.2.7" } }, "sha512-t0BRVXvbiE/o20Hfw669rLbMCDWtYZLvmJigy2f0MxsXF+71pxhR3xOkspmsO8h3ZlNzyibAmtCa3l4lYKk6gQ=="],
+
+    "react-hook-form": ["react-hook-form@7.94.0", "", { "peerDependencies": { "@types/react": "*", "react": "^16.8.0 || ^17 || ^18 || ^19" }, "optionalPeers": ["@types/react"] }, "sha512-ebG11u+E3Lu652Gvm5aoX6UjUnbXttjXfdUWMPYnrw8qzEnYHvicgruSyX0ITOxhKABm6Mzaswbe568ZUzDvEA=="],
 
     "react-is": ["react-is@17.0.2", "", {}, "sha512-w2GsyukL62IJnlaff/nRegPQR94C/XXamvMWmSHRJ4y7Ts/4ocGRmTHvOs8PSE6pB3dWOrD/nueuU5sduBsQ4w=="],
 

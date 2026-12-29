@@ -20,6 +20,8 @@
     "src/adapters/sources/mobx.ts",
     "src/adapters/sources/pinia.ts",
     "src/adapters/sources/redux.ts",
+    "src/adapters/sources/react-hook-form.ts",
+    "src/adapters/sources/tanstack-form.ts",
     "src/adapters/frameworks/react.ts",
     "src/adapters/frameworks/preact.ts",
     "src/adapters/frameworks/solid.ts",
