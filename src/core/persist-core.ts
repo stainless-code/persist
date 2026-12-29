@@ -362,10 +362,12 @@ export interface InspectedStore {
   source: PersistableSource<any>;
   api: PersistApi<any, any>;
   /**
-   * The state before anything was loaded. `undefined` when nobody can say, because it
-   * changed in the same moment as the store was attached.
+   * The state before anything was loaded. Missing when nobody can say, because it changed
+   * in the same moment as the store was attached.
    */
   initial?: unknown;
+  /** Whether `merge` isn't the one of Persist, so nobody knows what it does. */
+  isOwnMerge?: () => boolean;
   /** The storage in use, or `undefined` when the browser has none. */
   getStorage: () => PersistStorage<any> | undefined;
   /** Write the state of now, also when the last write failed. */
@@ -1072,7 +1074,10 @@ function joinInspectHub(store: InspectedStore): Inspection {
 function inspect(
   source: PersistableSource<any>,
   api: PersistApi<any, any>,
-  rest?: Pick<InspectedStore, "getStorage" | "isOutdated" | "save">,
+  rest?: Pick<
+    InspectedStore,
+    "getStorage" | "isOutdated" | "isOwnMerge" | "save"
+  >,
 ): Inspection | undefined {
   try {
     if (
@@ -2212,6 +2217,7 @@ export function persistSource<TState, TPersistedState = TState>(
   inspection = inspect(source, api, {
     getStorage: () => storage,
     isOutdated: () => isOutdated,
+    isOwnMerge: () => options.merge !== shallowSpreadMerge,
     save() {
       known = undefined;
       if (hasHydratedFlag) writeSafe();
