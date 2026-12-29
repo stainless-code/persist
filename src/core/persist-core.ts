@@ -1391,11 +1391,11 @@ export function persistSource<TState, TPersistedState = TState>(
 
   const writeToStorage = (
     canRetry = true,
+    state = getPersistedSlice(),
   ): WriteResult | Promise<WriteResult> => {
-    const state = getPersistedSlice();
     const form = formOfState(() => state, known ?? NOTHING);
     if (known && !known.isOnItsWay && form === known.form) {
-      looking = look(canRetry);
+      looking = look(state, canRetry);
       return "unchanged";
     }
     known = undefined;
@@ -1422,21 +1422,31 @@ export function persistSource<TState, TPersistedState = TState>(
    * storage still has it is another question: the app may have deleted it, or another tab
    * may have saved. It asks at once, because an app that deletes the entry after this
    * change doesn't want it back. An answer that took its time is asked for again before a
-   * write, since another tab may have saved meanwhile. `destroy` doesn't stop it.
+   * write, since another tab may have saved meanwhile, or the app may have deleted it.
+   *
+   * `destroy` doesn't stop it. So it writes the state that it was started for, once, and
+   * never what the store has become since.
    */
-  const look = async (canRetry: boolean) => {
+  const look = async (state: TPersistedState, canRetry: boolean) => {
     const mine = known;
+    const generation = writeGeneration;
     const isToWrite = (entry: SavedStamp | null | undefined) =>
       mine !== undefined && mine === known && isMissing(mine, entry);
     try {
       const answer = peek();
-      if (!isToWrite(answer instanceof Promise ? await answer : answer)) return;
-      if (answer instanceof Promise && !isToWrite(await peek())) return;
+      const entry = answer instanceof Promise ? await answer : answer;
+      if (!isToWrite(entry)) return;
+      if (answer instanceof Promise) {
+        const again = await peek();
+        if (!isToWrite(again) || (entry && !again)) return;
+      }
     } catch {
       return; // The next change of anything looks again.
     }
+    // A store that changes in place may have changed this state too.
+    if (!mine || formOfState(() => state, mine) !== mine.form) return;
     known = undefined;
-    void writeSafe(canRetry);
+    void writeSafe(canRetry && generation === writeGeneration, state);
   };
 
   const isMissing = (
@@ -1547,7 +1557,10 @@ export function persistSource<TState, TPersistedState = TState>(
   // Route to `onError`, else the (dev-only) `console.error` fallback in
   // `reportError` — a failing write always leaves a signal in dev. Returns the
   // in-flight promise so the post-migrate write-back can await settlement.
-  const writeSafe = (canRetry = true): WriteResult | Promise<WriteResult> => {
+  const writeSafe = (
+    canRetry = true,
+    state?: TPersistedState,
+  ): WriteResult | Promise<WriteResult> => {
     if (isOutdated) {
       setSaveStatus("failed");
       return false;
@@ -1571,7 +1584,7 @@ export function persistSource<TState, TPersistedState = TState>(
       return end(false);
     };
     try {
-      const result = writeToStorage(canRetry);
+      const result = writeToStorage(canRetry, state);
       if (!(result instanceof Promise)) return end(result);
       writeOnItsWay = result.then(end, fail);
       setSaveStatus("saving");
