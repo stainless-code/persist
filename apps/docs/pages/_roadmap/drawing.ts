@@ -27,6 +27,8 @@ export interface Drawing {
   part: Part;
   x: number;
   body: string;
+  /** The whole ring with its round side, to point at. */
+  outline: string;
   /** From the ring before to the hole in the middle of this one. */
   axle: { path: string; isPencil: boolean };
   holes: Hole[];
@@ -76,6 +78,7 @@ const draw = (part: Part, order: number): Drawing => {
     part,
     x,
     body: `M${x} ${-radius}h${width}a${SIDE} ${radius} 0 0 1 0 ${2 * radius}h${-width}a${SIDE} ${radius} 0 0 0 0 ${-2 * radius}`,
+    outline: `M${x} ${-radius}h${width}a${SIDE} ${radius} 0 0 1 0 ${2 * radius}h${-width}a${SIDE} ${radius} 0 0 1 0 ${-2 * radius}`,
     axle: {
       path: `M${order === 0 ? -14 : x - GAP} -9H${x}a3 9 0 0 1 0 18H${order === 0 ? -14 : x - GAP}`,
       isPencil: part.state === "idea",

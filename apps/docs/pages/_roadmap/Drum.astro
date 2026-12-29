@@ -51,7 +51,7 @@ import { STATES } from "./parts.ts";
     }
   </g>
   {
-    drawings.map(({ part, x, body, axle, holes, letters }) => (
+    drawings.map(({ part, x, body, outline, axle, holes, letters }) => (
       <>
         <a
           aria-label={`${part.name}, ${STATES[part.state].label.toLowerCase()}: ${part.question}`}
@@ -59,7 +59,7 @@ import { STATES } from "./parts.ts";
           data-block={part.id}
           href={`#${part.id}`}
         >
-          <path class="target" d={body} />
+          <path class="target" d={outline} />
           <g class="lift">
             <path class="body" d={body} />
             {part.state !== "idea" && (
@@ -264,6 +264,12 @@ import { STATES } from "./parts.ts";
   /* A ring can only slide along its axle. */
   .lift {
     transition: transform 280ms cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+
+  /* What moves must not decide what you point at, or it slides away from the pointer
+     and back again. A chosen ring stays where it is. */
+  .ring:not([aria-pressed="true"]) .lift {
+    pointer-events: none;
   }
 
   .ring:is(:hover, :focus-visible, [aria-pressed="true"]) .lift {
