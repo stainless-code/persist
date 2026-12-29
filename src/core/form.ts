@@ -117,18 +117,17 @@ export function persistFormSource<
       Object.fromEntries(fields.map((field) => [field, values[field]])),
     ) as Draft;
 
-  const start = form.read();
-  let draft = pick(start.values);
+  let draft: Draft;
   /** The form where nobody has written. */
-  let base = start.defaults && pick(start.defaults);
+  let base: Draft | undefined;
   /** All of the form, since two records can be the same in what is saved. */
-  let record = copy(start.defaults);
-  let shown = copy(start.values);
+  let record: Partial<TValues> | undefined;
+  let shown: Partial<TValues>;
   /** Whether the draft came to be here, and not in the form before it was handed over. */
-  let isOwn = false;
+  let isOwn: boolean;
   /** The next record that the form shows, while the draft of the last one is unsent. */
   let next: { base: Draft; values: Draft } | undefined;
-  let sentCount = start.sent;
+  let sentCount: number;
   /** What is on its way, and what happened to the form since. */
   let sending:
     | { values: Draft; isChanged: boolean; wasReset: boolean }
@@ -138,12 +137,33 @@ export function persistFormSource<
   let late: Draft | undefined;
   /** A saved draft that came in before the form could be reached. */
   let waiting: unknown;
-  let isLoading = false;
+  let isLoading: boolean;
   /** Sent before the storage answered, so what it brings is over. */
-  let isOver = false;
+  let isOver: boolean;
   let isDetached = false;
+  /** From `switchTo` until the form is empty. What is in it now isn't for the old name. */
+  let isLeaving = false;
+  /** The end of a load that `switchTo` waits for. */
+  let lastLoad: Promise<unknown> | undefined;
   /** The fields that somebody changed while the storage was answering. */
   const changed = new Set<TField>();
+
+  /** Another one for each user. */
+  let visit: object;
+  /** Takes the form as it is now, and knows nothing of what was before. */
+  const begin = (): void => {
+    visit = {};
+    const { defaults, sent: count, values } = form.read();
+    draft = pick(values);
+    base = defaults && pick(defaults);
+    record = copy(defaults);
+    shown = copy(values);
+    sentCount = count;
+    next = sending = sent = late = waiting = undefined;
+    isOwn = isLoading = isOver = isLeaving = false;
+    changed.clear();
+  };
+  begin();
 
   const isUntouched = (values: Draft, field: TField, from = base): boolean =>
     isSame(values[field], from?.[field]) ||
@@ -173,8 +193,10 @@ export function persistFormSource<
   /** Not in the middle of what the form is telling. */
   const bringBack = (values: Draft): void => {
     isOwn = true;
+    const from = visit;
     queueMicrotask(() => {
-      if (!isDetached && !next) form.write(values as Partial<TValues>);
+      if (from === visit && !isLeaving && !isDetached && !next)
+        form.write(values as Partial<TValues>);
     });
   };
 
@@ -302,12 +324,12 @@ export function persistFormSource<
         if (isSame(loaded, draft)) return;
         isOwn = true;
         if (sending) late = { ...loaded };
-        if (sending || next || isDetached) draft = loaded;
+        if (sending || next || isLeaving || isDetached) draft = loaded;
         else form.write(loaded as Partial<TValues>);
       },
       subscribe: (listener) => ({
         unsubscribe: form.subscribe((snapshot) => {
-          if (!isDetached && follow(snapshot)) listener();
+          if (!isDetached && !isLeaving && follow(snapshot)) listener();
         }),
       }),
     },
@@ -380,6 +402,33 @@ export function persistFormSource<
 
   return {
     ...api,
+    switchTo: async (name, reset) => {
+      if (isDetached) return;
+      isLeaving = true;
+      // Written before the storage answered: it has to wait for the rest of the draft, or
+      // it would replace that. `flush` ends with `destroy` too.
+      if (isLoading && api.getSaveStatus() !== "saved") {
+        lastLoad ??= Promise.race([
+          api.flush(),
+          new Promise<void>((resolve) => {
+            const stop = api.onFinishHydration(() => {
+              stop();
+              resolve();
+            });
+          }),
+        ]).then(() => {
+          lastLoad = undefined;
+        });
+      }
+      await lastLoad;
+      await api.switchTo(name, () => {
+        try {
+          return reset();
+        } finally {
+          begin();
+        }
+      });
+    },
     destroy: () => {
       if (isDetached) return;
       isDetached = true;

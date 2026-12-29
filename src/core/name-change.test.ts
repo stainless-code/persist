@@ -1241,6 +1241,37 @@ describe("a save that goes on under a name that was left", () => {
     expect(saved("a")).toBeUndefined();
   });
 
+  it("doesn’t bring back on leaving what `clearStorage` removed during a load", async () => {
+    save("a", { notes: ["x"] });
+    const { api, type } = await open({ backend: slowReads(5) });
+    await api.flush();
+    void api.rehydrate();
+    type("typed");
+    void api.clearStorage();
+    api.setOptions({ name: "b" });
+    await settle(20);
+    expect(memory.getItem("a")).toBeNull();
+  });
+
+  it("still saves on leaving what was typed after that `clearStorage`", async () => {
+    const { api, type } = await open({
+      backend: slowReads(5),
+      throttleMs: 1000,
+    });
+    await api.flush();
+    void api.rehydrate();
+    type("cleared");
+    void api.clearStorage();
+    api.setOptions({ name: "b" });
+    await api.rehydrate();
+    type("typed");
+    // It waits for the timer, and then for this load.
+    void api.rehydrate();
+    api.setOptions({ name: "c" });
+    await settle(20);
+    expect(saved("b")?.notes).toContain("typed");
+  });
+
   it("isn’t taken for the next name by a `clearAll` right before it", async () => {
     save("a", { notes: ["by a"] });
     save("b", { notes: ["by b"] });
