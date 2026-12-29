@@ -608,6 +608,10 @@ it("follows a store to another name", async () => {
     ]),
   );
   expect(text(".top .name")).toEqual(["cart:ada"]);
+  // Also when another store takes the old name.
+  save({ count: 9 }, { name: "cart:guest" });
+  await see(() => expect(all(".row")).toHaveLength(3));
+  expect(text(".top .name")).toEqual(["cart:ada"]);
 });
 
 it("follows a store to the next user, and shows when emptying it failed", async () => {
@@ -641,7 +645,7 @@ it("shows a save for the last name under that name", async () => {
         () => ({
           getItem: (name) => localStorage.getItem(name),
           async setItem(name, value) {
-            if (isFull) throw new Error("full");
+            if (isFull && name === "cart:guest") throw new Error("full");
             localStorage.setItem(name, value);
           },
           removeItem: (name) => localStorage.removeItem(name),
@@ -656,7 +660,11 @@ it("shows a save for the last name under that name", async () => {
   );
   await vi.waitFor(() => expect(api.hasHydrated()).toBe(true));
   source.setState(() => ({ count: 2 }));
+  // It is tried again already when the next name comes, and saves something too.
+  await Promise.resolve();
   api.setOptions({ name: "cart:ada" });
+  source.setState(() => ({ count: 3 }));
+  await api.flush();
   isFull = false;
   const { log } = (globalThis as { [key: symbol]: any })[KEY];
   await vi.waitFor(() =>
