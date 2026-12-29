@@ -317,6 +317,25 @@ describe("another name", () => {
     expect(saved("a")).toMatchObject({ notes: ["x"], theme: "typed" });
   });
 
+  it("saves what a load has brought, also when the store throws after it", async () => {
+    save("a", { notes: ["x"] });
+    const source = createMockSource<Notes>({ notes: [] });
+    const { api } = await open({
+      source: {
+        ...source,
+        setState(updater) {
+          source.setState(updater);
+          throw new Error("no way");
+        },
+      },
+      backend: slowReads(5),
+    });
+    source.setState((all) => ({ ...all, theme: "typed" }));
+    api.onFinishHydration(() => api.setOptions({ name: "b" }));
+    await settle(30);
+    expect(saved("a")).toEqual({ notes: ["x"], theme: "typed" });
+  });
+
   it("saves what waited for a load when its end brings another name", async () => {
     for (const where of ["onFinishHydration", "onRehydrateStorage"]) {
       const { backend } = createSlow();
