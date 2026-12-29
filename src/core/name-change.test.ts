@@ -836,45 +836,55 @@ describe("a wrapper around the storage", () => {
 });
 
 describe("what has begun", () => {
-  it("is loaded with the options of its beginning, also when the name comes back with others", async () => {
-    save("a", { notes: ["x"] }, 1, Date.now() - 500);
-    for (const there of [{ name: "b" }, {}]) {
+  it("is loaded with the options of now, but those of the leaving in a place that was left", async () => {
+    for (const isLeft of [false, true]) {
+      save("a", { notes: ["x"] }, 1, Date.now() - 500);
       const { api, source } = await open({
         backend: createSlow().backend,
         maxAge: 60_000,
       });
-      api.setOptions(there);
-      api.setOptions({ name: "a", maxAge: 1 });
+      api.setOptions({ name: isLeft ? "b" : "a", maxAge: 1 });
       await settle(20);
-      expect(source.getState()).toEqual({ notes: ["x"] });
-      expect(saved("a")).toEqual({ notes: ["x"] });
+      expect(source.getState()).toEqual({ notes: isLeft ? ["x"] : [] });
+      expect(saved("a")).toEqual(isLeft ? { notes: ["x"] } : undefined);
     }
   });
 
-  it("isn’t migrated by a `version` that comes later", async () => {
-    save("a", { notes: ["x"] });
-    let migrated = 0;
-    const { api } = await open({ backend: createSlow().backend });
+  it("is migrated by a `version` that comes right after the start", async () => {
+    save("a", { list: ["apple"] });
+    const { api, source, type } = await open();
+    void api.rehydrate();
     api.setOptions({
-      migrate: (state) => (migrated++, state as Notes),
+      migrate: (state) => ({ notes: (state as { list: string[] }).list }),
+      version: 2,
+    });
+    await api.flush();
+    expect(source.getState().notes).toEqual(["apple"]);
+    type("pear");
+    expect(JSON.parse(memory.getItem("a")!)).toMatchObject({
+      state: { notes: ["apple", "pear"] },
+      version: 2,
+    });
+  });
+
+  it("is migrated again when the `version` changes meanwhile, and saved with that one", async () => {
+    save("a", { notes: ["x"] }, 0);
+    const { api, source } = await open({
+      migrate: async () => {
+        await settle(10);
+        return { notes: ["for version 1"] };
+      },
+    });
+    api.setOptions({
+      migrate: (_, from) => ({ notes: [`from ${from} for version 2`] }),
       version: 2,
     });
     await settle(20);
-    expect(migrated).toBe(0);
-    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
-  });
-
-  it("writes the result of `migrate` with its own version", async () => {
-    save("a", { notes: ["x"] }, 0);
-    const { api } = await open({
-      migrate: async (state) => {
-        await settle(10);
-        return state as Notes;
-      },
+    expect(source.getState().notes).toEqual(["from 0 for version 2"]);
+    expect(JSON.parse(memory.getItem("a")!)).toMatchObject({
+      state: { notes: ["from 0 for version 2"] },
+      version: 2,
     });
-    api.setOptions({ version: 2 });
-    await settle(20);
-    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
   });
 
   it("saves the state that was taken with its own version, and what waits with the one of then", async () => {
@@ -1391,6 +1401,31 @@ describe("a save that goes on under a name that was left", () => {
     api.setOptions({ name: "c" });
     await settle(20);
     expect(saved("b")?.notes).toContain("typed");
+  });
+
+  it("doesn’t come back after `clearAll` from a store that tells its changes later", async () => {
+    for (const isNext of [false, true]) {
+      memory.clear();
+      const source = createMockSource<Notes>({ notes: [] });
+      const registry = createPersistRegistry();
+      const { api, type } = await open({
+        registry,
+        source: {
+          ...source,
+          subscribe: (listener) =>
+            source.subscribe(() => queueMicrotask(listener)),
+        },
+      });
+      type("x");
+      await settle();
+      expect(saved("a")).toEqual({ notes: ["x"] });
+      type("bye");
+      const cleared = registry.clearAll();
+      if (isNext) api.setOptions({ name: "b" });
+      await cleared;
+      await settle();
+      expect(memory.getItem("a")).toBeNull();
+    }
   });
 
   it("isn’t taken for the next name by a `clearAll` right before it", async () => {

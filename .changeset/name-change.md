@@ -7,11 +7,12 @@
 Another name or storage with `setOptions` mixes up nothing any more:
 
 - A save that waits or is tried again is saved where it was made. Before, it went to the new name or storage, and the old one never got it.
-- A load ends where it began, with the options it began with. Before, a new `maxAge` or `migrate` could delete or change the old entry, or the old load an entry in the new storage.
+- A load ends where it began, with the options from before. Before, a new `maxAge` or `migrate` could delete or change the old entry, or the old load an entry in the new storage.
 - A save that has its state already keeps its `version`. Before, `retryWrite` could mark old data as new.
+- If the `version` changes while `migrate` runs, it runs again for the new one. Before, its old result was saved with the new number.
 - Going back to a name whose last save isn't through yet brings that state back, also with a storage that answers slowly.
 - A change that waited for a load isn't lost when `onFinishHydration` sets another name or loads again.
-- `clearStorage()` and `clearAll()` delete the entry they were called for, also when the name changes right after.
+- `clearStorage()` and `clearAll()` delete the entry they were called for, also when the name changes right after. With Valtio and Pinia, a change right before `clearStorage()` no longer brings the entry back. If your own store tells a change later, set `tellsLater`.
 - A tab that stopped because a newer version of your app has saved stays stopped, until its `version` changes. Before, another name or storage was enough, and it could save its old data over newer data.
 
 [What happens when the name changes](https://stainless-code.com/persist/concepts/load-and-save#another-name-or-storage)

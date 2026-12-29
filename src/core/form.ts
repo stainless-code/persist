@@ -3,7 +3,11 @@ import type {
   PersistOptions,
   PersistStorage,
 } from "./persist-core";
-import { createJSONStorage, persistSource } from "./persist-core";
+import {
+  createJSONStorage,
+  destroyedError,
+  persistSource,
+} from "./persist-core";
 
 /** What a form says about itself, whatever library made it. */
 export interface FormSnapshot<TValues> {
@@ -117,9 +121,24 @@ export function persistFormSource<
       Object.fromEntries(fields.map((field) => [field, values[field]])),
     ) as Draft;
 
+  /**
+   * What a load needs to know of the one who writes. After `switchTo`, the load of the
+   * last one can still be on its way, and ends with this.
+   */
+  interface Visit {
+    /** The form where nobody has written. */
+    base: Draft | undefined;
+    sent: Draft | undefined;
+    isLoading: boolean;
+    /** Sent before the storage answered, so what it brings is over. */
+    isOver: boolean;
+    /** The fields that somebody changed while the storage was answering. */
+    changed: Set<TField>;
+    /** What is about to be saved. */
+    draft?: Draft;
+  }
+  let visit: Visit;
   let draft: Draft;
-  /** The form where nobody has written. */
-  let base: Draft | undefined;
   /** All of the form, since two records can be the same in what is saved. */
   let record: Partial<TValues> | undefined;
   let shown: Partial<TValues>;
@@ -132,48 +151,51 @@ export function persistFormSource<
   let sending:
     | { values: Draft; isChanged: boolean; wasReset: boolean }
     | undefined;
-  let sent: Draft | undefined;
   /** A saved draft that came in while the form was on its way. */
   let late: Draft | undefined;
   /** A saved draft that came in before the form could be reached. */
   let waiting: unknown;
-  let isLoading: boolean;
-  /** Sent before the storage answered, so what it brings is over. */
-  let isOver: boolean;
   let isDetached = false;
   /** From `switchTo` until the form is empty. What is in it now isn't for the old name. */
   let isLeaving = false;
-  /** What there is for the old name is saved, or on its way. */
-  let hasLeft = false;
-  /** The end of a load that `switchTo` waits for. */
-  let lastLoad: Promise<unknown> | undefined;
-  /** The fields that somebody changed while the storage was answering. */
-  const changed = new Set<TField>();
 
   /** Takes the form as it is now, and knows nothing of what was before. */
   const begin = (): void => {
     const { defaults, sent: count, values } = form.read();
     draft = pick(values);
-    base = defaults && pick(defaults);
+    visit = {
+      base: defaults && pick(defaults),
+      changed: new Set(),
+      isLoading: false,
+      isOver: false,
+      sent: undefined,
+    };
     record = copy(defaults);
     shown = copy(values);
     sentCount = count;
-    next = sending = sent = late = waiting = undefined;
-    isOwn = isLoading = isOver = isLeaving = hasLeft = false;
-    changed.clear();
+    next = sending = late = waiting = undefined;
+    isOwn = isLeaving = false;
   };
   begin();
 
-  const isUntouched = (values: Draft, field: TField, from = base): boolean =>
+  const isUntouched = (
+    values: Draft,
+    field: TField,
+    from = visit.base,
+  ): boolean =>
     isSame(values[field], from?.[field]) ||
     (from?.[field] === undefined && isBlank(values[field]));
-  const isPristine = (values: Draft, from = base): boolean =>
+  const isPristine = (values: Draft, from = visit.base): boolean =>
     fields.every((field) => isUntouched(values, field, from));
-  const isWorthSaving = (values: Draft): boolean =>
-    !isPristine(values) && !isSame(values, sent);
+  const isWorthSaving = (values: Draft, { base, sent } = visit): boolean =>
+    !isPristine(values, base) && !isSame(values, sent);
 
   /** Takes from the saved draft what nobody has written over. */
-  const mergeSaved = (saved: unknown, values: Draft): Draft => {
+  const mergeSaved = (
+    saved: unknown,
+    values: Draft,
+    { base, changed, isOver } = visit,
+  ): Draft => {
     const merged = { ...values };
     if (isOver) return merged;
     for (const field of fields) {
@@ -181,7 +203,7 @@ export function persistFormSource<
       if (
         value !== undefined &&
         !changed.has(field) &&
-        isUntouched(values, field)
+        isUntouched(values, field, base)
       ) {
         merged[field] = value;
       }
@@ -225,9 +247,10 @@ export function persistFormSource<
     if (isReset || count !== sentCount) {
       sentCount = count;
       // With a change on the way, nobody can tell which text arrived. So it stays.
-      sent = last && isSent && !last.isChanged ? last.values : undefined;
+      visit.sent = last && isSent && !last.isChanged ? last.values : undefined;
     }
-    if (last && isSent && !last.isChanged && isLoading) isOver = true;
+    if (last && isSent && !last.isChanged && visit.isLoading)
+      visit.isOver = true;
     return last && (isSent ? "sent" : "failed");
   };
 
@@ -248,9 +271,9 @@ export function persistFormSource<
       next = { base: nextBase, values };
       return true;
     }
-    base = nextBase;
+    visit.base = nextBase;
     next = undefined;
-    if (isFresh) changed.clear();
+    if (isFresh) visit.changed.clear();
     return isFresh;
   };
 
@@ -258,8 +281,8 @@ export function persistFormSource<
   const follow = (snapshot: FormSnapshot<TValues>): boolean => {
     const values = pick(snapshot.values);
     if (!snapshot.defaults) return false;
-    if (!base) {
-      base = pick(snapshot.defaults);
+    if (!visit.base) {
+      visit.base = pick(snapshot.defaults);
       record = copy(snapshot.defaults);
       shown = copy(snapshot.values);
       draft = values;
@@ -276,13 +299,14 @@ export function persistFormSource<
     const isSameText = isSame(snapshot.values, shown);
     shown = copy(snapshot.values);
     const isAnew = followRecord(snapshot.defaults, values, isSameText);
-    if (isLoading && !isAnew) for (const field of written) changed.add(field);
+    if (visit.isLoading && !isAnew)
+      for (const field of written) visit.changed.add(field);
     const end = followSending(snapshot, values);
 
     if (next) {
-      const isDone = sent !== undefined && isSame(draft, sent);
+      const isDone = visit.sent !== undefined && isSame(draft, visit.sent);
       if (!isDone && isSame(values, next.values)) return false;
-      ({ base } = next);
+      visit.base = next.base;
       next = undefined;
       late = undefined;
       isOwn = !isPristine(values);
@@ -313,8 +337,48 @@ export function persistFormSource<
     );
   };
 
+  const optionsOf = (mine: Visit) => ({
+    // JSON has no `undefined`, and a cleared field would come back with its default.
+    partialize: (values: Draft) => {
+      mine.draft = values;
+      return Object.fromEntries(
+        fields.map((field) => [
+          field,
+          values[field] === undefined && mine.base?.[field] !== undefined
+            ? null
+            : values[field],
+        ]),
+      ) as Draft;
+    },
+    skipPersist: () => !isWorthSaving(mine.draft ?? draft, mine),
+    onRehydrateStorage: (values: Draft) => {
+      if (!mine.isLoading) {
+        mine.changed.clear();
+        mine.isOver = false;
+      }
+      mine.isLoading = true;
+      const done = options.onRehydrateStorage?.(values);
+      return (state?: Draft, error?: unknown) => {
+        mine.isLoading = false;
+        done?.(state, error);
+      };
+    },
+    merge: (saved: unknown, values: Draft) => {
+      const isNow = mine === visit;
+      if (!mine.base) {
+        if (isNow) waiting = saved;
+        return values;
+      }
+      // It started again on a form that already shows this draft.
+      if (isNow) isOwn ||= asText(saved) === asText(values);
+      return mergeSaved(saved, values, mine);
+    },
+  });
+
   const api = persistSource<Draft>(
     {
+      // The draft follows the form also when there is nothing to save.
+      tellsLater: false,
       getState: () => draft,
       setState: (updater) => {
         const loaded = updater(draft);
@@ -334,38 +398,7 @@ export function persistFormSource<
       ...options,
       storage,
       crossTab: false,
-      // JSON has no `undefined`, and a cleared field would come back with its default.
-      partialize: (values) =>
-        Object.fromEntries(
-          fields.map((field) => [
-            field,
-            values[field] === undefined && base?.[field] !== undefined
-              ? null
-              : values[field],
-          ]),
-        ) as Draft,
-      skipPersist: () => !isWorthSaving(draft),
-      onRehydrateStorage: (values) => {
-        if (!isLoading) {
-          changed.clear();
-          isOver = false;
-        }
-        isLoading = true;
-        const done = options.onRehydrateStorage?.(values);
-        return (...result) => {
-          isLoading = false;
-          done?.(...result);
-        };
-      },
-      merge: (saved, values) => {
-        if (!base) {
-          waiting = saved;
-          return values;
-        }
-        // It started again on a form that already shows this draft.
-        isOwn ||= asText(saved) === asText(values);
-        return mergeSaved(saved, values);
-      },
+      ...optionsOf(visit!),
     },
   );
 
@@ -400,46 +433,32 @@ export function persistFormSource<
   return {
     ...api,
     switchTo: async (name, reset) => {
-      if (isDetached) return;
-      isLeaving = true;
-      // Written before the storage answered: it has to wait for the rest of the draft, or
-      // it would replace that. `flush` ends with `destroy` too.
-      if (isLoading && api.getSaveStatus() !== "saved") {
-        lastLoad ??= Promise.race([
-          api.flush(),
-          new Promise<void>((resolve) => {
-            const stop = api.onFinishHydration(() => {
-              stop();
-              resolve();
-            });
-          }),
-        ]).then(() => {
-          lastLoad = undefined;
-        });
-      }
-      await lastLoad;
-      if (isDetached) return;
-      hasLeft = true;
-      await api.switchTo(name, () => {
+      if (isDetached) throw destroyedError();
+      // What is saved for the last one is what was there at this moment.
+      const switching = api.switchTo(name, () => {
         try {
           return reset();
         } finally {
           begin();
+          api.setOptions(optionsOf(visit));
         }
       });
+      isLeaving = true;
+      await switching;
     },
     destroy: () => {
       if (isDetached) return;
       isDetached = true;
       const isOnItsWay = sending !== undefined && !sending.isChanged;
       // Written before the storage answered: it has to wait for the rest of the draft, or
-      // it would replace that.
-      const hasMore = !hasLeft && isLoading && (changed.size > 0 || isOver);
+      // it would replace that. In the middle of a switch, that is under way already.
+      const { changed, isLoading, isOver } = visit;
+      const hasMore = !isLeaving && isLoading && (changed.size > 0 || isOver);
       if (!isOnItsWay && !hasMore) {
         api.destroy();
         return;
       }
-      const isWritten = hasLeft
+      const isWritten = isLeaving
         ? Promise.resolve(api.destroy())
         : api.flush().then(api.destroy);
       if (!isOnItsWay) return;

@@ -338,6 +338,7 @@ describe("switchTo", () => {
       const all = await open({
         source: {
           ...source,
+          tellsLater: true,
           subscribe: (listener) =>
             source.subscribe(() => queueMicrotask(listener)),
         },
@@ -359,6 +360,7 @@ describe("switchTo", () => {
     const all = await open({
       source: {
         ...source,
+        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -542,6 +544,7 @@ describe("switchTo", () => {
       },
       source: {
         ...source,
+        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -584,7 +587,9 @@ describe("switchTo", () => {
       all.type("by a");
       if (how !== "clearAll") {
         void all.api[how]();
-        await all.api.switchTo("b", emptyOf(all));
+        const switched = all.api.switchTo("b", emptyOf(all));
+        if (how === "destroy") expect(switched).rejects.toThrow("destroy");
+        await switched.catch(() => {});
       } else {
         void all.api.switchTo("b", emptyOf(all));
         await settle(1);
@@ -596,7 +601,7 @@ describe("switchTo", () => {
     }
   });
 
-  it("writes nothing after a `merge` that destroys the store", async () => {
+  it("still saves it when the store is destroyed meanwhile, but only once", async () => {
     save("a", { theme: "dark" });
     const all = await open({
       backend: slowReads(5),
@@ -607,8 +612,8 @@ describe("switchTo", () => {
     });
     all.type("by a");
     await all.api.switchTo("b", emptyOf(all));
-    await settle(10);
-    expect(saved("a") as unknown).toEqual({ theme: "dark" });
+    await settle(20);
+    expect(saved("a")).toEqual({ theme: "dark", notes: ["by a"] });
   });
 
   it("can be the first load, and says nothing of what was typed for nobody", async () => {
@@ -627,8 +632,10 @@ describe("switchTo", () => {
     all.type("by a");
     const late = all.api.switchTo("b", emptyOf(all));
     all.api.destroy();
-    await late;
-    await all.api.switchTo("c", emptyOf(all));
+    // The store wasn't emptied, and whoever goes on has to know that.
+    expect(late).rejects.toThrow("`destroy`");
+    expect(all.api.switchTo("c", emptyOf(all))).rejects.toThrow("`destroy`");
+    await settle();
     expect(all.source.getState()).toEqual({ notes: ["by a"] });
     expect(all.api.getOptions().name).toBe("a");
     expect(saved("a")).toEqual({ notes: ["by a"] });
@@ -682,7 +689,9 @@ describe("switchTo", () => {
       all.type("by a");
       if (listen === "state") all.source.subscribe(() => all.api.destroy());
       else all.api.onSaveStatus(() => all.api.destroy());
-      await all.api.switchTo("b", emptyOf(all));
+      const switched = all.api.switchTo("b", emptyOf(all));
+      if (listen === "state") await switched;
+      else expect(switched).rejects.toThrow("`destroy`");
       await settle(20);
       expect(all.source.getState().notes).not.toContain("old b");
       expect(saved("a")).toEqual({ notes: ["by a"] });
@@ -697,13 +706,15 @@ describe("switchTo", () => {
       backend: full((name) => name === "a"),
       source: {
         ...source,
+        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
     });
     await settle();
     all.type("by a");
-    await all.api.switchTo("b", emptyOf(all));
+    expect(all.api.switchTo("b", emptyOf(all))).rejects.toThrow("`destroy`");
+    await settle();
     expect(source.state).toEqual({ notes: ["by a"] });
     expect(all.api.getOptions().name).toBe("a");
   });
@@ -767,6 +778,7 @@ describe("switchTo", () => {
       // The change by `reset` is told only when the load has failed already.
       source: {
         ...source,
+        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -886,21 +898,29 @@ describe("`switchTo` without a storage", () => {
         errors.push(`${name}: ${(error as Error).message}`),
     });
     errors.length = 0;
+    const heard: string[] = [];
     let isLost = true;
     const first = api.switchTo("b", () => (isLost = false));
     await Promise.all([first, api.switchTo("c", emptyOf({ source }))]);
     expect(isLost).toBe(true);
     expect(source.state).toEqual({ notes: [] });
     expect(api.getOptions().name).toBe("c");
+    api.onHydrate(() => heard.push(`start ${api.hasHydrated()}`));
+    api.onFinishHydration(() => heard.push(`end ${api.hasHydrated()}`));
     const failed = api.switchTo("d", () => {
       throw new Error("no way");
     });
     expect(failed).rejects.toThrow("no way");
     await failed.catch(() => {});
     expect(errors).toEqual(["d: no way"]);
+    // As with a storage: the state is still the one of the last user.
+    expect(api.hasHydrated()).toBe(false);
+    await api.switchTo("d", emptyOf({ source }));
+    expect(heard).toEqual(["start false", "start false", "end true"]);
     source.setState(() => ({ notes: ["by d"] }));
     api.destroy();
-    await api.switchTo("e", emptyOf({ source }));
+    expect(api.switchTo("e", emptyOf({ source }))).rejects.toThrow("`destroy`");
+    await settle();
     expect(source.state).toEqual({ notes: ["by d"] });
   });
 });

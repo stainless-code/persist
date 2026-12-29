@@ -433,7 +433,7 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     form.set("name", "Ada");
     const late = other.switchTo("b", () => form.reset(structuredClone(EMPTY)));
     other.destroy();
-    await late;
+    expect(late).rejects.toThrow("`destroy`");
     await later(20);
     expect(saved("again")).toMatchObject({ name: "Ada", letter: "Dear" });
     expect(form.values().name).toBe("Ada");
@@ -484,7 +484,8 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
       if (isLate) draft.destroy();
       const switched = draft.switchTo("b", reset);
       draft.destroy();
-      await switched;
+      expect(switched).rejects.toThrow("`destroy`");
+      await switched.catch(() => {});
       expect(form.values().name).toBe("Ada");
       form.set("letter", "after");
       await later();
@@ -511,7 +512,7 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
       const isLate = draft.getOptions().name === "b";
       draft.destroy();
       const before = form.values().name;
-      await switched;
+      await switched.catch(() => {});
       await later();
       if (!isLate) expect(before).toBe("Ada");
       expect(form.values().name).toBe(before);
