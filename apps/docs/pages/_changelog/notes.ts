@@ -16,6 +16,7 @@ export const NOTES: Readonly<Record<string, Note>> = {
       "The new package `@stainless-code/persist-devtools` answers one question first: will it survive a reload?",
       "Try what your app does when the storage is full or blocked.",
       "Every store shows up by itself, in development only.",
+      "A tab that is still open after a release doesn't overwrite what the newer version of your app has saved.",
     ],
   },
   "0.6.0": {

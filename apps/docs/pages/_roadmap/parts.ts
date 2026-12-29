@@ -97,6 +97,7 @@ export const parts: Part[] = [
     state: "made",
     question: "What if an old tab is still open?",
     text: "It can’t overwrite what a newer version of your app has saved. It stops, and you can ask for a reload.",
+    work: 89,
   },
   {
     id: "wake-up",
