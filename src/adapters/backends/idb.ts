@@ -123,7 +123,7 @@ const runOnDefault: Run = (call) => {
     (error) => {
       // Never worked: the browser refuses to open it, as some do in private mode.
       if (!hasWorked || !isLost(error)) throw error;
-      replacement ??= connect("keyval-store", "keyval");
+      replacement ??= sharedConnection(["keyval-store", "keyval"]);
       return call(replacement(turn));
     },
   );

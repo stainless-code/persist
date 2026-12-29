@@ -440,6 +440,23 @@ describe.each([
 });
 
 describe("a database given by its names", () => {
+  it("keeps one connection and one order with the default store after a loss", async () => {
+    const { idbStateStorage } = await pageLoad();
+    const byDefault = idbStateStorage();
+    const byNames = idbStateStorage(["keyval-store", "keyval"]);
+    await byDefault.setItem("k", "0");
+    await byNames.setItem("k", "0");
+    loseConnections();
+    const opened = spyOn(indexedDB, "open");
+    await Promise.all([
+      byDefault.setItem("k", "1 older"),
+      byNames.setItem("k", "2 newer"),
+    ]);
+    expect(await byNames.getItem("k")).toBe("2 newer");
+    expect(opened).toHaveBeenCalledTimes(1);
+    opened.mockRestore();
+  });
+
   it("reports a missing object store, and doesn't open it every time", async () => {
     const database = newDatabase();
     await createStore(database, "other")("readonly", () => null);
@@ -498,13 +515,16 @@ it("creates a storage without touching IndexedDB, for a server", async () => {
 });
 
 describe("a function as `store` is the app's own", () => {
+  /** The error of a lost connection, the only one that Persist acts on. */
+  const locked = new DOMException("Vault is locked", "InvalidStateError");
+
   /** Encrypts and adds a prefix, and can be locked. */
   function vault(database: string) {
     const plain = createStore(database, "s");
     const state = { locked: false, calls: 0 };
     const store: idbKeyval.UseStore = async (mode, callback) => {
       state.calls++;
-      if (state.locked) throw new Error("Vault is locked");
+      if (state.locked) throw locked;
       return plain(mode, (objectStore) =>
         callback({
           transaction: objectStore.transaction,
@@ -523,9 +543,7 @@ describe("a function as `store` is the app's own", () => {
     const storage = idbStateStorage(store);
     await storage.setItem("k", "secret");
     state.locked = true;
-    expect(await outcome(() => storage.setItem("k", "secret 2"))).toEqual(
-      new Error("Vault is locked"),
-    );
+    expect(await outcome(() => storage.setItem("k", "secret 2"))).toBe(locked);
     expect(await get("k", createStore(database, "s"))).toBeUndefined();
     expect(state.calls).toBe(2);
   });
