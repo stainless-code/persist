@@ -231,6 +231,29 @@ describe("switchTo", () => {
     expect(saved("a")).toBeUndefined();
   });
 
+  it("writes nothing after a change of something that isn’t saved", async () => {
+    let writes = 0;
+    const all = await open({
+      backend: {
+        ...full(() => false),
+        setItem(name, raw) {
+          writes++;
+          memory.setItem(name, raw);
+        },
+      },
+      partialize: ({ notes }) => ({ notes }),
+    });
+    all.type("by a");
+    all.source.setState((state) => ({ ...state, secret: "token" }));
+    expect(writes).toBe(1);
+    await all.api.switchTo("b", emptyOf(all));
+    all.source.setState((state) => ({ ...state, secret: "token of b" }));
+    await all.api.switchTo("a", emptyOf(all));
+    expect(all.source.getState()).toEqual({ notes: ["by a"] });
+    // Only the start of the next user, with the first change of anything.
+    expect(writes).toBe(2);
+  });
+
   it("tries a save that has failed once more, as the state goes", async () => {
     let isFull = true;
     const all = await open({ backend: full(() => isFull) });

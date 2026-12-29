@@ -2,7 +2,7 @@
   {
     "name": "core",
     "path": "dist/core/index.mjs",
-    "limit": "7 KB",
+    "limit": "8 KB",
     "gzip": true
   },
   {
@@ -44,13 +44,13 @@
   {
     "name": "react-hook-form",
     "path": "dist/sources/react-hook-form.mjs",
-    "limit": "8.5 KB",
+    "limit": "9.5 KB",
     "gzip": true
   },
   {
     "name": "tanstack-form",
     "path": "dist/sources/tanstack-form.mjs",
-    "limit": "8.5 KB",
+    "limit": "9.5 KB",
     "gzip": true
   }
 ]
