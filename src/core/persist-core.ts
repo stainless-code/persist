@@ -2884,12 +2884,14 @@ export function persistSource<TState, TPersistedState = TState>(
     isLoading = true;
     enterPlace({ ...options, name }, storage!, true);
     const before = source.getState();
+    // Some stores make a new object each time, and this says nothing then.
+    const isStable = before === source.getState();
     internalSetState = true;
     try {
       makeMove({ by: neighbour, kind: "reset", store }, () =>
         changeStore(() => {
           runReset(reset);
-          if (isBroughtBack?.())
+          if (isBroughtBack?.() && !(isStable && source.getState() !== before))
             throw new Error(
               `[persistStore] \`reset\` left the state of the last user in the store. '${name}' isn't loaded.`,
             );
