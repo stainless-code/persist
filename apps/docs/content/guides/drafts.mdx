@@ -119,9 +119,15 @@ The text is back, and some people want an empty form. Show them a button when th
 </Tab>
 </Tabs>
 
+With a storage that answers later, such as IndexedDB, show the button only once `draft.hasHydrated()` is `true`. A reset before that can't know about a draft that is still on its way, and its text would come in after it.
+
 ## One draft for each record
 
-If the form edits a record, put its id into the name, and into the list of the effect:
+If the form edits a record, put its id into the name, and into the list of the effect. And give the component a `key`, so that each record gets a form of its own:
+
+```tsx
+<JobForm key={job.id} job={job} />
+```
 
 ```tsx
 useEffect(() => {
@@ -133,7 +139,9 @@ useEffect(() => {
 }, [form, job.id]);
 ```
 
-When the form moves on to another record, the draft of the first one stays as it was. Give the record to the form as its default values, not with `setValue`: a draft is what differs from them.
+Without the `key`, one form goes from record to record, and what is typed in the first can still be there in the second. If you do that, reset the form to the next record in an effect before this one.
+
+**Give the record to the form as its default values**, not with `setValue`: a draft is what differs from them. Give every field a default value, also a list box.
 
 ## If your app saves by itself
 

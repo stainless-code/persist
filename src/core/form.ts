@@ -8,13 +8,18 @@ import { persistSource } from "./persist-core";
 /** What a form says about itself, whatever library made it. */
 export interface FormSnapshot<TValues> {
   values: Partial<TValues>;
-  defaults: Partial<TValues>;
+  /** Unknown as long as the form can't be reached. Nothing is saved until then. */
+  defaults: Partial<TValues> | undefined;
   isSubmitting: boolean;
   /** Changes with each time it was sent well. 0 when the last time failed, or after a reset. */
   sent: number;
+  /** Nobody has tried to send it since it was made or reset. */
+  isNew: boolean;
 }
 
 export interface FormSource<TValues> {
+  /** Whether it still tells how a send ended when the form was reset meanwhile. */
+  tellsAfterReset: boolean;
   read: () => FormSnapshot<TValues>;
   /** Puts back what was saved. It has to call the listener of `subscribe`. */
   write: (values: Partial<TValues>) => void;
@@ -101,62 +106,92 @@ export function persistFormSource<
     copy(
       Object.fromEntries(fields.map((field) => [field, values[field]])),
     ) as Draft;
-  /** A list box without a default value starts with its first entry. */
-  const basesOf = ({ defaults, values }: FormSnapshot<TValues>): Draft =>
-    pick(
-      Object.fromEntries(
-        fields.map((field) => [
-          field,
-          defaults[field] ??
-            (isBlank(values[field]) ? undefined : values[field]),
-        ]),
-      ) as Partial<TValues>,
-    );
 
   const start = form.read();
   let draft = pick(start.values);
   /** The form where nobody has written. */
-  let base = basesOf(start);
+  let base = start.defaults && pick(start.defaults);
   /** All of the form, since two records can be the same in what is saved. */
   let record = copy(start.defaults);
   let shown = copy(start.values);
+  /** Whether the draft came to be here, and not in the form before it was handed over. */
+  let isOwn = false;
+  /** The next record that the form shows, while the draft of the last one is unsent. */
+  let next: { base: Draft; values: Draft } | undefined;
   let sentCount = start.sent;
-  /** What is on its way, and whether it was changed since. */
-  let sending: { values: Draft; isChanged: boolean } | undefined;
+  /** What is on its way, and what happened to the form since. */
+  let sending:
+    | { values: Draft; isChanged: boolean; wasReset: boolean }
+    | undefined;
   let sent: Draft | undefined;
-  /** What the form shows after it moved on from an unsent draft. */
-  let elsewhere: Draft | undefined;
   /** A saved draft that came in while the form was on its way. */
   let late: Draft | undefined;
+  /** A saved draft that came in before the form could be reached. */
+  let waiting: unknown;
   let isLoading = false;
   /** Sent before the storage answered, so what it brings is over. */
   let isOver = false;
-  let isEnding = false;
   let isDetached = false;
   /** The fields that somebody changed while the storage was answering. */
   const changed = new Set<TField>();
 
-  const isUntouched = (values: Draft, field: TField): boolean =>
-    isSame(values[field], base[field]) ||
-    (base[field] === undefined && isBlank(values[field]));
+  const isUntouched = (values: Draft, field: TField, from = base): boolean =>
+    isSame(values[field], from?.[field]) ||
+    (from?.[field] === undefined && isBlank(values[field]));
+  const isPristine = (values: Draft, from = base): boolean =>
+    fields.every((field) => isUntouched(values, field, from));
   const isWorthSaving = (values: Draft): boolean =>
-    !fields.every((field) => isUntouched(values, field)) &&
-    !isSame(values, sent);
+    !isPristine(values) && !isSame(values, sent);
+
+  /** Takes from the saved draft what nobody has written over. */
+  const mergeSaved = (saved: unknown, values: Draft): Draft => {
+    const merged = { ...values };
+    if (isOver) return merged;
+    for (const field of fields) {
+      const value = (saved as Partial<Draft> | null)?.[field];
+      if (
+        value !== undefined &&
+        !changed.has(field) &&
+        isUntouched(values, field)
+      ) {
+        merged[field] = value;
+      }
+    }
+    return merged;
+  };
+
+  /** Not in the middle of what the form is telling. */
+  const bringBack = (values: Draft): void => {
+    isOwn = true;
+    queueMicrotask(() => {
+      if (!isDetached && !next) form.write(values as Partial<TValues>);
+    });
+  };
 
   /** Returns how a send ended, if one did. */
   const followSending = (
-    { isSubmitting, sent: count }: FormSnapshot<TValues>,
+    { isNew, isSubmitting, sent: count }: FormSnapshot<TValues>,
     values: Draft,
   ): "sent" | "failed" | undefined => {
     if (isSubmitting) {
-      sending ??= { values, isChanged: false };
-      sending.isChanged ||= !isSame(values, sending.values);
+      if (!sending || sending.wasReset) {
+        sending = { values, isChanged: false, wasReset: false };
+      }
+      sending.isChanged ||= !next && !isSame(values, sending.values);
       return undefined;
     }
     const last = sending;
+    const isReset = last !== undefined && isNew && count === 0;
+    if (isReset && form.tellsAfterReset) {
+      last.wasReset = true;
+      sentCount = 0;
+      return undefined;
+    }
     sending = undefined;
-    const isSent = count > 0 && count !== sentCount && last !== undefined;
-    if (count !== sentCount) {
+    // Without an answer to come, only the app can know. It resets when it has the text.
+    const isSent =
+      isReset || (count > 0 && count !== sentCount && last !== undefined);
+    if (isReset || count !== sentCount) {
       sentCount = count;
       // With a change on the way, nobody can tell which text arrived. So it stays.
       sent = isSent && !last.isChanged ? last.values : undefined;
@@ -165,89 +200,114 @@ export function persistFormSource<
     return last && (isSent ? "sent" : "failed");
   };
 
-  /** Whether the form shows another record now, or the same one with other defaults. */
-  const followRecord = (next: FormSnapshot<TValues>): boolean => {
-    if (isSame(next.defaults, record)) return false;
-    record = copy(next.defaults);
-    return true;
+  /**
+   * The form has other default values: those of the next record, or newer ones of this.
+   * Returns whether it starts anew with them.
+   */
+  const followRecord = (
+    defaults: Partial<TValues>,
+    values: Draft,
+    isSameText: boolean,
+  ): boolean => {
+    if (isSame(defaults, record)) return false;
+    record = copy(defaults);
+    const nextBase = pick(defaults);
+    const isFresh = isPristine(values, nextBase);
+    if (isFresh && !isSameText && isOwn && isWorthSaving(draft)) {
+      next = { base: nextBase, values };
+      return true;
+    }
+    base = nextBase;
+    next = undefined;
+    if (isFresh) changed.clear();
+    return isFresh;
   };
 
   /** Returns whether there is something to save or to forget. */
-  const follow = (next: FormSnapshot<TValues>): boolean => {
-    const values = pick(next.values);
-    const isSending = next.isSubmitting || sending !== undefined;
-    const isSameText = isSame(next.values, shown);
-    const before = pick(shown);
-    shown = copy(next.values);
-    const end = followSending(next, values);
-
-    const isOther = followRecord(next);
-    if (isOther && !isSending && !isSameText && isWorthSaving(draft)) {
-      // The draft stays as it was, until somebody writes again.
-      elsewhere = values;
+  const follow = (snapshot: FormSnapshot<TValues>): boolean => {
+    const values = pick(snapshot.values);
+    if (!snapshot.defaults) return false;
+    if (!base) {
+      base = pick(snapshot.defaults);
+      record = copy(snapshot.defaults);
+      shown = copy(snapshot.values);
+      draft = values;
+      const merged = mergeSaved(waiting, values);
+      if (!isSame(merged, values)) bringBack(merged);
+      return false;
     }
-    if (elsewhere && isSame(values, elsewhere)) return false;
-    elsewhere = undefined;
 
+    const last = { draft, isWorthSaving: isWorthSaving(draft) };
+    const before = pick(shown);
     const written = fields.filter(
       (field) => !isSame(values[field], before[field]),
     );
-    if (isOther) {
-      base = basesOf(next);
-      changed.clear();
-    } else if (isLoading) {
-      for (const field of written) changed.add(field);
-    }
+    const isSameText = isSame(snapshot.values, shown);
+    shown = copy(snapshot.values);
+    const isAnew = followRecord(snapshot.defaults, values, isSameText);
+    if (isLoading && !isAnew) for (const field of written) changed.add(field);
+    const end = followSending(snapshot, values);
 
-    if (late) {
-      for (const field of written) late[field] = values[field];
-      if (end === undefined || end === "failed") {
-        draft = late;
-        if (end === "failed") bringBack();
+    if (next) {
+      const isDone = sent !== undefined && isSame(draft, sent);
+      if (!isDone && isSame(values, next.values)) return false;
+      ({ base } = next);
+      next = undefined;
+      late = undefined;
+      isOwn = !isPristine(values);
+      if (isDone) {
+        draft = values;
         return true;
       }
-      late = undefined;
     }
-    draft = values;
-    return true;
-  };
-
-  /** Not in the middle of what the form is telling. */
-  const bringBack = (): void => {
-    queueMicrotask(() => {
-      const values = late;
-      late = undefined;
-      if (values && !isDetached && !isEnding && !elsewhere) {
-        form.write(values as Partial<TValues>);
+    if (late && end !== "sent") {
+      for (const field of written) late[field] = values[field];
+      draft = late;
+      if (end === "failed") {
+        bringBack(late);
+        late = undefined;
       }
-    });
+      return true;
+    }
+    late = undefined;
+    // What was in the form before it was handed over isn't a draft yet.
+    if (!isOwn && (isAnew || written.length === 0)) {
+      draft = values;
+      return false;
+    }
+    isOwn = true;
+    draft = values;
+    return (
+      !isSame(draft, last.draft) || isWorthSaving(draft) !== last.isWorthSaving
+    );
   };
 
   const api = persistSource<Draft>(
     {
       getState: () => draft,
       setState: (updater) => {
-        const next = updater(draft);
-        if (sending) late = { ...next };
-        if (sending || elsewhere || isDetached) draft = next;
-        else if (!isSame(next, draft)) form.write(next as Partial<TValues>);
+        const loaded = updater(draft);
+        if (isSame(loaded, draft)) return;
+        isOwn = true;
+        if (sending) late = { ...loaded };
+        if (sending || next || isDetached) draft = loaded;
+        else form.write(loaded as Partial<TValues>);
       },
       subscribe: (listener) => ({
-        unsubscribe: form.subscribe((next) => {
-          if (isDetached) return;
-          if (follow(next)) listener();
-          if (isEnding && !sending) finish();
+        unsubscribe: form.subscribe((snapshot) => {
+          if (!isDetached && follow(snapshot)) listener();
         }),
       }),
     },
     {
       ...options,
+      crossTab: false,
       // JSON has no `undefined`, and a cleared field would come back with its default.
       partialize: (values) =>
         Object.fromEntries(
           fields.map((field) => [
             field,
-            values[field] === undefined && base[field] !== undefined
+            values[field] === undefined && base?.[field] !== undefined
               ? null
               : values[field],
           ]),
@@ -266,41 +326,60 @@ export function persistFormSource<
         };
       },
       merge: (saved, values) => {
-        const merged = { ...values };
-        if (isOver) return merged;
-        for (const field of fields) {
-          const value = (saved as Partial<Draft> | null)?.[field];
-          if (
-            value !== undefined &&
-            !changed.has(field) &&
-            isUntouched(values, field)
-          ) {
-            merged[field] = value;
-          }
-        }
-        return merged;
+        if (base) return mergeSaved(saved, values);
+        waiting = saved;
+        return values;
       },
     },
   );
 
-  const finish = (): void => {
-    isDetached = true;
-    // Written or sent before the storage answered: it has to wait for the rest of the
-    // draft, or it would replace that.
-    if (isLoading && (changed.size > 0 || isOver)) {
-      void api.flush().then(api.destroy);
-    } else {
-      api.destroy();
+  /**
+   * The form was closed while it is sent. Once it arrived, its draft goes, but only that
+   * one: by then somebody may have opened the form again and written something new.
+   */
+  const forgetWhenSent = async (isWritten: Promise<unknown>): Promise<void> => {
+    let wasReset = sending?.wasReset ?? false;
+    const hasArrived = new Promise<boolean>((resolve) => {
+      const stop = form.subscribe(({ isNew, isSubmitting, sent: count }) => {
+        const isSent = count > 0 && (wasReset || count !== sentCount);
+        // Submitting again after a reset is another text.
+        if (isSubmitting ? !wasReset : isNew && !isSent) {
+          wasReset ||= !isSubmitting;
+          return;
+        }
+        stop();
+        resolve(!isSubmitting && isSent);
+      });
+    });
+    const { name, partialize, storage } = api.getOptions();
+    // As text, since a storage may give back a date as one.
+    const own = JSON.stringify(partialize?.(draft));
+    if (!(await hasArrived)) return;
+    await isWritten;
+    const saved = await storage?.getItem(name);
+    if (saved && JSON.stringify(saved.state) === own) {
+      await storage?.removeItem(name);
     }
   };
 
   return {
     ...api,
     destroy: () => {
-      if (isDetached || isEnding) return;
-      // Whoever leaves for the next page while sending doesn't want the text back.
-      if (sending) isEnding = true;
-      else finish();
+      if (isDetached) return;
+      isDetached = true;
+      const isOnItsWay = sending !== undefined && !sending.isChanged;
+      // Written before the storage answered: it has to wait for the rest of the draft, or
+      // it would replace that.
+      if (!isOnItsWay && !(isLoading && (changed.size > 0 || isOver))) {
+        api.destroy();
+        return;
+      }
+      const isWritten = api.flush().then(api.destroy);
+      if (!isOnItsWay) return;
+      forgetWhenSent(isWritten).catch((error: unknown) => {
+        const { name, onError } = api.getOptions();
+        onError?.(error, { name, phase: "write" });
+      });
     },
   };
 }

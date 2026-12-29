@@ -57,23 +57,28 @@ export function persistForm<TValues, TField extends keyof TValues & string>(
   form: TanStackForm<TValues>,
   options: PersistFormOptions<TValues, TField>,
 ): PersistApi<Pick<TValues, TField>> {
-  /** In React, `form` is a copy: its options are those of the first render. A field knows
-   * the real form. */
-  let real: Pick<TanStackForm<TValues>, "options"> | undefined;
-  const defaults = (): Partial<TValues> => {
+  /**
+   * In React, `form` is a copy with the options of the first render. A field knows the real
+   * form. As long as there is none, nobody can tell which record the form is about.
+   */
+  let real: Pick<TanStackForm<TValues>, "options"> | undefined =
+    Object.getPrototypeOf(form) === Object.prototype ? undefined : form;
+  const defaults = (): Partial<TValues> | undefined => {
     for (const field of Object.keys(form.baseStore.state.fieldMetaBase)) {
       if (real) break;
       real = form.getFieldInfo(field).instance?.form;
     }
-    return (real ?? form).options.defaultValues ?? {};
+    return real && (real.options.defaultValues ?? {});
   };
   const read = (): FormSnapshot<TValues> => ({
     values: form.baseStore.state.values,
     defaults: defaults(),
     isSubmitting: form.baseStore.state.isSubmitting,
+    // After a reset on its way, it counts from 0 again.
     sent: form.baseStore.state.isSubmitSuccessful
-      ? form.baseStore.state.submissionAttempts
+      ? form.baseStore.state.submissionAttempts || 1
       : 0,
+    isNew: form.baseStore.state.submissionAttempts === 0,
   });
   /** An empty field may be a mistake from the start. It isn't empty now. */
   const forgetFirstMistake = (field: string): void => {
@@ -89,6 +94,7 @@ export function persistForm<TValues, TField extends keyof TValues & string>(
   return persistFormSource<TValues, TField>(
     {
       read,
+      tellsAfterReset: true,
       write: (values) => {
         for (const field of options.fields) {
           if (

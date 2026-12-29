@@ -253,7 +253,177 @@ describe.each([
   });
 });
 
+describe.each([
+  ["useForm({ values })", HookValues],
+  ["useForm() and reset", HookReset],
+  ["useForm() of TanStack Form", TanStack],
+] as const)("a form that was closed while it was sent, with %s", (_, Form) => {
+  const input = (view: ReturnType<typeof render>, name: string) =>
+    view.getByLabelText<HTMLInputElement>(name);
+  const sendAndClose = async (isOffline: boolean) => {
+    const onSend = async () => {
+      await pause(30);
+      if (isOffline) throw new Error("offline");
+    };
+    const view = render(<Form job={job(1)} onSend={onSend} />);
+    await settle();
+    fireEvent.change(input(view, "text"), { target: { value: "First" } });
+    fireEvent.click(view.getByRole("button"));
+    await settle();
+    view.unmount();
+  };
+
+  it.each([false, true])(
+    "leaves a newer draft alone, also when sending failed: %s",
+    async (isOffline) => {
+      await sendAndClose(isOffline);
+      const again = render(<Form job={job(1)} />);
+      await settle();
+      fireEvent.change(input(again, "text"), { target: { value: "Second" } });
+      await settle(60);
+      expect(saved(1)?.text).toBe("Second");
+      expect(input(again, "text").value).toBe("Second");
+    },
+  );
+
+  // React Hook Form doesn't tell how a send ended once the form was reset. Then the draft
+  // stays, and `key={job.id}` avoids the question.
+  const tells = Form === TanStack;
+  it.each([
+    ["is kept when that failed", true, "Long edit"],
+    [
+      tells ? "is gone when that went well" : "is kept, as nobody can tell",
+      false,
+      tells ? undefined : "Long edit",
+    ],
+  ])(
+    "and the next record was opened: the first draft %s",
+    async (__, isOffline, expected) => {
+      const onSend = async () => {
+        await pause(30);
+        if (isOffline) throw new Error("offline");
+      };
+      const view = render(<Form job={job(1)} onSend={onSend} />);
+      await settle();
+      fireEvent.change(input(view, "text"), { target: { value: "Long edit" } });
+      fireEvent.click(view.getByRole("button"));
+      await settle();
+      view.rerender(<Form job={job(2)} onSend={onSend} />);
+      await settle(60);
+      expect(saved(1)?.text).toBe(expected);
+      expect(saved(2)).toBeUndefined();
+    },
+  );
+});
+
 describe("a draft", () => {
+  it("isn't made or lost by a form without fields on the page", async () => {
+    save(2, { title: "Job 2", text: "Draft of 2" });
+    function Preview({ job, isEditing }: { job: Job; isEditing: boolean }) {
+      const form = useTanStackForm({ defaultValues: job });
+      useEffect(
+        () =>
+          persistTanStackForm(form, {
+            name: `job:${job.id}`,
+            fields: FIELDS,
+            storage,
+          }).destroy,
+        [form, job.id],
+      );
+      return isEditing ? (
+        <form.Field name="text">
+          {(field) => <output>{field.state.value}</output>}
+        </form.Field>
+      ) : (
+        <p>{job.title}</p>
+      );
+    }
+    const view = render(<Preview isEditing={false} job={job(1)} />);
+    await settle();
+    view.rerender(<Preview isEditing={false} job={job(2)} />);
+    await settle();
+    expect(saved(1)).toBeUndefined();
+    expect(saved(2)?.text).toBe("Draft of 2");
+    view.rerender(<Preview isEditing job={job(2)} />);
+    await settle();
+    expect(view.getByRole("status").textContent).toBe("Draft of 2");
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("comes back when the reset to the next record runs after it started", async () => {
+    save(2, { title: "Job 2", text: "Draft of 2" });
+    function Late({ job }: { job: Job }) {
+      const form = useHookForm({ defaultValues: job });
+      useEffect(
+        () =>
+          persistHookForm(form, {
+            name: `job:${job.id}`,
+            fields: FIELDS,
+            storage,
+          }).destroy,
+        [form, job.id],
+      );
+      useEffect(() => form.reset(job), [form, job]);
+      return <input {...form.register("text")} aria-label="text" />;
+    }
+    const first = job(1);
+    const view = render(<Late job={first} />);
+    await settle();
+    fireEvent.change(view.getByLabelText("text"), {
+      target: { value: "Edit of 1" },
+    });
+    await settle();
+    view.rerender(<Late job={job(2)} />);
+    await settle();
+    expect(view.getByLabelText<HTMLInputElement>("text").value).toBe(
+      "Draft of 2",
+    );
+    expect(saved(1)?.text).toBe("Edit of 1");
+  });
+
+  it("takes a newer version from the server while somebody writes", async () => {
+    const view = render(<TanStack job={job(1, "Version 1")} />);
+    await settle();
+    const text = () => view.getByLabelText<HTMLInputElement>("text");
+    fireEvent.change(text(), { target: { value: "Typing" } });
+    await settle();
+    view.rerender(<TanStack job={job(1, "Version 2")} />);
+    await settle();
+    fireEvent.change(text(), { target: { value: "Typing, and a long paste" } });
+    await settle();
+    expect(saved(1)?.text).toBe("Typing, and a long paste");
+  });
+
+  it("is gone after a reset, also when the default values changed before", async () => {
+    const form = createFormControl({
+      defaultValues: { title: "v1", text: "" },
+    });
+    persistHookForm(form, { name: "job:1", fields: FIELDS, storage });
+    await settle();
+    form.setValue("text", "Typing");
+    form.reset({ title: "v2", text: "" });
+    form.setValue("text", "Again");
+    await settle();
+    expect(saved(1)).toEqual({ title: "v2", text: "Again" });
+    form.reset();
+    await settle();
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("doesn't replace what somebody wrote when it starts again under another name", async () => {
+    save(1, { title: "Old draft", text: "" });
+    const form = createFormControl<{ title: string | null; text: string }>({
+      defaultValues: { title: null, text: "" },
+    });
+    persistHookForm(form, { name: "guest", fields: FIELDS, storage });
+    await settle();
+    form.setValue("title", "Typed now");
+    await settle();
+    persistHookForm(form, { name: "job:1", fields: FIELDS, storage });
+    await settle();
+    expect(form.getValues("title")).toBe("Typed now");
+  });
+
   it("is over when the form was sent before the storage answered", async () => {
     save(1, { title: "Job 1", text: "Old text" });
     wait = 40;

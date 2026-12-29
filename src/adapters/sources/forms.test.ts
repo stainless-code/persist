@@ -127,6 +127,24 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(saved()).toBeUndefined();
   });
 
+  it("is written once for each change", async () => {
+    const { form, storage } = await setup();
+    let writes = 0;
+    const counting: PersistStorage<Draft> = {
+      ...storage,
+      setItem: (name, value) => {
+        writes++;
+        return storage.setItem(name, value);
+      },
+    };
+    form.persist({ name: "counted", storage: counting });
+    await later();
+    form.set("name", "Ada");
+    form.set("letter", "Dear team");
+    await form.send(() => later());
+    expect(writes).toBe(2);
+  });
+
   it("is gone after a reset", async () => {
     const { form, saved } = await setup();
     form.set("name", "Ada");

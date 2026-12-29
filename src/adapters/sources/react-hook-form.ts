@@ -65,10 +65,12 @@ export function persistForm<
     defaults: form.control._defaultValues as Partial<TValues>,
     isSubmitting: state.isSubmitting ?? false,
     sent: state.isSubmitSuccessful ? (state.submitCount ?? 1) : 0,
+    isNew: !state.submitCount,
   });
   return persistFormSource<TValues, TField>(
     {
       read,
+      tellsAfterReset: false,
       write: (values) => form.reset({ ...now(), ...values }, KEEP),
       subscribe: (listener) =>
         form.subscribe({

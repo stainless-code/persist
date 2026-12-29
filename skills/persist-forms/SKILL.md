@@ -42,8 +42,9 @@ The storage is `localStorage` unless you pass `storage`.
 
 - **`fields` is required.** Name only what may be stored on the device. Never a password, a card number, a token or a file.
 - **Don't clear the draft after sending.** That happens by itself when the submit function succeeds. When the request fails, the function has to throw or reject, or the draft is lost.
-- **"Start over" is `form.reset()`.** It deletes the draft too.
-- **One draft for each record:** put the id into `name` and into the dependencies of the effect.
+- **"Start over" is `form.reset()`.** It deletes the draft too. With an async storage, offer it only once `draft.hasHydrated()` is `true`: a reset before that lets the saved text come in after it.
+- **One draft for each record:** put the id into `name` and into the dependencies of the effect, and give the form component `key={record.id}`.
+- **Every field needs a default value**, also a `<select>`.
 - **The record is the default values of the form**, not something set with `setValue`. A draft is what differs from them.
 - **Saving outside the submit function** (autosave): afterwards `form.reset(form.getValues())`. If the server changed the text and you reset to its answer, also call `draft.clearStorage()`.
 - `partialize`, `merge`, `skipPersist` and `crossTab` aren't options here. The draft decides them. The rest is the same as for every store: `storage`, `throttleMs`, `maxAge`, `version`, `migrate`, `onError`.
