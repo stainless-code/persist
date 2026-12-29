@@ -34,6 +34,14 @@ export const forReaders = (body: string, owner: string): string =>
           : `- ${text} (${pull})`,
     );
 
+/**
+ * The notes link to this site with its full address, as people read them on GitHub and npm
+ * too. Blume leaves `/persist/…` of that. A link between pages has no `/persist`, and only
+ * then the docs check can follow it.
+ */
+const toPages = (text: string): string =>
+  text.replaceAll(/\]\(\/persist(?=[/)#])\/?/gu, "](/");
+
 /** A release of another package from this repo, such as the devtools. */
 const isOther = (tag: string): boolean =>
   /^@stainless-code\/(?!persist@)/u.test(tag);
@@ -69,7 +77,7 @@ export function changelogSource(
                   before.map((step) => `- ${step}`).join("\n"),
                 ]
               : []),
-            forReaders(entry.body.text, MAINTAINER),
+            toPages(forReaders(entry.body.text, MAINTAINER)),
             "Every other release is in the [changelog](/changelog).",
           ].join("\n\n");
           const data = {
