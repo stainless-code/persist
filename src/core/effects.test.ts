@@ -35,6 +35,8 @@ interface Library {
   attach: (options: Options) => Api;
   run: (effect: () => void) => () => void;
   add: () => void;
+  /** The empty state, put into the store as an app does. */
+  reset: () => void;
 }
 
 /** With a source as an app writes it: nothing in it knows of effects. */
@@ -68,6 +70,7 @@ const libraries: Record<string, () => Library> = {
       },
       run: (effect) => watchEffect(effect),
       add: () => void state.count++,
+      reset: () => void Object.assign(state, { count: 0 }),
     });
   },
   "MobX, with a source of your own": () => {
@@ -86,6 +89,7 @@ const libraries: Record<string, () => Library> = {
       },
       run: autorun,
       add: () => runInAction(() => void state.count++),
+      reset: () => runInAction(() => void (state.count = 0)),
     });
   },
   Pinia: () => {
@@ -95,6 +99,7 @@ const libraries: Record<string, () => Library> = {
       attach: (options) => persistStore(store, options),
       run: (effect) => watchEffect(effect),
       add: () => void store.count++,
+      reset: () => store.$reset(),
     };
   },
   MobX: () => {
@@ -103,6 +108,7 @@ const libraries: Record<string, () => Library> = {
       attach: (options) => persistObservable(state, options),
       run: autorun,
       add: () => runInAction(() => void state.count++),
+      reset: () => runInAction(() => void (state.count = 0)),
     };
   },
   Valtio: () => {
@@ -111,12 +117,14 @@ const libraries: Record<string, () => Library> = {
       attach: (options) => persistProxy(state, options),
       run: (effect) => watchEffect(effect),
       add: () => void state.count++,
+      reset: () => void Object.assign(state, { count: 0 }),
     };
   },
 };
 
 const elsewhere = new MemoryStorage();
-const calls: Record<string, (api: Api) => unknown> = {
+const calls: Record<string, (api: Api, reset: () => void) => unknown> = {
+  switchTo: (api, reset) => api.switchTo("other", reset),
   clearStorage: (api) => api.clearStorage(),
   rehydrate: (api) => api.rehydrate(),
   flush: (api) => api.flush(),
@@ -199,8 +207,10 @@ for (const [library, create] of Object.entries(libraries)) {
             await settle();
             // Told or not, it still waits when the effect runs.
             rest.add();
+            // A source of your own has to have told a change before a switch.
+            if (name === "switchTo") await null;
             const runs = await countRuns(rest, () => {
-              void call(api);
+              void call(api, rest.reset);
               if (isDestroying) rest.attach(options);
             });
             expect(runs).toBe(1);
@@ -209,13 +219,80 @@ for (const [library, create] of Object.entries(libraries)) {
             // One that is loaded again takes what is there.
             expect(now.getItem(key)).toContain('"count":');
             await settle();
-            if (!name.includes("rehydrate"))
+            if (name === "switchTo") {
+              expect(memory.getItem("app")).toContain('"count":1');
+              expect(now.getItem(key)).toContain('"count":3');
+            } else if (!name.includes("rehydrate"))
               expect(now.getItem(key)).toContain('"count":4');
           }
         });
       }
     });
   }
+}
+
+/** An effect of the app that switches by itself: `user` is the only thing it may follow. */
+const followers: Record<
+  string,
+  () => { user: { name: string }; library: Library }
+> = Object.fromEntries(
+  Object.entries(libraries).map(([name, create]) => [
+    name,
+    () => ({
+      user: name.startsWith("MobX")
+        ? observable({ name: "ada" })
+        : reactive({ name: "ada" }),
+      library: create(),
+    }),
+  ]),
+);
+for (const [name, create] of Object.entries(followers)) {
+  it.each([undefined, 1])(
+    `an effect switches only when the user changes, with ${name}, \`throttleMs\` %p`,
+    async (throttleMs) => {
+      const { user, library } = create();
+      const { add, attach, reset, run } = library;
+      const memory = new MemoryStorage();
+      const api = attach({
+        name: "app",
+        storage: createJSONStorage<State>(() => memory),
+        throttleMs,
+      });
+      await settle();
+      const runs: string[] = [];
+      const stop = run(() => {
+        if (runs.push(user.name) < 10)
+          void api.switchTo(`app:${user.name}`, reset);
+      });
+      const count = (of: string) =>
+        JSON.parse(memory.getItem(`app:${of}`) ?? "null")?.state.count;
+      await settle();
+      add();
+      add();
+      await settle();
+      expect(count("ada")).toBe(2);
+      // A change in the same moment, which some stores haven't told yet.
+      add();
+      if (!name.includes("your own")) runInAction(() => (user.name = "bea"));
+      else {
+        await null;
+        runInAction(() => (user.name = "bea"));
+      }
+      await settle();
+      expect(count("ada")).toBe(3);
+      add();
+      await settle();
+      expect(count("bea")).toBe(1);
+      runInAction(() => (user.name = "ada"));
+      await settle();
+      add();
+      await settle();
+      expect(count("ada")).toBe(4);
+      expect(count("bea")).toBe(1);
+      expect(runs).toEqual(["ada", "bea", "ada"]);
+      stop();
+    },
+  );
 }
 
 it("Pinia leaves nothing behind in the scope of a component", async () => {

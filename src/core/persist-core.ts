@@ -2890,7 +2890,7 @@ export function persistSource<TState, TPersistedState = TState>(
   /** From here on, the state isn't the one of this place. */
   const stop = (at: Place) => {
     writeAfterLoad = hasHydratedFlag = false;
-    arriving = undefined;
+    arriving = waiting = undefined;
     cancelPendingWrite();
     hydrationVersion++;
     lastPlace = at;
@@ -3106,6 +3106,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
       writeAfterLoad = false;
+      waiting = undefined;
       knowStart(nextTime(), { isGone: openClears > 0 });
       isCleared = true;
       isFresh = isAllCleared = false;
