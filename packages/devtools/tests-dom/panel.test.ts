@@ -503,21 +503,47 @@ it("drops an Undo that something has overtaken", async () => {
   expect(other.size).toBe(0);
 });
 
-it("puts back what the clean-up of the codec deletes while it looks", async () => {
-  const storage = createStorage<{ a: number }>(
-    () => localStorage,
-    jsonCodec(),
-    {
-      clearCorruptOnFailure: true,
+it("deletes nothing while it looks, whatever the storage does", async () => {
+  const slow = new Map<string, string>();
+  const backends: Record<string, StateStorage> = {
+    quick: localStorage,
+    slow: {
+      getItem: async (key) => {
+        await settle(5);
+        return slow.get(key) ?? null;
+      },
+      setItem: async (key, value) => void slow.set(key, value),
+      removeItem: async (key) => {
+        await settle(80);
+        slow.delete(key);
+      },
     },
-  );
-  save({ a: 1 }, { name: "cart", storage });
-  await settle();
-  localStorage.setItem("cart", "{{{");
+  };
+  const options = { clearCorruptOnFailure: true };
+  for (const [name, backend] of Object.entries(backends)) {
+    const storage = createStorage<{ a: number }>(
+      () => backend,
+      jsonCodec(),
+      options,
+    );
+    save({ a: 1 }, { name, storage });
+  }
+  await settle(30);
+  localStorage.setItem("quick", "{{{");
+  slow.set("slow", "{{{");
   draw();
-  await see(() => expect(text(".row")).toEqual(["cartCan’t be read"]));
-  await settle();
-  expect(localStorage.getItem("cart")).toBe("{{{");
+  await see(() =>
+    expect(text(".row")).toEqual(["quickCan’t be read", "slowCan’t be read"]),
+  );
+  await settle(200);
+  expect(localStorage.getItem("quick")).toBe("{{{");
+  expect(slow.get("slow")).toBe("{{{");
+
+  // The next load of the app still does it.
+  const storage = createStorage(() => localStorage, jsonCodec(), options);
+  save({ a: 1 }, { name: "quick", storage: storage as never });
+  await settle(30);
+  expect(localStorage.getItem("quick")).toBeNull();
 });
 
 it("saves a change of a store that has loaded after all", async () => {

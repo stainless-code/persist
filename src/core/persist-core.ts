@@ -358,6 +358,8 @@ export interface InspectHub {
   /** The latest ones, newest last. */
   log: InspectEvent[];
   listeners: Set<() => void>;
+  /** How many reads of the devtools are on their way. They must not delete anything. */
+  looking: number;
 }
 
 /**
@@ -667,7 +669,7 @@ export function createStorage<S, TRaw = string>(
     } catch (error) {
       // Wrong-lane / programmer decode errors must surface — not clearCorrupt.
       if (error instanceof PersistDecodeRethrowError) throw error;
-      if (options?.clearCorruptOnFailure) {
+      if (options?.clearCorruptOnFailure && !isOnlyLooking()) {
         // Best-effort cleanup; an async backend's rejected removeItem must not
         // become an unhandled rejection outside every containment path.
         try {
@@ -757,6 +759,22 @@ function mergeDefined<T extends object>(base: T, patch: Partial<T>): T {
 }
 
 const INSPECT_LOG_LENGTH = 200;
+/** The number is the version of {@link InspectHub}, which two packages share. */
+const INSPECT_KEY = () => Symbol.for("@stainless-code/persist/inspect/1");
+const inspectWorld = () =>
+  globalThis as { [key: symbol]: InspectHub | undefined };
+
+/** Whether the devtools are reading, and not the app. See {@link inspect}. */
+function isOnlyLooking(): boolean {
+  try {
+    if (process.env.NODE_ENV === "development") {
+      return Boolean(inspectWorld()[INSPECT_KEY()]?.looking);
+    }
+  } catch {
+    // A page without a bundler has no `process`. It has no devtools either.
+  }
+  return false;
+}
 
 interface Inspection {
   tell: (what: string, error?: unknown) => void;
@@ -799,13 +817,11 @@ function copyPlain<T>(value: T, seen = new Map<unknown, unknown>()): T {
 }
 
 function joinInspectHub(store: InspectedStore): Inspection {
-  // The number is the version of `InspectHub`, which two packages share.
-  const key = Symbol.for("@stainless-code/persist/inspect/1");
-  const world = globalThis as { [key: symbol]: InspectHub | undefined };
-  const hub = (world[key] ??= {
+  const hub = (inspectWorld()[INSPECT_KEY()] ??= {
     stores: new Set(),
     log: [],
     listeners: new Set(),
+    looking: 0,
   });
   const changed = () => {
     for (const listener of hub.listeners) listener();

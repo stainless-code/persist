@@ -73,6 +73,7 @@ const getHub = (): InspectHub => {
     stores: new Set(),
     log: [],
     listeners: new Set(),
+    looking: 0,
   });
 };
 
@@ -191,11 +192,12 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     const storage = storageOf(store);
     // Before it has loaded, its codec may not be ready, for example without a key yet.
     if (!storage || !store.api.hasHydrated()) return {};
+    // With `clearCorruptOnFailure`, a load deletes what it can't read. Not this one.
+    hub.looking++;
     try {
       const raw = storage.raw as
         | {
             getItem?: (key: string) => unknown;
-            setItem?: (key: string, value: unknown) => unknown;
           }
         | undefined;
       const text =
@@ -205,12 +207,6 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       // Nothing there: don't wake the decoder, which may delete what it can't read.
       if (text === undefined && raw?.getItem) return {};
       const saved = (await storage.getItem(name)) ?? undefined;
-      // With `clearCorruptOnFailure`, reading has deleted what it can't read. That is for
-      // the next load to do, not for somebody who only looks.
-      if (!saved && raw?.getItem && raw.setItem) {
-        const isGone = ((await raw.getItem(name)) ?? undefined) === undefined;
-        if (isGone) await raw.setItem(name, text);
-      }
       const isText =
         typeof text === "string" && placeOf(raw) !== placeOf(undefined);
       return {
@@ -220,6 +216,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       };
     } catch {
       return { isBroken: true };
+    } finally {
+      hub.looking--;
     }
   };
 
