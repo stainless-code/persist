@@ -48,6 +48,10 @@ IndexedDB takes a moment to answer. If someone changes something in this tab in 
 
 If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
 
+## One store in two storages
+
+If you [save one store in two parts](/guides/two-storages#several-tabs), set `crossTab` for each part that the tabs share.
+
 ## When another tab has a newer version
 
 An old tab doesn't overwrite what a newer version of your app has saved. [Ask people to reload it](/guides/change-the-shape#a-tab-that-is-still-open).

@@ -1,0 +1,222 @@
+---
+title: Show the saved theme on a static page
+seo:
+  title: Dark mode without a flash on a static page
+description: A page that is built in advance flashes light before your app starts. A few lines in the head read the saved theme before the first paint.
+sidebar:
+  label: Theme without a flash
+search:
+  boost: 2
+  keywords: ["dark mode", "flash", "fouc", "theme", "static site", "inline script", "prefers-color-scheme", "Content Security Policy", "CSP", "suppressHydrationWarning"]
+related:
+  - /guides/server
+  - /storage/localstorage
+---
+
+Someone has chosen dark mode and comes back. Your page was built in advance, so its HTML knows nothing about that. The browser paints it light, then your app starts, and the page turns dark.
+
+Persist can't be faster than your app. But what it has saved is already in localStorage, and a tiny script in the `<head>` can read it before anything is painted. If your page comes from a server, you can also [keep the theme in a cookie](/guides/server).
+
+## The page
+
+```html
+<!-- index.html -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>My app</title>
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = JSON.parse(localStorage.getItem("app:prefs")).state.theme;
+        } catch {}
+        const system = matchMedia("(prefers-color-scheme: dark)");
+        const isDark = theme === "dark" || (theme !== "light" && system.matches);
+        document.documentElement.dataset.theme = isDark ? "dark" : "light";
+      })();
+    </script>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <h1>My app</h1>
+  </body>
+</html>
+```
+
+`app:prefs` is the `name` of your store. Under it, Persist saves your state and a few facts about it:
+
+```json
+{ "state": { "theme": "dark" }, "version": 0, "timestamp": 1767000000000 }
+```
+
+Your styles follow the attribute:
+
+```css
+/* style.css */
+:root {
+  color-scheme: light;
+  background: #ffffff;
+  color: #1a1a1a;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  background: #111111;
+  color: #eeeeee;
+}
+```
+
+## The store
+
+When your app starts, the store takes over. It decides in the same way as the script, so nothing changes on the page:
+
+```ts ts2js
+// theme.ts
+import { create } from "zustand";
+import { createJSONStorage } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+export type Prefs = { theme: "light" | "dark" | "system" };
+
+export const usePrefs = create<Prefs>(() => ({ theme: "system" }));
+
+const saved = persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createJSONStorage<Prefs>(() => localStorage),
+});
+
+export function followTheme() {
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const apply = () => {
+    const { theme } = usePrefs.getState();
+    const isDark = theme === "dark" || (theme !== "light" && system.matches);
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  };
+  if (saved.hasHydrated()) apply();
+  const stop = usePrefs.subscribe(apply);
+  system.addEventListener("change", apply);
+  return () => {
+    stop();
+    system.removeEventListener("change", apply);
+  };
+}
+```
+
+```ts
+// app.ts
+import { followTheme } from "./theme";
+
+followTheme();
+```
+
+From then on, `usePrefs.setState({ theme: "dark" })` changes the page and saves it. With `system`, the page also follows when the device changes in the evening.
+
+## When there is nothing to read
+
+The script then takes the setting of the device, and so does the store. This is the case when:
+
+- nothing is saved yet,
+- the saved data is broken, or `theme` is a word that you don't know,
+- the browser blocks the storage. Reading `localStorage` throws an error there, so keep it inside the `try`.
+
+## When you change the shape
+
+The script runs before [`migrate`](/guides/change-the-shape), so it can meet data from an older version of your app. It doesn't break, but it doesn't find the theme, and the page flashes once more. If version 0 had `dark: true` instead of `theme`, teach the script both. These lines replace the one inside the `try`:
+
+```js
+const { state, version } = JSON.parse(localStorage.getItem("app:prefs"));
+theme = version === 0 ? (state.dark ? "dark" : "light") : state.theme;
+```
+
+Leave `maxAge` and `buster` away for this store. The script doesn't know them, so the page would keep a theme that the store has dropped.
+
+## With a strict Content Security Policy
+
+A policy such as `script-src 'self'` blocks scripts inside the page, and the flash is back. There are two ways out.
+
+**Allow this one script by its hash.** Put it into the policy:
+
+```http
+Content-Security-Policy: script-src 'self' 'sha256-…'
+```
+
+The console of Chrome shows the hash when it blocks the script. It counts every character between `<script>` and `</script>`, spaces too, so it changes when you edit the script.
+
+**Or put the script into a file** and load it in the same place. That is one more request before the first paint:
+
+```html
+<script src="/theme-first.js"></script>
+```
+
+Don't add `async`, `defer` or `type="module"`, because then the browser doesn't wait for it.
+
+A nonce doesn't help here. It has to be new for each visit, and a static page is always the same.
+
+## With Next.js and a static export
+
+React compares the page with what it would draw itself, and the script has added an attribute to `<html>`. During development, that is an error in the console. `suppressHydrationWarning` says that it is on purpose, for this one element only:
+
+```tsx
+// app/layout.tsx
+import type { ReactNode } from "react";
+import "./style.css";
+
+const themeScript = `(() => {
+  let theme;
+  try {
+    theme = JSON.parse(localStorage.getItem("app:prefs")).state.theme;
+  } catch {}
+  const system = matchMedia("(prefers-color-scheme: dark)");
+  const isDark = theme === "dark" || (theme !== "light" && system.matches);
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+})();`;
+
+export default function Layout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
+      <body>{children}</body>
+    </html>
+  );
+}
+```
+
+`theme.ts` stays as it is. Call `followTheme` in an effect, because there is no page on the server:
+
+```tsx
+// app/theme-select.tsx
+"use client";
+import { useEffect } from "react";
+import { followTheme, usePrefs } from "./theme";
+import type { Prefs } from "./theme";
+
+export function ThemeSelect() {
+  const theme = usePrefs((prefs) => prefs.theme);
+  useEffect(followTheme, []);
+  return (
+    <select
+      aria-label="Theme"
+      value={theme}
+      onChange={(event) =>
+        usePrefs.setState({ theme: event.target.value as Prefs["theme"] })
+      }
+    >
+      <option value="system">System</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+    </select>
+  );
+}
+```
+
+The colors are right from the first paint. The select itself was built in advance too, so it says "System" until React has started. And while you develop, the terminal says once that there is no storage. That is the server, which has none.
+
+## It has to be localStorage, as JSON
+
+The script can only read what answers at once. IndexedDB answers after the first paint, and so does everything [encrypted or compressed](/guides/encrypt). [Another format](/guides/set-map-date) isn't JSON, so the script can't read it either.
+
+If the rest of your state lives there, [save the theme by itself](/guides/two-storages) in localStorage.
