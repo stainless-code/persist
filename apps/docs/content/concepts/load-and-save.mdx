@@ -28,7 +28,7 @@ Every change of the store is saved, or at most every [`throttleMs`](/guides/save
 **If a change leaves what you save as it was, nothing is written.** An open menu doesn't save your theme again, and neither does a page load. Only when nothing is saved yet, the first change of anything saves your defaults once. What counts is the content, so it doesn't matter whether your store changes its objects or makes new ones. Persist only looks whether the entry is still there, and writes it again if somebody has deleted it. With [`maxAge`](/guides/old-data), it also renews the time now and then.
 
 - **In a storage that keeps objects,** such as IndexedDB, an object that Persist can't look into always counts as changed. That is an object of your own class, an `ArrayBuffer`, or a list with gaps. With JSON, the text is compared, so this doesn't matter.
-- **What couldn't be loaded stays** until something in it changes, for example data of [another version](/guides/change-the-shape#if-you-forget-it).
+- **Data of [another version](/guides/change-the-shape#if-you-forget-it) stays** until something that you save changes. An entry that can't be read is replaced with the next change of anything.
 
 ## When something goes wrong
 

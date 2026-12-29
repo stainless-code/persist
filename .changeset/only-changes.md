@@ -9,4 +9,6 @@ Persist writes only when what you save has changed. Until now, every change of t
 - **Opening a page no longer starts [`maxAge`](https://stainless-code.com/persist/guides/old-data) again.** It did with Valtio, and with any store that you save in two parts, because the load was written back. Each change of the store still starts it again. For a field that you leave out, that happens once a hundredth of the time has passed.
 - **Data of another `version` without `migrate` stays** until something that you save changes. Before, the first change of anything replaced it with your defaults.
 
-What was deleted by hand, or couldn't be saved, is still written with the next change of anything. `getItem` of [a storage of your own](https://stainless-code.com/persist/storage/your-own) is called a little more often, and `setItem` less.
+What was deleted by hand, or couldn't be saved, is still written with the next change of anything. So a change of something that you don't save calls `getItem` of [a storage of your own](https://stainless-code.com/persist/storage/your-own) now, and no longer `setItem`.
+
+The comparison takes a moment for very large data: loading a list of 20,000 items from IndexedDB takes about 5 to 7 milliseconds longer.

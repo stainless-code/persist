@@ -1391,8 +1391,9 @@ export function persistSource<TState, TPersistedState = TState>(
 
   const writeToStorage = (
     canRetry = true,
-    state = getPersistedSlice(),
+    getState = getPersistedSlice,
   ): WriteResult | Promise<WriteResult> => {
+    const state = getState();
     const form = formOfState(() => state, known ?? NOTHING);
     if (known && !known.isOnItsWay && form === known.form) {
       looking = look(state, canRetry);
@@ -1430,8 +1431,12 @@ export function persistSource<TState, TPersistedState = TState>(
   const look = async (state: TPersistedState, canRetry: boolean) => {
     const mine = known;
     const generation = writeGeneration;
+    // A load that has begun since brings what the storage has, whatever that is.
     const isToWrite = (entry: SavedStamp | null | undefined) =>
-      mine !== undefined && mine === known && isMissing(mine, entry);
+      mine !== undefined &&
+      mine === known &&
+      !isLoading &&
+      isMissing(mine, entry);
     try {
       const answer = peek();
       const entry = answer instanceof Promise ? await answer : answer;
@@ -1446,7 +1451,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // A store that changes in place may have changed this state too.
     if (!mine || formOfState(() => state, mine) !== mine.form) return;
     known = undefined;
-    void writeSafe(canRetry && generation === writeGeneration, state);
+    void writeSafe(canRetry && generation === writeGeneration, () => state);
   };
 
   const isMissing = (
@@ -1559,7 +1564,7 @@ export function persistSource<TState, TPersistedState = TState>(
   // in-flight promise so the post-migrate write-back can await settlement.
   const writeSafe = (
     canRetry = true,
-    state?: TPersistedState,
+    getState?: () => TPersistedState,
   ): WriteResult | Promise<WriteResult> => {
     if (isOutdated) {
       setSaveStatus("failed");
@@ -1584,7 +1589,7 @@ export function persistSource<TState, TPersistedState = TState>(
       return end(false);
     };
     try {
-      const result = writeToStorage(canRetry, state);
+      const result = writeToStorage(canRetry, getState);
       if (!(result instanceof Promise)) return end(result);
       writeOnItsWay = result.then(end, fail);
       setSaveStatus("saving");
