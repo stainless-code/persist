@@ -81,15 +81,34 @@ A per-entry self-check test pins the invariant: every adapter's relative imports
 
 ## What counts as a change
 
-A notification of a store says only that something has changed. Before a write, the slice is compared with the **agreed state**: what the store and the storage had in common last. In doubt, it is written.
+A store says only _that_ something has changed. So the core remembers what the storage has, as far as this tab knows (`known` in `persist-core.ts`): the form of the entry and its time. Each notification takes one of three ways:
 
-- **Agreed** is what was written with success and alone, what a load has brought, or the start state if a load found nothing to use. A write that failed, was made smaller by `retryWrite`, or is unknown for another reason leaves nothing agreed, so the next notification writes.
-- **The same** is what the codec makes the same of, with the same time. For a text that is a proof: a write would store the same characters. An identity codec makes no text, so all of the entry has to equal a private copy: plain objects, lists, `Map`, `Set` and `Date`, with the order of keys and with shared objects. A reference proves nothing, since a store may change in place. An object that hides something (a class, a symbol, a `toJSON`) is never the same. A `Blob` is, because it can't change.
-- **A look at the storage follows** (`peek`), because an app can delete the entry without a word. Gone, older, or not what was agreed: it is written, as it would be after a real change. Newer: another tab has saved, and there is no news here to replace that with. After a load that failed, or data of another version, anything that is there stays. The start of a store is written only after a second look, 100 ms later: browsers run each tab in a process of its own, so a tab can hear of one entry a moment before it sees another one. At `destroy`, an async storage leaves no time to look, and then the start isn't written.
-- **A real change never waits.** Only the case "same state" looks first. With an async storage, one look runs at a time, and a newer change makes it void.
-- **Texts are compared by encoding, never by keeping a second copy.** Before that, a quick look at the first objects finds most changes, so a real change is encoded once.
+| The slice, compared with `known`             | What happens                                            |
+| -------------------------------------------- | ------------------------------------------------------- |
+| Different, or nobody can say                 | Written at once, as if there was no comparison.         |
+| The same, and the store is telling of a load | Nothing. That is no change of the app.                  |
+| The same otherwise                           | One look at the storage (`look`), and usually no write. |
 
-`linkEntry` lets the Standard Schema wraps say that the entry they hand on is the one in the storage, and what they do to it before a write.
+**The form** is the text that the codec has made. The slice is encoded with the time of the known entry, and the same characters mean that a write would store the same. A codec that makes no text, as for IndexedDB, has a flat list of everything in the entry instead. `listAll` makes it, and gives back the old list itself when nothing in it is different, so `===` is the whole comparison for both. An object that nobody can look into, such as one of a class, makes the slice "nobody can say". References are never asked: a store may change its objects in place, and Zustand saves a `push` inside `set` too.
+
+**`known` changes** in these places only:
+
+- At the start, it is the start state, with a time older than any. So defaults alone are never news.
+- A write sets it. If the write fails, `known` is `undefined`: nobody can say, and the next notification writes.
+- A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
+- A migration, another storage or another name make it `undefined`.
+
+**Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loads` counts the loads that are being told, for all stores together, and until the next task, because Valtio tells later. A slice that is different is written even then.
+
+**The look** (`isMissing`) is for what no store tells:
+
+- The entry is gone, because the app or a person has deleted it, or older than the known one: write.
+- It is newer: another tab has saved. There is no news here to replace it with, so it stays.
+- It is the known one: write only if `merge`, a codec or a schema has changed what was loaded, or if a hundredth of `maxAge` has passed. The second one keeps the promise that each change starts the time again. A hundredth means a write every 1.7 hours at most for seven days, and an entry lives for 99 % of `maxAge` or more after the last change.
+
+The look asks at the moment of the change, never later: an app that closes a menu and then deletes everything at logout doesn't want its data back. An async storage may answer later. If there was a write, a load or a `clearStorage()` in the meantime, the answer doesn't count. Each write of a tab gets a later time than its last one, so the time alone says which entry is there.
+
+`passText` is for wrappers that read an entry and hand on another object, as the Standard Schema wraps do: it says which text it came from.
 
 ## Sync vs async
 

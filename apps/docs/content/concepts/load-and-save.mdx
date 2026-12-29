@@ -25,7 +25,7 @@ To load again, call `saved.rehydrate()`. To decide yourself when to load, set [`
 
 Every change of the store is saved, or at most every [`throttleMs`](/guides/save-less-often). Nothing is written before loading has finished, so defaults never overwrite what is saved. [`saved.flush()`](/guides/save-less-often#before-someone-leaves) saves at once and tells you when it is done.
 
-**If a change leaves what you save as it was, nothing is written.** An open menu doesn't save your theme again, and neither does a page load. What counts is the content, so it doesn't matter whether your store changes its objects or makes new ones. Persist only looks whether the entry is still there, and writes it again if somebody has deleted it.
+**If a change leaves what you save as it was, nothing is written.** An open menu doesn't save your theme again, and neither does a page load. What counts is the content, so it doesn't matter whether your store changes its objects or makes new ones. Persist only looks whether the entry is still there, and writes it again if somebody has deleted it. With [`maxAge`](/guides/old-data), it also renews the time now and then.
 
 - **An object that Persist can't look into** always counts as changed. In a storage that keeps objects, such as IndexedDB, this is an object of your own class, or an `ArrayBuffer`.
 - **What couldn't be loaded stays** until something in it changes, for example data of [another version](/guides/change-the-shape#if-you-forget-it).
