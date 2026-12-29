@@ -683,6 +683,52 @@ describe("a tab that is older than what is saved", () => {
     expect(source.getState()).toEqual({ notes: ["b"] });
   });
 
+  it("doesn’t say that it is saving when it goes back to a slow save", async () => {
+    const { api, source } = await open(
+      { skipHydration: true },
+      overlapping(1, 30),
+    );
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["x"] }));
+    await api.flush();
+    source.setState(() => ({ notes: ["y"] }));
+    saveNewer();
+    page.look();
+    await wait(10);
+    expect(api.getSaveStatus()).toBe("failed");
+    api.setOptions({ name: "notes:2" });
+    api.setOptions({ name: "notes" });
+    expect(api.getSaveStatus()).toBe("failed");
+    // Not into the next test.
+    await wait(30);
+  });
+
+  it("waits with saving for a load that `onOutdated` starts", async () => {
+    const { api, source } = await open(
+      {
+        migrate: (state) => state as Notes,
+        onOutdated: () => {
+          api.setOptions({ version: 2 });
+          void api.rehydrate();
+        },
+        skipHydration: true,
+      },
+      overlapping(5),
+    );
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["x"] }));
+    await api.flush();
+    saveNewer();
+    await api.rehydrate();
+    expect(api.hasHydrated()).toBe(false);
+    await api.flush();
+    expect(api.hasHydrated()).toBe(true);
+    expect(saved()).toMatchObject({
+      state: { pages: ["a", "b", "c"] },
+      version: 2,
+    });
+  });
+
   it("goes on when a load began before the first save under another name", async () => {
     const { api, heard, source } = await open(
       { onError: () => {}, skipHydration: true },

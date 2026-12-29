@@ -143,16 +143,15 @@ export function persistFormSource<
   let isDetached = false;
   /** From `switchTo` until the form is empty. What is in it now isn't for the old name. */
   let isLeaving = false;
+  /** What there is for the old name is saved, or on its way. */
+  let hasLeft = false;
   /** The end of a load that `switchTo` waits for. */
   let lastLoad: Promise<unknown> | undefined;
   /** The fields that somebody changed while the storage was answering. */
   const changed = new Set<TField>();
 
-  /** Another one for each user. */
-  let visit: object;
   /** Takes the form as it is now, and knows nothing of what was before. */
   const begin = (): void => {
-    visit = {};
     const { defaults, sent: count, values } = form.read();
     draft = pick(values);
     base = defaults && pick(defaults);
@@ -160,7 +159,7 @@ export function persistFormSource<
     shown = copy(values);
     sentCount = count;
     next = sending = sent = late = waiting = undefined;
-    isOwn = isLoading = isOver = isLeaving = false;
+    isOwn = isLoading = isOver = isLeaving = hasLeft = false;
     changed.clear();
   };
   begin();
@@ -193,10 +192,8 @@ export function persistFormSource<
   /** Not in the middle of what the form is telling. */
   const bringBack = (values: Draft): void => {
     isOwn = true;
-    const from = visit;
     queueMicrotask(() => {
-      if (from === visit && !isLeaving && !isDetached && !next)
-        form.write(values as Partial<TValues>);
+      if (!isDetached && !next) form.write(values as Partial<TValues>);
     });
   };
 
@@ -421,6 +418,8 @@ export function persistFormSource<
         });
       }
       await lastLoad;
+      if (isDetached) return;
+      hasLeft = true;
       await api.switchTo(name, () => {
         try {
           return reset();
@@ -435,11 +434,14 @@ export function persistFormSource<
       const isOnItsWay = sending !== undefined && !sending.isChanged;
       // Written before the storage answered: it has to wait for the rest of the draft, or
       // it would replace that.
-      if (!isOnItsWay && !(isLoading && (changed.size > 0 || isOver))) {
+      const hasMore = !hasLeft && isLoading && (changed.size > 0 || isOver);
+      if (!isOnItsWay && !hasMore) {
         api.destroy();
         return;
       }
-      const isWritten = api.flush().then(api.destroy);
+      const isWritten = hasLeft
+        ? Promise.resolve(api.destroy())
+        : api.flush().then(api.destroy);
       if (!isOnItsWay) return;
       forgetWhenSent(isWritten).catch((error: unknown) => {
         const { name, onError } = api.getOptions();

@@ -159,6 +159,22 @@ Without the `key`, one form goes from record to record, and what is typed in the
 
 **Give the record to the form as its default values**, not with `setValue`: a draft is what differs from them. Give every field a default value, also a list box.
 
+## The next user
+
+Put the user into the name, and into the `key` of the form, as with a record above. Then somebody else who logs in gets a form of their own.
+
+If the form stays on the page, switch its draft, and say what an empty form is:
+
+```ts
+await draft.switchTo(`application:${userId}`, () => {
+  form.reset({ name: "", letter: "", password: "" });
+});
+```
+
+What the last user wrote stays under the old name. List all fields, also those that aren't saved. If the form got a record of the last user as its default values, give it other ones too: with TanStack Form in React, they come back when the form is drawn again.
+
+[More about several users](/guides/several-users#the-next-user)
+
 ## If your app saves by itself
 
 An autosave or a "Save" button that doesn't use the submit function has to say that the text is safe. Make it the new default values:

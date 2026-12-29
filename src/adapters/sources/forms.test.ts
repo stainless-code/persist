@@ -331,6 +331,203 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(saved()).toBeUndefined();
   });
 
+  it("belongs to the one who wrote it, and the next user gets an empty form", async () => {
+    const { draft, form, memory, saved, storage } = await setup();
+    const reset = () => form.reset(structuredClone(EMPTY));
+    form.set("password", "of a");
+    form.set("name", "Ada");
+    form.set("skills", [{ title: "Mathematics" }]);
+    await storage.setItem("b", {
+      state: { ...EMPTY, letter: "by b" },
+      version: 0,
+    });
+    await draft.switchTo("b", reset);
+    await later();
+    expect(form.values()).toEqual({ ...EMPTY, letter: "by b" });
+    form.set("name", "Bea");
+    expect(saved("b")).toEqual({ name: "Bea", letter: "by b", skills: [] });
+
+    await draft.switchTo("c", reset);
+    await later();
+    expect(form.values()).toEqual(EMPTY);
+    expect(memory.getItem("c")).toBeNull();
+    await draft.switchTo("application", reset);
+    await later();
+    expect(form.values()).toEqual({
+      ...EMPTY,
+      name: "Ada",
+      skills: [{ title: "Mathematics" }],
+    });
+    form.reset();
+    expect(saved()).toBeUndefined();
+    expect(saved("b")).toBeDefined();
+  });
+
+  it("doesn't show the next user the record of the last one", async () => {
+    const { draft, form, memory, saved } = await setup();
+    // The app shows a record of Ada, whose values are the default ones now.
+    form.reset({ ...EMPTY, name: "Ada", password: "of a" });
+    form.set("letter", "Dear");
+    await draft.switchTo("b", () => form.reset(structuredClone(EMPTY)));
+    await later();
+    expect(form.values()).toEqual(EMPTY);
+    expect(memory.getItem("b")).toBeNull();
+    expect(saved()).toMatchObject({ name: "Ada", letter: "Dear" });
+  });
+
+  it("goes to the last one when two switches overlap", async () => {
+    const { draft, form, memory, saved } = await setup();
+    const reset = () => form.reset(structuredClone(EMPTY));
+    memory.setItem("c", '{"state":{"name":"Cleo"},"version":0}');
+    form.set("name", "Ada");
+    await draft.switchTo("b", reset);
+    const second = draft.switchTo("b", reset);
+    form.set("name", "of nobody");
+    await Promise.all([second, draft.switchTo("c", reset)]);
+    await later();
+    expect(form.values()).toEqual({ ...EMPTY, name: "Cleo" });
+    expect(saved("b")).toBeUndefined();
+    expect(saved()?.name).toBe("Ada");
+  });
+
+  it("is completed first when the last user wrote before it was loaded", async () => {
+    const { form, memory, saved } = await setup();
+    memory.setItem("slow", '{"state":{"letter":"Dear"},"version":0}');
+    memory.setItem("b", '{"state":{"letter":"by b"},"version":0}');
+    const draft = form.persist({
+      name: "slow",
+      storage: createJSONStorage<Draft>(() => ({
+        async getItem(name) {
+          await later(10);
+          return memory.getItem(name);
+        },
+        setItem: (name, raw) => memory.setItem(name, raw),
+        removeItem: (name) => memory.removeItem(name),
+      }))!,
+    });
+    form.set("name", "Ada");
+    const switched = draft.switchTo("b", () =>
+      form.reset(structuredClone(EMPTY)),
+    );
+    form.set("name", "of nobody");
+    await switched;
+    await later();
+    expect(saved("slow")).toMatchObject({ name: "Ada", letter: "Dear" });
+    expect(form.values()).toEqual({ ...EMPTY, letter: "by b" });
+    draft.destroy();
+
+    // Closed while it waits: the draft is completed, and the form stays as it is.
+    memory.setItem("again", '{"state":{"letter":"Dear"},"version":0}');
+    form.reset(structuredClone(EMPTY));
+    const other = form.persist({
+      name: "again",
+      storage: createJSONStorage<Draft>(() => ({
+        async getItem(name) {
+          await later(10);
+          return memory.getItem(name);
+        },
+        setItem: (name, raw) => memory.setItem(name, raw),
+        removeItem: (name) => memory.removeItem(name),
+      }))!,
+    });
+    form.set("name", "Ada");
+    const late = other.switchTo("b", () => form.reset(structuredClone(EMPTY)));
+    other.destroy();
+    await late;
+    await later(20);
+    expect(saved("again")).toMatchObject({ name: "Ada", letter: "Dear" });
+    expect(form.values().name).toBe("Ada");
+    expect(other.getOptions().name).toBe("again");
+  });
+
+  it("isn't changed by a send of the last user that ends after the switch", async () => {
+    const { draft, form, saved } = await setup();
+    form.set("name", "Ada");
+    let arrive = () => {};
+    const sent = form.send(
+      () => new Promise<void>((resolve) => (arrive = resolve)),
+    );
+    await later();
+    await draft.switchTo("b", () => form.reset(structuredClone(EMPTY)));
+    form.set("name", "Bea");
+    arrive();
+    await sent;
+    await later();
+    expect(form.values().name).toBe("Bea");
+    expect(saved("b")?.name).toBe("Bea");
+    form.set("letter", "Dear");
+    expect(saved("b")).toMatchObject({ name: "Bea", letter: "Dear" });
+  });
+
+  it("is saved for nobody when `reset` throws, until a later switch succeeds", async () => {
+    const { draft, form, memory, saved } = await setup();
+    form.set("name", "Ada");
+    const failed = draft.switchTo("b", () => {
+      throw new Error("no way");
+    });
+    expect(failed).rejects.toThrow("no way");
+    await failed.catch(() => {});
+    form.set("letter", "of nobody");
+    await later();
+    expect(memory.getItem("b")).toBeNull();
+    await draft.switchTo("b", () => form.reset(structuredClone(EMPTY)));
+    form.set("name", "Bea");
+    expect(saved("b")).toMatchObject({ name: "Bea", letter: "" });
+    expect(saved()).toMatchObject({ name: "Ada", letter: "" });
+  });
+
+  it("stays as it is after destroy, also when that comes in the middle of a switch", async () => {
+    for (const isLate of [true, false]) {
+      const { draft, form, saved } = await setup();
+      const reset = () => form.reset(structuredClone(EMPTY));
+      form.set("name", "Ada");
+      if (isLate) draft.destroy();
+      const switched = draft.switchTo("b", reset);
+      draft.destroy();
+      await switched;
+      expect(form.values().name).toBe("Ada");
+      form.set("letter", "after");
+      await later();
+      expect(saved("b")).toBeUndefined();
+      expect(saved()).toMatchObject({ name: "Ada", letter: "" });
+    }
+  });
+
+  it("stays as it is when it is closed on its way to the server, in the middle of a switch", async () => {
+    for (const ticks of [0, 1, 2, 3, 5, 8]) {
+      const { draft, form, memory, saved } = await setup();
+      memory.setItem("b", '{"state":{"name":"Bea"},"version":0}');
+      form.set("name", "Ada");
+      // While it is sent, `destroy` has to wait.
+      let arrive = () => {};
+      const sent = form.send(
+        () => new Promise<void>((resolve) => (arrive = resolve)),
+      );
+      await later();
+      const switched = draft.switchTo("b", () =>
+        form.reset(structuredClone(EMPTY)),
+      );
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      const isLate = draft.getOptions().name === "b";
+      draft.destroy();
+      const before = form.values().name;
+      await switched;
+      await later();
+      if (!isLate) expect(before).toBe("Ada");
+      expect(form.values().name).toBe(before);
+      expect(draft.getOptions().name).toBe(isLate ? "b" : "application");
+      form.set("letter", "after");
+      await later();
+      expect(JSON.stringify([saved("b"), saved()])).not.toContain("after");
+      arrive();
+      await sent;
+      await later();
+      expect(saved("b")?.name).toBe("Bea");
+      // It arrived, so its draft is over.
+      if (!isLate) expect(saved()).toBeUndefined();
+    }
+  });
+
   it("stops with destroy, and writes what still waits", async () => {
     const { form, saved, storage } = await setup();
     const draft = form.persist({ name: "slow", storage, throttleMs: 10_000 });

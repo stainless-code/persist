@@ -4,7 +4,7 @@ import { atom, createStore as createJotaiStore } from "jotai/vanilla";
 import { makeAutoObservable, observable, toJS } from "mobx";
 import { createPinia, defineStore } from "pinia";
 import { proxy, snapshot } from "valtio/vanilla";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 
 import { persistAtom as persistJotaiAtom } from "../src/adapters/sources/jotai";
@@ -313,4 +313,24 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(read()).toEqual(START);
     expect(saved("b")).toBeUndefined();
   });
+});
+
+it("warns during development when `reset` has left the last user’s state", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const store = createStore(() => fresh());
+  const api = persistZustand(store, { name: "a" });
+  stop.push(() => api.destroy());
+  await settle();
+  const reset = () => store.setState(store.getInitialState(), true);
+  // Nobody has changed anything: that is how a guest logs in.
+  await api.switchTo("b", reset);
+  store.setState({ theme: "dark" });
+  await api.switchTo("c", reset);
+  expect(warn).not.toHaveBeenCalled();
+  store.setState({ theme: "dark" });
+  await api.switchTo("d", () => {});
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(warn.mock.calls[0]![0]).toContain("didn't change the state");
+  vi.unstubAllEnvs();
 });

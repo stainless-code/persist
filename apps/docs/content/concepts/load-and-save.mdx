@@ -4,7 +4,7 @@ description: What happens after a reload, with each change, when something goes 
 sidebar:
   label: Load, save, stop
 search:
-  keywords: ["onError", "rehydrate", "destroy", "errors", "setOptions"]
+  keywords: ["onError", "rehydrate", "destroy", "errors", "setOptions", "switchTo"]
 related:
   - /frameworks
   - /reference/options
@@ -61,6 +61,6 @@ The state stays, and `await saved.rehydrate()` loads what is saved in the new pl
 
 Two storages can hold the same name. For Persist, those are two entries.
 
-**Change the name first, and only then the state.** If you empty the store before, the empty state is saved over the old entry.
+**For another user, use [`switchTo`](/guides/several-users#the-next-user).** It empties the store at the right moment. If you do it yourself, change the name first, and only then the state. Otherwise the empty state is saved over the old entry.
 
 Something typed during the first load of a name stays in the state, but isn't saved under that name if you change it before the load is over. Persist doesn't know the rest of the entry yet, and would replace it.

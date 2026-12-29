@@ -610,6 +610,27 @@ it("follows a store to another name", async () => {
   expect(text(".top .name")).toEqual(["cart:ada"]);
 });
 
+it("follows a store to the next user, and shows when emptying it failed", async () => {
+  save({ open: true }, { name: "menu" });
+  const { source, api } = save({ count: 1 }, { name: "cart:ada" });
+  source.setState(() => ({ count: 2 }));
+  localStorage.setItem("cart:bea", '{"state":{"count":7},"version":0}');
+  draw();
+  await see(() => expect(all(".row")).toHaveLength(2));
+  press("cart:ada");
+  await see(() => expect(text(".top .name")).toEqual(["cart:ada"]));
+  await api.switchTo("cart:bea", () => source.setState(() => ({ count: 0 })));
+  await see(() => expect(text(".top .name")).toEqual(["cart:bea"]));
+  expect(source.getState()).toEqual({ count: 7 });
+  await see(() => expect(answer()).toBe("Yes."));
+  const failed = api.switchTo("cart:cleo", () => {
+    throw new Error("no way");
+  });
+  await expect(failed).rejects.toThrow("no way");
+  await see(() => expect(text(".top .name")).toEqual(["cart:cleo"]));
+  expect(page()?.textContent).toContain("no way");
+});
+
 it("shows a save for the last name under that name", async () => {
   let isFull = true;
   const { source, api } = save(

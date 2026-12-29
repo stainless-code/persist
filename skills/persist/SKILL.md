@@ -57,13 +57,14 @@ const persist = persistSource(
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
 - **`migrate`** — called once with `(state, fromVersion)`; multi-step chains → `createMigrationChain`.
 - **An old tab** — a running tab that meets data with a higher `version` stops saving and calls `onOutdated` once (without it: `onError`, phase `write`). Show a "please reload" there; don't write to the storage yourself. An app that starts with newer data (a rollback) goes on saving.
-- **Another `name`** — `setOptions({ name })`, then `await rehydrate()`. The state stays. For another user, load the page anew; never reset the store before the name changes, or the empty state is saved over the last user's entry. Another `storage` works the same: the same name in two storages is two entries. A waiting save, a retry and a running load end in the old place. A load and a save that has its state keep the options they began with. A tab that stopped as an old one stays stopped until `version` changes.
+- **The next user** — `await switchTo(name, reset)`. It saves what waits under the old name, sets the name, calls `reset`, and loads. `reset` is required: it puts the app's empty state into the store, for every field, also those outside `partialize`. It must be synchronous and is not saved. Never empty the store before the call: that is saved over the last user's entry. If `reset` throws, the promise rejects, and nothing is loaded or saved until a later switch succeeds.
+- **Another `name` that keeps the state** (a guest who logs in and keeps the cart) — `setOptions({ name })`, then `await rehydrate()`. Another `storage` works the same: the same name in two storages is two entries. A waiting save, a retry and a running load end in the old place. A load and a save that has its state keep the options they began with. A tab that stopped as an old one stays stopped until `version` changes.
 - **Teardown** — `persist.destroy()` for non-singleton lifetimes.
 - **Debugging** — `@stainless-code/persist-devtools` adds a TanStack Devtools panel that shows what a reload would bring back, and pretends a full or blocked storage. Stores show up by themselves in development; never register them.
 
 ## `PersistApi` (keep the reference)
 
-`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
+`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `switchTo`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
 
 ## Hydration signal for UI
 

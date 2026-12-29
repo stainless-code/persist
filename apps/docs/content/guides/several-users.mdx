@@ -1,11 +1,11 @@
 ---
 title: Several users on one device
-description: Give each user an entry of their own, load it after the login, and clear every store with one call when they log out.
+description: Give each user an entry of their own, change the user without a reload, and clear every store with one call when they log out.
 sidebar:
   label: Several users, logout
 search:
   boost: 1
-  keywords: ["logout", "clearAll", "registry", "createPersistRegistry", "skipHydration", "rehydrate", "multi user", "login"]
+  keywords: ["logout", "clearAll", "registry", "createPersistRegistry", "skipHydration", "switchTo", "reset", "multi user", "login", "account"]
 related:
   - /reference/options
   - /guides/encrypt
@@ -23,14 +23,71 @@ const saved = persistStore(prefs, {
 });
 
 export async function onLogin(userId: string) {
-  saved.setOptions({ name: `app:prefs:${userId}` });
-  await saved.rehydrate();
+  await saved.switchTo(`app:prefs:${userId}`, () => {
+    prefs.setState(() => ({ theme: "light" }));
+  });
 }
 ```
 
 Until then, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
 
-Another name [doesn't empty your store](/concepts/load-and-save#change-options-later). For a guest who logs in and keeps the cart, that is what you want. When somebody else logs in after that, load the page anew. Don't empty the store before you change the name: Persist would save the empty state for the last user.
+## The next user
+
+Call the same function when somebody else logs in. You don't have to load the page anew:
+
+1. What still waits is saved for the last user, for example with [`throttleMs`](/guides/save-less-often). A slow storage holds up nobody: that save goes on by itself, and `onError` hears about it if it fails.
+2. Your function empties the store. Persist doesn't save that.
+3. What the next user has saved is loaded.
+
+From the call on, `hasHydrated()` is `false`, and nothing that changes is saved for the last user any more. Wait for the promise before you change the store yourself.
+
+**Your function decides what the next user sees.** Persist can't know what empty means in your app. Put back every field, also those that [`partialize`](/guides/save-a-part) leaves out, such as a token:
+
+| Your store | How to empty it |
+| --- | --- |
+| Zustand | `store.setState(store.getInitialState(), true)` |
+| TanStack Store | `store.setState(() => createEmpty())` |
+| Jotai | `store.set(prefsAtom, createEmpty())` |
+| Redux | `store.dispatch(reset())`, an action of your own |
+| Pinia | `store.$reset()`. A setup store needs its own |
+| Valtio, MobX | `Object.assign(state, createEmpty())` |
+| [A form](/guides/drafts#the-next-user) | `form.reset({ name: "", letter: "" })` |
+
+`createEmpty` is a function of yours that returns the empty state. It has to make new lists each time, since Valtio and MobX change them in place.
+
+- **It has to be done when it returns.** With a promise, one user would be seen under the name of another for a moment. So TypeScript refuses it, and Persist does too.
+- **If it throws,** `onError` hears about it and the promise of `switchTo` rejects. Then Persist loads and saves nothing until a later switch succeeds.
+- **If you switch twice in a row,** the last call wins, and both promises end when its state is there.
+
+With several stores, switch all of them:
+
+```ts ts2js
+export async function onLogin(userId: string) {
+  await Promise.all([
+    savedPrefs.switchTo(`app:prefs:${userId}`, emptyPrefs),
+    savedCart.switchTo(`app:cart:${userId}`, emptyCart),
+  ]);
+}
+```
+
+**Never empty the store before the switch.** For Persist, that is a change by the last user, and it is saved over their entry.
+
+## Keep a guest's cart
+
+Somebody fills a cart and logs in after that. Here the state has to stay. So change only the name, and load on top of it:
+
+```ts ts2js
+export async function onGuestLogin(userId: string) {
+  savedCart.setOptions({ name: `app:cart:${userId}` });
+  await savedCart.rehydrate();
+}
+```
+
+What the user has saved goes over what the guest has, field by field. To put both carts together, say how with [`merge`](/reference/options#merge). The result is saved with the next change.
+
+The guest's entry stays under the old name, with everything [up to the login](/concepts/load-and-save#another-name-or-storage).
+
+Never do this for the next user. They would see the state of the last one, and save it as their own.
 
 ## Clear everything at logout
 
@@ -41,17 +98,20 @@ import { createPersistRegistry } from "{{pkg}}";
 
 const registry = createPersistRegistry();
 
-persistStore(prefs, { name: "app:prefs", storage, registry });
-persistStore(cart, { name: "app:cart", storage, registry });
+const savedPrefs = persistStore(prefs, { name: "app:prefs", storage, registry });
+const savedCart = persistStore(cart, { name: "app:cart", storage, registry });
 
 export async function logout() {
   await registry.clearAll();
-  location.assign("/login");
+  await Promise.all([
+    savedPrefs.switchTo("app:prefs", emptyPrefs),
+    savedCart.switchTo("app:cart", emptyCart),
+  ]);
 }
 ```
 
-`clearAll` tries every store, also when one of them fails.
+`clearAll` tries every store, also when one of them fails. Then it throws the first error, so catch it if the switch has to happen anyway.
 
-**The state is still in memory** after this, and the next change would save it again. Load the page anew as above, or reset your stores first.
+**The state is still in memory** after `clearAll`, and the next change would save it again. That is why the example switches. A page that you load anew does the same: `location.assign("/login")`.
 
-For one store, `saved.clearStorage()` does the same.
+To keep the entries for the next login, leave out `clearAll` and only switch. For one store, `saved.clearStorage()` does the same as `clearAll`.

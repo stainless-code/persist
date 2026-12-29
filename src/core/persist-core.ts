@@ -402,8 +402,11 @@ export interface InspectHub {
  */
 export type SaveStatus = "saved" | "saving" | "failed";
 
-/** Anything but a promise. What `reset` returns is ignored, but it has to be done then. */
-type Done =
+/**
+ * What `reset` of {@link PersistApi.switchTo} may return: anything but a promise. It is
+ * ignored, but the store has to be empty by then.
+ */
+export type ResetResult =
   | void
   | null
   | undefined
@@ -456,7 +459,7 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * });
    * ```
    */
-  switchTo: (name: string, reset: () => Done) => Promise<void>;
+  switchTo: (name: string, reset: () => ResetResult) => Promise<void>;
   /**
    * Write a waiting change now, and wait until the storage has it. The write starts
    * before `flush` returns, so it also works while a page goes away. Resolves to
@@ -2201,6 +2204,7 @@ export function persistSource<TState, TPersistedState = TState>(
         // The state isn't that of this name, or this tab saves nothing.
       } else if (hasHydratedFlag || at.isLoaded) {
         leavePlace(at.hasFailed);
+        // Also when that has saved: a listener may have changed the store in answer to it.
         const slice = plain(getPersistedSlice(of));
         const { saveCount } = at;
         save = () => {
@@ -2221,7 +2225,10 @@ export function persistSource<TState, TPersistedState = TState>(
             });
           at.finishing = finishing;
         };
-        if (isWaiting) save();
+        if (isWaiting) {
+          save();
+          save = undefined;
+        }
       }
     } catch (error) {
       // `onError` or `partialize` may throw. The next user must come all the same.
@@ -2271,7 +2278,7 @@ export function persistSource<TState, TPersistedState = TState>(
       internalSetState = false;
     }
     if (isOver()) return;
-    needsReset = writeAfterLoad = false;
+    needsReset = false;
     const state = source.getState();
     if (
       inspection &&

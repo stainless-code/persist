@@ -231,6 +231,19 @@ describe("switchTo", () => {
     expect(all.api.getSaveStatus()).toBe("saved");
   });
 
+  it("doesn’t try that again for a state that came from the storage", async () => {
+    let tries = 0;
+    const all = await open({
+      backend: full(() => ++tries > 0),
+    });
+    await settle();
+    all.type("by a");
+    await all.api.switchTo("a", emptyOf(all));
+    expect(tries).toBe(2);
+    await all.api.switchTo("b", emptyOf(all));
+    expect(tries).toBe(2);
+  });
+
   it("goes on when saving fails, also when `onError` throws", async () => {
     const thrown: unknown[] = [];
     // Such an error has to come out somewhere, as an unhandled rejection.
@@ -307,6 +320,18 @@ describe("switchTo", () => {
     }
   });
 
+  it("saves that for nobody either when `setOptions` comes in between", async () => {
+    const all = await open();
+    all.type("by a");
+    const switched = all.api.switchTo("b", emptyOf(all));
+    all.type("by nobody");
+    all.api.setOptions({ name: "c" });
+    await switched;
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+    expect(saved("c")).toBeUndefined();
+    expect(all.api.getOptions().name).toBe("b");
+  });
+
   it("keeps a change of a store that tells it later for the last user", async () => {
     for (const isLast of [true, false]) {
       const source = createMockSource<Notes>({ notes: [] });
@@ -329,6 +354,27 @@ describe("switchTo", () => {
     }
   });
 
+  it("keeps what a listener of the last save changes in such a store", async () => {
+    const source = createMockSource<Notes>({ notes: [] });
+    const all = await open({
+      source: {
+        ...source,
+        subscribe: (listener) =>
+          source.subscribe(() => queueMicrotask(listener)),
+      },
+      throttleMs: 1000,
+    });
+    all.type("by a");
+    await Promise.resolve();
+    const stop = all.api.onSaveStatus((status) => {
+      if (status !== "saved") return;
+      stop();
+      source.setState((state) => ({ ...state, theme: "just saved" }));
+    });
+    await all.api.switchTo("b", emptyOf(all));
+    expect(saved("a")).toEqual({ notes: ["by a"], theme: "just saved" });
+  });
+
   it("treats a change while it loads as at a normal start", async () => {
     save("b", { theme: "dark" });
     const all = await open({ backend: createSlow().backend });
@@ -338,6 +384,30 @@ describe("switchTo", () => {
     expect(await all.api.flush()).toBe(true);
     expect(saved("b")).toEqual({ notes: ["by b"], theme: "dark" });
     expect(saved("a")).toBeUndefined();
+  });
+
+  it("also when a listener makes it at once, in a store that changes in place", async () => {
+    const state: Notes = { notes: [] };
+    const listeners = new Set<() => void>();
+    const change = (next: Partial<Notes>) => {
+      Object.assign(state, next);
+      for (const listener of listeners) listener();
+    };
+    const { api } = await open({
+      source: {
+        getState: () => state,
+        setState: (updater) => change(updater(state)),
+        subscribe: (listener) => {
+          listeners.add(listener);
+          return { unsubscribe: () => listeners.delete(listener) };
+        },
+        toPlain: (slice) => structuredClone(slice),
+      },
+    });
+    api.onHydrate(() => change({ theme: "of b" }));
+    await api.switchTo("b", () => change({ notes: [] }));
+    expect(await api.flush()).toBe(true);
+    expect(saved("b")).toEqual({ notes: [], theme: "of b" });
   });
 
   it("goes to the last one when calls overlap, and all of them end with it", async () => {
@@ -391,6 +461,44 @@ describe("switchTo", () => {
     expect(saved("b")).toEqual({ theme: "blue", notes: ["by b"] });
     expect(saved("c")).toBeUndefined();
     expect(all.source.getState()).toEqual({ notes: [] });
+  });
+
+  it("adds up what was typed in two such visits", async () => {
+    const all = await open({
+      backend: slowReads(10),
+      merge: (persisted, now) => ({
+        notes: [...(persisted as Notes).notes, ...now.notes],
+      }),
+    });
+    save("a", { notes: ["old"] });
+    all.type("1");
+    void all.api.switchTo("b", emptyOf(all));
+    await settle(1);
+    void all.api.switchTo("a", emptyOf(all));
+    await settle(1);
+    all.type("2");
+    const switched = all.api.switchTo("b", emptyOf(all));
+    all.type("by nobody");
+    await switched;
+    await settle(40);
+    expect(saved("a")).toEqual({ notes: ["old", "1", "2"] });
+  });
+
+  it("replaces no newer version with it", async () => {
+    let outdated = 0;
+    const all = await open({
+      backend: slowReads(5),
+      onOutdated: () => outdated++,
+    });
+    await all.api.flush();
+    void all.api.switchTo("a", emptyOf(all));
+    await settle(1);
+    all.type("typed");
+    save("a", { pages: 1 }, 2, Date.now());
+    await all.api.switchTo("b", emptyOf(all));
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(2);
+    expect(outdated).toBe(1);
   });
 
   it("brings that back when they return before it is saved", async () => {
