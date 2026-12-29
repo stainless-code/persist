@@ -7,7 +7,7 @@ sidebar:
   label: IndexedDB
 search:
   boost: 2
-  keywords: ["indexeddb", "idb-keyval", "DataCloneError", "large state", "createIdbStorage", "react indexeddb"]
+  keywords: ["indexeddb", "idb-keyval", "DataCloneError", "large state", "createIdbStorage", "react indexeddb", "InvalidStateError", "The database connection is closing"]
 related:
   - /frameworks
   - /guides/several-tabs
@@ -64,13 +64,26 @@ IndexedDB refuses functions. If your store has actions in it, name the fields to
 
 ## A database of its own
 
-All entries are in the database `keyval-store`. To keep yours apart:
+All entries are in the database `keyval-store`. To keep yours apart, give the names of a database and of an object store in it:
 
 ```ts
-import { createStore } from "idb-keyval";
-
-createIdbStorage<Library>({ store: createStore("my-app", "state") });
+createIdbStorage<Library>({ store: ["my-app", "state"] });
 ```
+
+Persist creates them with the first load or save. Use one object store for each database, because a second one isn't created.
+
+`store` also takes a store from `createStore` of `idb-keyval`, or a function of your own that works like one.
+
+## When the browser closes the connection
+
+A browser can close the connection to IndexedDB while your page is open, for example after a long sleep. The next load, save or removal opens it again and goes on. You don't have to set anything up.
+
+It has limits:
+
+- **What is under way at that moment** fails, and [`onError`](/help) gets the error of a load or a save. The next change saves everything.
+- **Data that the browser has deleted** is gone. The next change saves what is on the page now.
+- **A function as `store`** is yours, also one from `createStore`. Persist calls it as it is, and it has to open its connection again itself. If it comes from `createStore`, you can give the same two names instead, and Persist does it. If it encrypts or changes what is saved, keep the function: the names would skip that.
+- **If your app calls `idb-keyval` directly too,** and that connection is lost before Persist has loaded or saved anything in the default database, Persist can't use it until a reload.
 
 ## Other tabs
 
