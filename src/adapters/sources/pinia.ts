@@ -97,7 +97,6 @@ export function persistStore<
         unsubscribe: store.$subscribe(() => listener(), { detached: true }),
       }),
       toPlain: withoutProxies,
-      tellsLater: true,
     },
     options,
   );

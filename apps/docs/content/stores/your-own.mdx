@@ -42,6 +42,5 @@ export const prefsReady = toHydrationSignal(saved);
 - `subscribe` returns an object with `unsubscribe`, not a function.
 - Call the listeners after each change, also when the change came through `setState`.
 - If your store wraps its values in proxies, add `toPlain`. It gets what is about to be saved and returns it without them, because IndexedDB can't save a proxy. Add it too if your store changes its lists in place, and return a copy. Otherwise a save that `retryWrite` tries again can contain what was added since, for [another name](/concepts/load-and-save#change-options-later).
-- If your store tells a change a moment after it happened, as Vue does with `watch`, set `tellsLater: true`. Then Persist compares the state, and a change right before `clearStorage()` doesn't bring the entry back. Such a store needs `toPlain`, or a `getState` that returns a new object after each change. If your store tells each change at once, `tellsLater: false` saves Persist the comparison.
 
 The [home page](/) saves its drum in this way.

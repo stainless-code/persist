@@ -1537,3 +1537,173 @@ describe("a save that goes on under a name that was left", () => {
     expect(saved("b")).toBeUndefined();
   });
 });
+
+describe("a change of something that isn’t saved", () => {
+  type All = Notes & { menu?: number };
+  /** `isLater`: tells a change a moment later, as Valtio and Vue do. */
+  const openMenu = async (
+    options: Parameters<typeof open>[0] = {},
+    isLater = false,
+  ) => {
+    const inner = createMockSource<Notes>({ notes: [] });
+    const all = await open({
+      partialize: ({ notes, theme }) => ({ notes, theme }),
+      source: {
+        ...inner,
+        subscribe: (listener) =>
+          inner.subscribe(() =>
+            isLater ? queueMicrotask(listener) : listener(),
+          ),
+      },
+      ...options,
+    });
+    let menu = 0;
+    const touch = () =>
+      all.source.setState((state): All => ({ ...state, menu: ++menu }));
+    return { ...all, touch };
+  };
+  /** Writes down each write. `isFull` decides when it ends. */
+  const createLog = (ms = 0) => {
+    const log: string[] = [];
+    let failures = 0;
+    const slow = slowReads(1, ms);
+    const backend: StateStorage = {
+      ...slow,
+      async setItem(name, raw) {
+        log.push(name);
+        const isBad = failures-- > 0;
+        if (!isBad) return slow.setItem(name, raw);
+        await settle(ms);
+        throw new Error("busy");
+      },
+    };
+    return { backend, fail: (times: number) => (failures = times), log };
+  };
+
+  it("doesn’t end a save that is tried again", async () => {
+    const { backend, fail, log } = createLog(15);
+    const { api, touch, type } = await openMenu({
+      backend,
+      retryWrite: tryAgain,
+      throttleMs: 5,
+    });
+    await api.flush();
+    fail(1);
+    type("typed");
+    await settle(10);
+    touch();
+    await settle(60);
+    expect(saved("a")?.notes).toEqual(["typed"]);
+    expect(api.getSaveStatus()).toBe("saved");
+    expect(log).toEqual(["a", "a"]);
+  });
+
+  it("doesn’t end it either after the app came back to that name", async () => {
+    const { backend, fail } = createLog(15);
+    const { api, touch, type } = await openMenu({
+      backend,
+      retryWrite: tryAgain,
+      throttleMs: 5,
+    });
+    await api.flush();
+    fail(1);
+    type("typed");
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    touch();
+    await settle(60);
+    expect(saved("a")?.notes).toEqual(["typed"]);
+  });
+
+  it("doesn’t make a removal forgotten that is on its way", async () => {
+    save("a", { notes: ["x"] });
+    const { api, source, touch } = await openMenu({
+      backend: slowReads(1, 20),
+    });
+    await api.flush();
+    void api.clearStorage();
+    await settle(1);
+    source.setState((all) => ({ ...all }));
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: [] }));
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    touch();
+    expect(source.getState().notes).toEqual([]);
+    await settle(40);
+  });
+
+  it("isn’t waiting while a place loads", async () => {
+    save("a", { notes: ["x"] });
+    const { api, touch, type } = await openMenu({ backend: slowReads(10) });
+    const seen: string[] = [];
+    api.onSaveStatus((status) => seen.push(status));
+    touch();
+    api.setOptions({ name: "b" });
+    expect(seen).toEqual([]);
+    await api.rehydrate();
+    type("typed");
+    await api.flush();
+    expect(saved("b")?.notes).toEqual(["typed"]);
+  });
+
+  it("saves the state under the next name, if nothing is there", async () => {
+    const { api, touch, type } = await openMenu();
+    type("typed");
+    api.setOptions({ name: "b" });
+    await api.rehydrate();
+    expect(saved("b")).toBeUndefined();
+    touch();
+    expect(saved("b")).toEqual({ notes: ["typed"] });
+  });
+
+  it("writes nothing over what was loaded from a save on its way, unless that fails", async () => {
+    for (const isFailing of [false, true]) {
+      const { backend, fail, log } = createLog(10);
+      const { api, source, touch, type } = await openMenu({ backend });
+      await api.flush();
+      if (isFailing) fail(1);
+      type("typed");
+      api.setOptions({ name: "b" });
+      source.setState(() => ({ notes: [] }));
+      api.setOptions({ name: "a" });
+      await api.rehydrate();
+      expect(source.getState().notes).toEqual(["typed"]);
+      await settle(30);
+      log.length = 0;
+      touch();
+      await settle(30);
+      expect(log).toEqual(isFailing ? ["a"] : []);
+      expect(saved("a")).toEqual({ notes: ["typed"] });
+      api.destroy();
+      memory.clear();
+    }
+  });
+
+  it("isn’t a real change that a store tells after the name has changed", async () => {
+    const { api, type } = await openMenu({}, true);
+    type("by a");
+    api.setOptions({ name: "b" });
+    await settle();
+    expect(saved("a")?.notes).toEqual(["by a"]);
+    expect(saved("b")).toBeUndefined();
+  });
+
+  it("doesn’t save what was typed before the first load began", async () => {
+    let removals = 0;
+    const { api, touch, type } = await openMenu({
+      backend: { ...slowReads(1), removeItem: () => void removals++ },
+      skipHydration: true,
+      skipPersist: ({ notes }) => notes.length === 1,
+    });
+    type("one");
+    await api.rehydrate();
+    type("two");
+    await api.flush();
+    expect(removals).toBe(0);
+    expect(saved("a")?.notes).toEqual(["one", "two"]);
+    touch();
+    expect(api.getSaveStatus()).toBe("saved");
+  });
+});

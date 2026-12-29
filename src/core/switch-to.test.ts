@@ -350,7 +350,6 @@ describe("switchTo", () => {
       const all = await open({
         source: {
           ...source,
-          tellsLater: true,
           subscribe: (listener) =>
             source.subscribe(() => queueMicrotask(listener)),
         },
@@ -372,7 +371,6 @@ describe("switchTo", () => {
     const all = await open({
       source: {
         ...source,
-        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -556,7 +554,6 @@ describe("switchTo", () => {
       },
       source: {
         ...source,
-        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -718,7 +715,6 @@ describe("switchTo", () => {
       backend: full((name) => name === "a"),
       source: {
         ...source,
-        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -806,7 +802,6 @@ describe("switchTo", () => {
       // The change by `reset` is told only when the load has failed already.
       source: {
         ...source,
-        tellsLater: true,
         subscribe: (listener) =>
           source.subscribe(() => queueMicrotask(listener)),
       },
@@ -822,13 +817,12 @@ describe("switchTo", () => {
 });
 
 describe("`switchTo` after a clear", () => {
-  const openLater = (tellsLater?: boolean) => {
+  const openLater = () => {
     const source = createMockSource<Notes>({ notes: [] });
     return {
       ...source,
       subscribe: (listener: () => void) =>
         source.subscribe(() => queueMicrotask(listener)),
-      tellsLater,
     };
   };
 
@@ -851,19 +845,15 @@ describe("`switchTo` after a clear", () => {
   });
 
   it("saves a change right after `clearStorage`, but none from before", async () => {
-    for (const tellsLater of [undefined, true]) {
-      for (const isChanged of [false, true]) {
-        const all = await open({ source: openLater(tellsLater) });
-        all.type("before");
-        void all.api.clearStorage();
-        if (isChanged) all.source.setState(() => ({ notes: ["after"] }));
-        await all.api.switchTo("b", emptyOf(all));
-        await settle();
-        expect(saved("a")).toEqual(
-          isChanged ? { notes: ["after"] } : undefined,
-        );
-        memory.clear();
-      }
+    for (const isChanged of [false, true]) {
+      const all = await open({ source: openLater() });
+      all.type("before");
+      void all.api.clearStorage();
+      if (isChanged) all.source.setState(() => ({ notes: ["after"] }));
+      await all.api.switchTo("b", emptyOf(all));
+      await settle();
+      expect(saved("a")).toEqual(isChanged ? { notes: ["after"] } : undefined);
+      memory.clear();
     }
   });
 
@@ -926,7 +916,7 @@ describe("`switchTo` after a clear", () => {
     const all = await open({
       backend: slowReads(5),
       skipHydration: true,
-      source: openLater(true),
+      source: openLater(),
     });
     void all.api.rehydrate();
     all.type("early, for a");
@@ -966,7 +956,7 @@ describe("`switchTo` after a clear", () => {
 
   it("keeps a change after `clearStorage` when a listener switches again meanwhile", async () => {
     const all = await open({
-      source: openLater(true),
+      source: openLater(),
       backend: slowReads(1, 5),
     });
     await all.api.flush();

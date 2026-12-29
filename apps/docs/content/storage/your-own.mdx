@@ -38,6 +38,7 @@ persistStore(store, {
 ```
 
 - **Return `null`** when there is nothing under this name.
+- **`getItem` is also called** when a change leaves what is saved as it was. Persist looks whether it is still there, and writes nothing if it is.
 - **Throw** when something fails. `onError` hears about it, and your store keeps working.
 - **[Save less often](/guides/save-less-often)** when each write is a request, as with `throttleMs` here.
 - **[Wait for it](/frameworks)** in your UI if it returns promises.

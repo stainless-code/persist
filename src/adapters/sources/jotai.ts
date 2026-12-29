@@ -34,7 +34,6 @@ export function persistAtom<TState, TPersistedState = TState>(
 ): PersistApi<TState, TPersistedState> {
   return persistSource(
     {
-      tellsLater: false,
       getState: () => store.get(atom),
       setState: (updater) => store.set(atom, updater),
       subscribe: (listener) => {

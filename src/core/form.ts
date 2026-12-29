@@ -377,8 +377,6 @@ export function persistFormSource<
 
   const api = persistSource<Draft>(
     {
-      // The draft follows the form also when there is nothing to save.
-      tellsLater: false,
       getState: () => draft,
       setState: (updater) => {
         const loaded = updater(draft);

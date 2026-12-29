@@ -67,7 +67,6 @@ export function persistStore<TState, TPersistedState = TState>(
 ): PersistApi<TState, TPersistedState> {
   return persistSource(
     {
-      tellsLater: false,
       getState: () => store.getState(),
       setState: (updater) => {
         const prev = store.getState();
