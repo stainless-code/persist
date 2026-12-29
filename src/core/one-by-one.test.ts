@@ -552,16 +552,49 @@ describe("a `reset` that comes when the last user is back already", () => {
     return { source, cart };
   };
 
-  it("rejects when it empties nothing, and mixes nothing up", async () => {
-    const { source, cart } = await start();
-    const going = cart.api.switchTo("cart:B", () => {});
-    expect(going).rejects.toThrow("left the state of the last user");
+  it("may do nothing, since the other one had emptied both", async () => {
+    for (const make of [undefined, copies]) {
+      for (const isChanged of [false, true]) {
+        const { source, cart } = await start(make);
+        if (isChanged) change(source, { cart: ["by A", "more"] });
+        change(source, { notes: ["by B"] });
+        await cart.api.switchTo("cart:B", () => {});
+        expect(source.getState()).toMatchObject({
+          cart: ["by B"],
+          notes: ["by B"],
+        });
+        expect(saved("cart:A")).toEqual({
+          cart: isChanged ? ["by A", "more"] : ["by A"],
+        });
+        await cart.api.switchTo("cart:C", () => change(source, { cart: [] }));
+        expect(source.getState().cart).toEqual([]);
+        for (const api of opened) api.destroy();
+        memory.clear();
+      }
+    }
+  });
+
+  it("may do nothing in an atom with a list, too", async () => {
+    const atom = createMockSource<string[]>([]);
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const list = persistSource(atom, {
+      name: "list:A",
+      merge: (stored) => stored as string[],
+      storage: createStorage<string[]>(() => memory, jsonCodec()),
+    });
+    opened.push(list);
     await settle();
-    expect(cart.api.hasHydrated()).toBe(false);
-    expect(saved("cart:A")).toEqual({ cart: ["by A"] });
-    expect(saved("cart:B")).toEqual({ cart: ["by B"] });
-    await cart.api.switchTo("cart:B", () => source.setState(empty));
-    expect(source.getState().cart).toEqual(["by B"]);
+    atom.setState(() => ["by A"]);
+    await notes.api.switchTo("notes:B", () => {
+      source.setState(empty);
+      atom.setState(() => []);
+    });
+    await settle();
+    expect(atom.getState()).toEqual(["by A"]);
+    await list.switchTo("list:B", () => {});
+    expect(atom.getState()).toEqual([]);
+    expect(saved("list:A")).toEqual(["by A"]);
   });
 
   it("may set the same as that, in a store that tells it apart", async () => {
@@ -576,13 +609,6 @@ describe("a `reset` that comes when the last user is back already", () => {
     await cart.api.switchTo("cart:B", () => change(source, { cart: ["by A"] }));
     expect(source.getState().cart).toEqual(["by B"]);
     expect(saved("cart:A")).toEqual({ cart: ["by A", "more"] });
-  });
-
-  it("rejects also in a store that makes a new object each time", async () => {
-    const { cart } = await start(copies);
-    const going = cart.api.switchTo("cart:B", () => {});
-    expect(going).rejects.toThrow("left the state of the last user");
-    await settle();
   });
 
   it("may do nothing when that is what the other one had left, or nothing was saved", async () => {

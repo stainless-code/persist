@@ -2796,10 +2796,11 @@ export function persistSource<TState, TPersistedState = TState>(
   /** The load under way belongs to a switch. */
   let arriving: Exclude<Move["kind"], "reset"> | undefined;
   let lastReset: (() => unknown) | undefined;
-  /** Whether it is what the `reset` of another one has left here. */
-  let isAsEmptied: (() => boolean) | undefined;
-  /** Another one had emptied it, and a load has brought it back. Whether it is still that. */
-  let isBroughtBack: (() => boolean) | undefined;
+  /**
+   * What the `reset` of another one has left here. The last user may be back by the time
+   * that this one switches, and its own `reset` may rely on the other one.
+   */
+  let emptied: { slice: TPersistedState } | undefined;
   /** For the devtools only. */
   let emptyState: TState | undefined;
 
@@ -2933,8 +2934,10 @@ export function persistSource<TState, TPersistedState = TState>(
     if (isReset) finishTyped = finish;
     const isSame = watch();
     return () => {
-      if (isReset) isAsEmptied = watch();
-      if (needsReset || isSame()) return;
+      const isIdle = isSame();
+      if (isReset && !round.has(neighbour) && !(emptied && isIdle))
+        emptied = { slice: getPlainSlice() };
+      if (needsReset || isIdle) return;
       if (kind !== "return" || from !== store || !round.has(neighbour))
         return beMoved();
       // That was the state of somebody else.
@@ -2954,7 +2957,6 @@ export function persistSource<TState, TPersistedState = TState>(
     finishTyped?.();
     finishTyped = undefined;
     stop(place);
-    isBroughtBack = undefined;
     const turn = switchCount;
     const isAhead = round.has(neighbour);
     const comeBack = async (): Promise<void> => {
@@ -2964,11 +2966,8 @@ export function persistSource<TState, TPersistedState = TState>(
       place.isLoaded = false;
       arriving = isAhead ? "load" : "return";
       rememberMoved();
-      const isSame = watch();
       await hydrate();
       while (isLoading) await loadEnd();
-      if (isAhead || turn !== switchCount) return moment();
-      if (!isSame() && !isAsEmptied?.()) isBroughtBack = watch();
       await moment();
     };
     if (isAhead) {
@@ -3000,18 +2999,19 @@ export function persistSource<TState, TPersistedState = TState>(
     isLoading = true;
     enterPlace({ ...options, name }, storage!);
     const before = source.getState();
-    // Some stores make a new object each time, and this says nothing then.
-    const isStable = before === source.getState();
-    const isStillThere = isBroughtBack?.() ? isBroughtBack : undefined;
     internalSetState = true;
     try {
       makeMove({ by: neighbour, kind: "reset", store }, () =>
         changeStore(() => {
-          runReset(reset);
-          if (isStillThere?.() && !(isStable && source.getState() !== before))
-            throw new Error(
-              `[persistStore] \`reset\` left the state of the last user in the store. '${name}' isn't loaded.`,
+          if (emptied) {
+            const { slice } = emptied;
+            source.setState((now) =>
+              options.partialize
+                ? shallowSpreadMerge(slice, now)
+                : (slice as unknown as TState),
             );
+          }
+          runReset(reset);
         }),
       );
     } catch (error) {
@@ -3029,7 +3029,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (isOver()) return;
     needsReset = isCleared = isAllCleared = isFresh = false;
     clearing = undefined;
-    isBroughtBack = undefined;
+    emptied = undefined;
     knowNow(NOTHING.at);
     if (inspection) {
       const state = source.getState();
