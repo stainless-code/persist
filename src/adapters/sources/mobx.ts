@@ -23,15 +23,22 @@ export function persistObservable<
   observable: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
+  // Loading merges into the live object, so that a field that wasn't saved
+  // stays the same object. Only what is saved has to be a copy.
+  let isMerging = false;
   return persistSource(
     {
-      getState: () => toJS(observable) as TState,
+      getState: () => (isMerging ? observable : toJS(observable)),
       setState: (updater) => {
         // runInAction — Object.assign on an observable throws under
         // `configure({ enforceActions: "always" })` outside an action.
         runInAction(() => {
-          const next = updater(toJS(observable) as TState);
-          Object.assign(observable, next);
+          isMerging = true;
+          try {
+            Object.assign(observable, updater(observable));
+          } finally {
+            isMerging = false;
+          }
         });
       },
       subscribe: (listener) => {
