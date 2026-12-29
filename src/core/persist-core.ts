@@ -1820,6 +1820,7 @@ export function persistSource<TState, TPersistedState = TState>(
     const form = formOfState(known, options, () => state);
     if (form !== known!.form) return;
     const isOnce = !canRetry || generation !== at.writeGeneration;
+    at.saveCount++;
     void writeSafe((_, save) => saveSlice(at, save, state, !isOnce, form));
   };
 
