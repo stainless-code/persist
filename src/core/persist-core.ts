@@ -1444,7 +1444,9 @@ export function persistSource<TState, TPersistedState = TState>(
   let isCleared = false;
   /** By `clearAll`, as at a logout. */
   let isAllCleared = false;
-  /** For a moment, a change after that belongs to it, if the next user comes. */
+  /** `clearAll` still runs for this place. What changes until its end goes, too. */
+  let clearing: object | undefined;
+  /** `clearAll` still runs elsewhere. A change goes with it if the next user comes at once. */
   let isFresh = false;
   /** To see whether something was saved since the clear. */
   let clearedCount = 0;
@@ -1577,6 +1579,7 @@ export function persistSource<TState, TPersistedState = TState>(
     leftPlaces.add(place);
     // Those are about the place that was cleared.
     isCleared = isAllCleared = isFresh = false;
+    clearing = undefined;
     forgetPlaces();
     options = newOptions;
     storage = newStorage;
@@ -1691,6 +1694,13 @@ export function persistSource<TState, TPersistedState = TState>(
     void Promise.resolve().then(() => {
       if (late === mine) late = undefined;
     });
+  };
+
+  /** Persist has changed it, here or in another store. What `clearAll` has removed stays gone. */
+  const rememberMoved = () => {
+    const isGone = place.known?.isGone;
+    rememberState(NOTHING.at);
+    if (place.known) place.known.isGone = isGone;
   };
 
   /** Whether a change is there that the store hasn't told yet, as Valtio and Vue do later. */
@@ -2175,7 +2185,7 @@ export function persistSource<TState, TPersistedState = TState>(
   const isRealChange = (): boolean => {
     if (!isCleared) return true;
     if (ownChanges > ownChangesHere) {
-      rememberState(nextTime());
+      rememberMoved();
       return false;
     }
     isFresh = isAllCleared && openClears > 0;
@@ -2756,6 +2766,7 @@ export function persistSource<TState, TPersistedState = TState>(
     const at = place;
     const of = options;
     if (
+      clearing ||
       isFresh ||
       (isAllCleared && openClears > 0) ||
       (isCleared && !hasUntold())
@@ -2839,13 +2850,6 @@ export function persistSource<TState, TPersistedState = TState>(
       api.switchTo(options.name, lastReset!).catch(() => {});
       return true;
     };
-  };
-
-  /** What `clearAll` has removed stays gone. */
-  const rememberMoved = () => {
-    const isGone = place.known?.isGone;
-    rememberState(NOTHING.at);
-    if (place.known) place.known.isGone = isGone;
   };
 
   /** A switch of another one has changed the state here. That is no change of the app. */
@@ -2932,6 +2936,7 @@ export function persistSource<TState, TPersistedState = TState>(
     }
     if (isOver()) return;
     needsReset = isCleared = isAllCleared = isFresh = false;
+    clearing = undefined;
     isBroughtBack = undefined;
     rememberState(NOTHING.at);
     if (inspection) {
@@ -2971,27 +2976,34 @@ export function persistSource<TState, TPersistedState = TState>(
     leftPlaces.clear();
     const at = placeOfState();
     const leaves = leaveCount;
+    const mine = {};
     const clearHere = () => {
       const removal = clear(at);
-      if (at === place && at.known) at.known.isGone = true;
       isAllCleared = isCleared;
+      if (at === place) clearing = mine;
       return removal;
     };
-    let removal = clearHere();
-    let count = changeCount;
-    // What changes until this is done goes with it: a store may tell a change from before
-    // only now, or answer one of another store. But not when somebody else is there.
-    let quiet = 0;
-    for (let i = 0; i < 20 && quiet < 5 && leaves === leaveCount; i++) {
-      quiet++;
+    try {
+      let removal = clearHere();
+      let count = changeCount;
+      // What changes until this is done goes with it: a store may tell a change from before
+      // only now, or answer one of another store. But not when somebody else is there.
+      let quiet = 0;
+      for (let i = 0; i < 20 && quiet < 5 && leaves === leaveCount; i++) {
+        quiet++;
+        await removal;
+        await Promise.resolve();
+        if (count === changeCount || leaves !== leaveCount) continue;
+        removal = clearHere();
+        count = changeCount;
+        quiet = 0;
+      }
       await removal;
-      await Promise.resolve();
-      if (count === changeCount || leaves !== leaveCount) continue;
-      removal = clearHere();
-      count = changeCount;
-      quiet = 0;
+    } finally {
+      void moment().then(() => {
+        if (clearing === mine) clearing = undefined;
+      });
     }
-    await removal;
   });
 
   const clear = (at: Place): void | Promise<void> => {
@@ -3003,8 +3015,10 @@ export function persistSource<TState, TPersistedState = TState>(
       cancelPendingWrite();
       writeAfterLoad = false;
       rememberState(nextTime());
+      if (at.known) at.known.isGone = openClears > 0;
       isCleared = true;
       isFresh = isAllCleared = false;
+      clearing = undefined;
       latestWrite = writeOnItsWay = undefined;
     } else {
       leftPlaces.add(at);

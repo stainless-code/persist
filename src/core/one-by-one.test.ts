@@ -304,6 +304,32 @@ describe("a part that no `reset` of another one touches", () => {
     }
   });
 
+  it("stays cleared when it follows another one a moment later, and something else changes then", async () => {
+    const registry = createPersistRegistry();
+    const source = createMockSource(empty());
+    const other = createMockSource(empty());
+    const notes = open(source, "notes", { registry });
+    const cart = open(other, "cart", { registry });
+    await settle();
+    source.subscribe(() => {
+      const { notes: now } = source.getState();
+      if (now.length === 0) return;
+      queueMicrotask(() => change(other, { cart: ["old", ...now] }));
+    });
+    change(other, { cart: ["old"] });
+    change(source, { notes: ["last"] });
+    await Promise.all([
+      registry.clearAll(),
+      notes.api.switchTo("notes:B", () => source.setState(empty)),
+    ]);
+    await settle();
+    change(other, { theme: "not saved" });
+    await settle();
+    await cart.api.switchTo("cart:B", () => other.setState(empty));
+    await settle();
+    expect(memory.getItem("cart:A")).toBeNull();
+  });
+
   it("stays cleared when it changes while `clearAll` runs", async () => {
     const registry = createPersistRegistry();
     const source = createMockSource(empty());
@@ -321,6 +347,62 @@ describe("a part that no `reset` of another one touches", () => {
       clearing,
     ]);
     await settle(40);
+    expect(memory.getItem("cart:A")).toBeNull();
+  });
+
+  it("stays cleared when it changes and switches before a slow `clearAll` is done", async () => {
+    const registry = createPersistRegistry();
+    const source = createMockSource(empty());
+    const cart = open(source, "cart", {
+      registry,
+      throttleMs: 1000,
+      backend: { ...slow(20), getItem: () => null },
+    });
+    await settle();
+    change(source, { cart: ["secret"] });
+    await cart.api.flush();
+    const clearing = registry.clearAll();
+    await settle();
+    // Another store of the app answers what is gone.
+    change(source, { cart: ["secret", "more"] });
+    await settle();
+    await cart.api.switchTo("cart:B", () => source.setState(empty));
+    await clearing;
+    await settle(40);
+    expect(memory.getItem("cart:A")).toBeNull();
+  });
+
+  it("stays cleared when it changes with the switch, while another one is still removed", async () => {
+    const registry = createPersistRegistry();
+    const source = createMockSource(empty());
+    const cart = open(source, "cart", { registry });
+    open(source, "notes", { registry, backend: slow(20) });
+    await settle(40);
+    change(source, { cart: ["secret"] });
+    const clearing = registry.clearAll();
+    await settle();
+    change(source, { cart: ["secret", "more"] });
+    await cart.api.switchTo("cart:B", () => change(source, { cart: [] }));
+    await clearing;
+    expect(memory.getItem("cart:A")).toBeNull();
+  });
+
+  it("stays cleared when it only follows a load without a switch", async () => {
+    const registry = createPersistRegistry();
+    const source = createMockSource(empty());
+    const other = createMockSource(empty());
+    const notes = open(source, "notes");
+    open(other, "cart", { registry });
+    await settle();
+    source.subscribe(() => change(other, { cart: source.getState().notes }));
+    change(other, { cart: ["old"] });
+    await registry.clearAll();
+    await settle();
+    save("notes:A", { notes: ["from another tab"] });
+    await notes.api.rehydrate();
+    await settle();
+    change(other, { theme: "not saved" });
+    await settle();
     expect(memory.getItem("cart:A")).toBeNull();
   });
 });
