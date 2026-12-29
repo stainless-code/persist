@@ -1,14 +1,15 @@
+import { createStore } from "idb-keyval";
+
+import { idbStateStorage } from "../../../../src/adapters/backends/idb";
+import { createBroadcastCrossTab } from "../../../../src/adapters/transport/crosstab";
 /** The state of this page, saved with Persist itself. Nothing is written before you change it. */
 import {
   createStorage,
   jsonCodec,
   persistSource,
   toHydrationSignal,
-} from "@stainless-code/persist";
-import type { StateStorage } from "@stainless-code/persist";
-import { idbStateStorage } from "@stainless-code/persist/backends/idb";
-import { createBroadcastCrossTab } from "@stainless-code/persist/transport/crosstab";
-import { createStore } from "idb-keyval";
+} from "../../../../src/core";
+import type { StateStorage } from "../../../../src/core";
 
 export interface Saved {
   note: string;

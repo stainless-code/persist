@@ -1,0 +1,298 @@
+---
+/**
+ * The drawing. Each ring is a link to its text, and works without scripts. Its holes are
+ * the letters of its name: a column is a letter, and an open hole is a 1.
+ */
+import { drawings, nameHeight, ring, viewBox } from "./drawing.ts";
+import { STATES } from "./parts.ts";
+---
+
+<svg aria-label="The parts of Persist" class="drum" role="group" viewBox={viewBox}>
+  <defs>
+    <linearGradient id="ring-body" x2="0" y2="1">
+      <stop class="s0" offset="0"></stop>
+      <stop class="s1" offset=".17"></stop>
+      <stop class="s2" offset=".36"></stop>
+      <stop class="s3" offset=".62"></stop>
+      <stop class="s4" offset="1"></stop>
+    </linearGradient>
+    <linearGradient id="ring-side" x2="1" y2="1">
+      <stop class="f0" offset="0"></stop>
+      <stop class="f1" offset="1"></stop>
+    </linearGradient>
+    <pattern
+      height="8"
+      id="ring-brush"
+      patternUnits="userSpaceOnUse"
+      width="5"
+    >
+      <path d="M.5 0v8M3 0v8" stroke="#fff" stroke-opacity=".09"></path>
+      <path d="M1.7 0v8" stroke="#000" stroke-opacity=".07"></path>
+    </pattern>
+    <filter height="180%" id="ring-shadow" width="120%" x="-10%" y="-40%">
+      <feGaussianBlur stdDeviation="12"></feGaussianBlur>
+    </filter>
+    <filter height="300%" id="ring-glow" width="300%" x="-100%" y="-100%">
+      <feGaussianBlur stdDeviation="3.4"></feGaussianBlur>
+    </filter>
+  </defs>
+  <g aria-hidden="true" class="shadows">
+    {
+      drawings
+        .filter(({ part }) => part.state !== "idea")
+        .map(({ x }) => (
+          <ellipse
+            cx={x + ring.width / 2 + 10}
+            cy={ring.radius + 12}
+            rx={ring.width / 2 + 22}
+            ry="11"
+          />
+        ))
+    }
+  </g>
+  {
+    drawings.map(({ part, x, body, axle, holes, letters }) => (
+      <>
+        <rect
+          class:list={["axle", { pencil: axle.isPencil }]}
+          height="18"
+          width={axle.width}
+          x={axle.x}
+          y="-9"
+        />
+        <a
+          aria-label={`${part.name}, ${STATES[part.state].label.toLowerCase()}: ${part.question}`}
+          class:list={["ring", part.state]}
+          data-block={part.id}
+          href={`#${part.id}`}
+        >
+          <path class="target" d={body} />
+          <g class="lift">
+            <path class="body" d={body} />
+            {part.state !== "idea" && (
+              <path d={body} fill="url(#ring-brush)" />
+            )}
+            {part.state !== "idea" && (
+              <g class="glow">
+                {holes
+                  .filter(({ kind }) => kind === "open")
+                  .map((hole) => (
+                    <ellipse
+                      cx={hole.x}
+                      cy={hole.y}
+                      rx="6.4"
+                      ry={hole.height + 1.4}
+                    />
+                  ))}
+              </g>
+            )}
+            {holes.map((hole) => (
+              <ellipse
+                class={hole.kind}
+                cx={hole.x}
+                cy={hole.y}
+                rx="4.9"
+                ry={hole.height}
+              />
+            ))}
+            <g class="name">
+              {letters.map((letter) => (
+                <text x={letter.x} y={nameHeight}>
+                  {letter.letter}
+                </text>
+              ))}
+            </g>
+            <ellipse
+              class="side"
+              cx={x}
+              cy="0"
+              rx={ring.side}
+              ry={ring.radius}
+            />
+            {part.state !== "idea" && (
+              <>
+                <ellipse
+                  class="groove"
+                  cx={x}
+                  cy="0"
+                  rx={ring.side * 0.8}
+                  ry={ring.radius * 0.8}
+                />
+                <ellipse class="bore" cx={x} cy="0" rx="5" ry="15" />
+              </>
+            )}
+          </g>
+        </a>
+      </>
+    ))
+  }
+</svg>
+
+<style>
+  .drum {
+    --s0: #85857f;
+    --s1: #fbfbf9;
+    --s2: #b4b4af;
+    --s3: #62625d;
+    --s4: #2f2f2c;
+    --f0: #e4e4e0;
+    --f1: #7b7b76;
+    --edge: #ffffff;
+    --shade: rgb(0 0 0 / 0.36);
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  :global([data-theme="dark"]) .drum {
+    --s0: #3c3c3e;
+    --s1: #a5a5a9;
+    --s2: #55555a;
+    --s3: #29292c;
+    --s4: #111113;
+    --f0: #5a5a5f;
+    --f1: #1d1d20;
+    --edge: #8a8a90;
+    --shade: rgb(0 0 0 / 0.9);
+  }
+
+  .s0 {
+    stop-color: var(--s0);
+  }
+
+  .s1 {
+    stop-color: var(--s1);
+  }
+
+  .s2 {
+    stop-color: var(--s2);
+  }
+
+  .s3 {
+    stop-color: var(--s3);
+  }
+
+  .s4 {
+    stop-color: var(--s4);
+  }
+
+  .f0 {
+    stop-color: var(--f0);
+  }
+
+  .f1 {
+    stop-color: var(--f1);
+  }
+
+  .shadows {
+    fill: var(--shade);
+    filter: url("#ring-shadow");
+  }
+
+  .axle,
+  .body {
+    fill: url("#ring-body");
+  }
+
+  .side {
+    fill: url("#ring-side");
+    stroke: var(--edge);
+    stroke-opacity: 0.75;
+  }
+
+  .groove {
+    fill: none;
+    stroke: rgb(0 0 0 / 0.28);
+  }
+
+  .bore {
+    fill: #1a1a19;
+  }
+
+  .closed {
+    fill: rgb(0 0 0 / 0.2);
+    stroke: rgb(0 0 0 / 0.3);
+    stroke-width: 0.7;
+  }
+
+  .open {
+    fill: #ffc545;
+    stroke: #6b4a00;
+    stroke-width: 0.7;
+  }
+
+  .glow {
+    fill: #ffb01f;
+    filter: url("#ring-glow");
+  }
+
+  .pencil {
+    fill: none;
+    stroke: var(--ps-label);
+    stroke-width: 1.2;
+  }
+
+  .axle.pencil {
+    stroke-dasharray: 6 4;
+  }
+
+  .idea :is(.body, .side) {
+    fill: none;
+    stroke: var(--ps-label);
+    stroke-dasharray: 6 4;
+    stroke-opacity: 1;
+    stroke-width: 1.3;
+  }
+
+  .target {
+    fill: transparent;
+  }
+
+  text {
+    fill: #ffffff;
+    font: 700 17px var(--blume-font-mono);
+    text-anchor: middle;
+  }
+
+  .idea text {
+    fill: var(--ps-ink);
+  }
+
+  .ring {
+    outline: none;
+  }
+
+  .lift {
+    transition: transform 280ms cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+
+  .ring:is(:hover, :focus-visible, [aria-pressed="true"]) .lift {
+    transform: translateY(-14px);
+  }
+
+  .ring[aria-pressed="true"] .body {
+    stroke: var(--ps-amber);
+    stroke-dasharray: none;
+    stroke-width: 3;
+  }
+
+  .ring:focus-visible .body {
+    stroke: var(--ps-ink);
+    stroke-dasharray: none;
+    stroke-width: 4;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lift {
+      transition: none;
+    }
+  }
+
+  /* Too small to read there. The list below has the names. */
+  @media (max-width: 47rem) {
+    .name {
+      display: none;
+    }
+  }
+</style>
