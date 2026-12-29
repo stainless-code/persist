@@ -2530,6 +2530,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
       writeAfterLoad = false;
+      waiting = undefined;
       knowStart(nextTime(), { isGone });
       latestWrite = writeOnItsWay = undefined;
     } else {
