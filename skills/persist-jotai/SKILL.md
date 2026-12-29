@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: composition
   library: "@stainless-code/persist"
-  library_version: "0.6.0"
+  library_version: "0.7.0"
   framework: "jotai"
 sources:
   - stainless-code/persist:src/adapters/sources/jotai.ts
