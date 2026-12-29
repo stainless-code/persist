@@ -1,0 +1,42 @@
+---
+title: Write an adapter for another framework
+description: The signal has two functions. About twenty lines connect it to a framework that Persist doesn’t know yet, with a full example.
+sidebar:
+  label: Another one
+search:
+  keywords: ["custom framework", "HydrationSignal", "subscribeHydrated", "adapter"]
+related:
+  - /frameworks
+---
+
+`toHydrationSignal` returns an object with two functions:
+
+- `isHydrated()` says whether the saved state is in.
+- `subscribeHydrated(listener)` calls you when that changes, and returns a function to stop.
+
+This is the adapter for Svelte 5, complete:
+
+```ts
+import { createSubscriber } from "svelte/reactivity";
+import type { HydrationSignal } from "{{pkg}}";
+
+export function hydratedRune(signal: HydrationSignal | null) {
+  if (!signal) return { get current() { return true; } };
+  const subscribe = createSubscriber((update) => signal.subscribeHydrated(update));
+  return {
+    get current() {
+      subscribe();
+      return signal.isHydrated();
+    },
+  };
+}
+```
+
+Yours has to do four things:
+
+1. **Ask after you subscribe.** The listener isn't called at the start and gets no value. Call `isHydrated()` then, and again each time it is called.
+2. **Say `true` on the server.** There is no storage to wait for.
+3. **Say `true` for `null`.** It means that nothing is saved.
+4. **Stop listening** when the component goes away.
+
+Built one that others could use? [Open a pull request](https://github.com/stainless-code/persist/pulls).

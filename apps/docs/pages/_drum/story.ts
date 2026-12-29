@@ -9,12 +9,16 @@ const REST = 0.42;
 /** Closer to the eye than the middle of the drum, so larger. */
 const FRONT = 1.157;
 
+/** Written over each other while you scroll. */
+const OLD_WORDS = "  2 things in my cart";
+const NEW_WORDS = "  3 things in my cart";
+
 /** The two lines of the quote, in the middle of the drum. */
 const QUOTE = ["Words remain on the drum", "even if the power is cut off."]
   .map((line) => line.padStart((COLUMNS + line.length) >> 1).padEnd(COLUMNS))
   .join("");
 
-type Shows = "saved" | "nothing" | "quote" | "letter";
+type Shows = "saved" | "nothing" | "quote" | "over" | "letter";
 interface Scene {
   shows: Shows;
   /** Which lane is in front. More than one turn is a longer way there. */
@@ -41,6 +45,14 @@ const SCENES: Record<string, Scene> = {
   },
   1953: { shows: "nothing", lane: -9.6, zoom: 0.86, yaw: 0.95, roll: 0.3 },
   quote: { shows: "quote", lane: 0.86, zoom: 0.98, yaw: 0.16, roll: 0.03 },
+  tape: {
+    shows: "over",
+    lane: 0.4,
+    zoom: 1.3,
+    yaw: 0.3,
+    roll: 0.05,
+    column: 13,
+  },
   holes: {
     shows: "letter",
     lane: 0.02,
@@ -64,14 +76,6 @@ const SCENES: Record<string, Scene> = {
     yaw: 0.5,
     roll: 0.06,
     column: 16,
-  },
-  steel: {
-    shows: "saved",
-    lane: 0.1,
-    zoom: 5.2,
-    yaw: 0.62,
-    roll: 0.12,
-    column: 6,
   },
   end: {
     shows: "saved",
@@ -112,7 +116,8 @@ export const startStory = (page: HTMLElement): void => {
   let glow = 1;
   let frame = 0;
 
-  const textFor = (shows: Shows): string => {
+  const textFor = (shows: Shows, isPast: boolean): string => {
+    if (shows === "over") return isPast ? NEW_WORDS : OLD_WORDS;
     if (shows === "nothing") return "";
     if (shows === "quote") return QUOTE;
     if (shows === "saved") return saved;
@@ -194,8 +199,10 @@ export const startStory = (page: HTMLElement): void => {
     const [a, b] = [viewOf(from, width, height), viewOf(to, width, height)];
 
     const isDark = name === "dark" && at - now < 0.22;
-    show(textFor(SCENES[name]!.shows), !isDark);
-    signalText.textContent = `hydrated: ${!isDark}`;
+    show(textFor(SCENES[name]!.shows, at >= now), !isDark);
+    signalText.textContent = isDark
+      ? "Waiting for the storage"
+      : "Your words are back";
     signalText.toggleAttribute("data-on", !isDark);
     marks.forEach((mark, order) => {
       mark.toggleAttribute("data-on", order <= now);

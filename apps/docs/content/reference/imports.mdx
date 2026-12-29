@@ -1,0 +1,44 @@
+---
+title: All imports
+description: Every import of Persist, what is in it, and which package you install beside it. Your app contains only what you name.
+sidebar:
+  label: All imports
+search:
+  keywords: ["subpath", "peer dependency", "exports", "entry points", "bundle size"]
+related:
+  - /reference/api
+---
+
+Each store, storage and framework has its own import. Your app contains only what you name, and you install only the package that belongs to it.
+
+| Import | What is in it | Install |
+| --- | --- | --- |
+| `{{pkg}}` | `persistSource`, `PersistApi`, `createStorage`, `createJSONStorage`, `createSessionStorage`, `createMigrationChain`, `jsonCodec`, `identityCodec`, `createPersistRegistry`, `toHydrationSignal`, `alwaysHydratedSignal` | nothing |
+| `{{pkg}}/codecs/seroval` | `serovalCodec`, `createSerovalStorage` | `seroval` |
+| `{{pkg}}/codecs/standard-schema` | `StandardSchemaV1`, `withStandardSchema`, `withStandardSchemaAsync`, `standardSchemaCodec`, `createStandardSchemaStorage`, `createStandardSchemaStorageAsync` | nothing |
+| `{{pkg}}/backends/idb` | `idbStateStorage`, `createIdbStorage` | `idb-keyval` |
+| `{{pkg}}/backends/async-storage` | `asyncStorageStateStorage`, `createAsyncStorage` | `@react-native-async-storage/async-storage` |
+| `{{pkg}}/backends/mmkv` | `mmkvStateStorage`, `createMmkvStorage` | `react-native-mmkv` |
+| `{{pkg}}/backends/secure-store` | `secureStoreStateStorage`, `createSecureStoreStorage` | `expo-secure-store` |
+| `{{pkg}}/backends/encrypted` | `createEncryptedStorage` | nothing |
+| `{{pkg}}/backends/compressed` | `createCompressedStorage` | nothing |
+| `{{pkg}}/backends/node-fs` | `nodeFsStateStorage` | nothing |
+| `{{pkg}}/transport/crosstab` | `createBroadcastCrossTab` | nothing |
+| `{{pkg}}/sources/tanstack-store` | `persistStore`, `persistAtom` | `@tanstack/store` |
+| `{{pkg}}/sources/zustand` | `persistStore` | `zustand` |
+| `{{pkg}}/sources/jotai` | `persistAtom` | `jotai` |
+| `{{pkg}}/sources/valtio` | `persistProxy` | `valtio` |
+| `{{pkg}}/sources/mobx` | `persistObservable` | `mobx` |
+| `{{pkg}}/sources/pinia` | `persistStore` | `pinia` |
+| `{{pkg}}/sources/redux` | `persistStore`, `persistableReducer` | `redux` |
+| `{{pkg}}/frameworks/react` | `useHydrated` | `react` |
+| `{{pkg}}/frameworks/preact` | `useHydrated` | `preact` (>=10.19) |
+| `{{pkg}}/frameworks/solid` | `useHydrated` | `solid-js` |
+| `{{pkg}}/frameworks/angular` | `useHydrated` | `@angular/core` (>=17) |
+| `{{pkg}}/frameworks/vue` | `useHydrated` | `vue` |
+| `{{pkg}}/frameworks/lit` | `HydrationController` | `lit` (>=3) |
+| `{{pkg}}/frameworks/alpine` | `useHydrated` + `$hydrated` plugin | `alpinejs` (>=3) |
+| `{{pkg}}/frameworks/svelte` | `hydratedRune` | `svelte` (>=5.7) |
+| `{{pkg}}/frameworks/svelte-store` | `hydratedStore` | `svelte` (>=3) |
+
+Every function with its types is in the [API reference](/reference/api).

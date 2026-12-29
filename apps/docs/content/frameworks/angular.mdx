@@ -1,0 +1,36 @@
+---
+title: Wait for the saved state in Angular
+description: Show a placeholder in Angular until the saved state is in, with a signal that you create once in your component.
+sidebar:
+  label: Angular
+search:
+  boost: 2
+  keywords: ["angular", "signals", "ngrx", "injection context"]
+related:
+  - /stores/your-own
+  - /storage/indexeddb
+---
+
+```ts
+import { Component } from "@angular/core";
+import { useHydrated } from "{{pkg}}/frameworks/angular";
+import { cartReady } from "./cart";
+
+@Component({
+  selector: "app-cart",
+  template: `
+    @if (hydrated()) {
+      <app-cart-items />
+    } @else {
+      <app-cart-placeholder />
+    }
+  `,
+})
+export class Cart {
+  readonly hydrated = useHydrated(cartReady);
+}
+```
+
+`useHydrated` returns an Angular signal. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+Call it where a component is created, as above, or in the constructor. It needs the injection context. You need Angular 17 or newer.

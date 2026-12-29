@@ -1,0 +1,35 @@
+---
+title: Choose a storage
+description: localStorage, IndexedDB, the storage of a phone or files. What each one holds, and whether your UI has to wait for it.
+sidebar:
+  label: All storages
+search:
+  boost: 2
+  keywords: ["localStorage vs IndexedDB", "backend", "quota", "size limit", "which storage"]
+related:
+  - /stores
+  - /frameworks
+---
+
+**In a browser,** start with [localStorage](/storage/localstorage). It answers before the first paint, so your UI has nothing to wait for. Take [IndexedDB](/storage/indexeddb) for more than a few megabytes, or for `Set`, `Map` and `Date`.
+
+**In React Native,** [MMKV](/storage/react-native#mmkv) answers at once. [AsyncStorage](/storage/react-native#asyncstorage) doesn't. [Secure Store](/storage/react-native#secure-store) is for a small secret, such as a token.
+
+| Storage | Your UI | Holds | Other tabs |
+| --- | --- | --- | --- |
+| [localStorage](/storage/localstorage) | Nothing to wait for | About 5 MB for a site | [Yes](/guides/several-tabs) |
+| [sessionStorage](/storage/localstorage#only-until-the-tab-is-closed) | Nothing to wait for | About 5 MB, for one tab | No |
+| [IndexedDB](/storage/indexeddb) | [Has to wait](/frameworks) | Much more, depends on the disk | [With a few lines](/guides/several-tabs#indexeddb) |
+| [MMKV](/storage/react-native#mmkv) | Nothing to wait for | Depends on the device | |
+| [AsyncStorage](/storage/react-native#asyncstorage) | [Has to wait](/frameworks) | Depends on the device | |
+| [Secure Store](/storage/react-native#secure-store) | [Has to wait](/frameworks) | About 2 KB for each name | |
+| [Files in Node](/storage/files) | Wait before you read | Your disk | |
+| [Your own](/storage/your-own) | Depends on yours | | |
+
+[How Persist fits together](/concepts/how-it-fits) shows what lies between a store and a storage.
+
+You can [encrypt or compress](/guides/encrypt) what goes into each one that keeps text.
+
+## Change it later
+
+You change the line that names the storage. The old data stays in the old one. Read it once and put it into the store if your users should keep it.

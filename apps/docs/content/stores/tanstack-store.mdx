@@ -1,0 +1,50 @@
+---
+title: Save a TanStack Store
+description: Save a TanStack Store or a single atom of it in localStorage or IndexedDB, and tell your UI when the state is back.
+sidebar:
+  label: TanStack Store
+search:
+  boost: 2
+  keywords: ["persist tanstack store", "tanstack store localStorage"]
+related:
+  - /frameworks/react
+  - /storage/indexeddb
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { Store } from "@tanstack/store";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/tanstack-store";
+
+type Prefs = { theme: "light" | "dark"; recent: string[] };
+
+export const prefs = new Store<Prefs>({ theme: "light", recent: [] });
+
+const saved = persistStore(prefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+export const prefsReady = toHydrationSignal(saved);
+```
+
+It works with every framework that TanStack Store has a package for.
+
+## A single atom
+
+```ts
+import { createAtom } from "@tanstack/store";
+import { persistAtom } from "{{pkg}}/sources/tanstack-store";
+
+const theme = createAtom("light");
+
+persistAtom(theme, {
+  name: "app:theme",
+  storage: createJSONStorage(() => localStorage),
+});
+```
+
+The saved value replaces the value of the atom. In a store, the saved fields go over the current ones.

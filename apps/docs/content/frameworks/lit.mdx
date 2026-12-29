@@ -1,0 +1,33 @@
+---
+title: Wait for the saved state in Lit
+description: Show a placeholder in Lit until the saved state is in, with a reactive controller that starts and stops with your element.
+sidebar:
+  label: Lit
+search:
+  boost: 1
+  keywords: ["lit", "web components", "reactive controller", "LitElement"]
+related:
+  - /stores/your-own
+  - /storage/indexeddb
+---
+
+```ts
+import { html, LitElement } from "lit";
+import { HydrationController } from "{{pkg}}/frameworks/lit";
+import { cartReady } from "./cart";
+
+export class CartPanel extends LitElement {
+  #saved = new HydrationController(this, cartReady);
+
+  render() {
+    return this.#saved.hydrated
+      ? html`<cart-items></cart-items>`
+      : html`<cart-placeholder></cart-placeholder>`;
+  }
+}
+customElements.define("cart-panel", CartPanel);
+```
+
+The element renders again when the saved state is in. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+The controller listens while the element is in the page, and stops when it is taken out. You need Lit 3.

@@ -1,0 +1,24 @@
+---
+title: Questions and problems
+description: Why nothing is saved, why saved state isn’t loaded, why the page jumps after a reload, and other questions with short answers.
+sidebar:
+  label: Questions and problems
+search:
+  boost: 2
+  keywords: ["faq", "troubleshooting", "not working", "not saving", "help", "debug"]
+related:
+  - /frameworks
+  - /reference/options
+---
+
+First of all, set `onError`. In production, Persist is silent without it:
+
+```ts
+persistStore(store, {
+  name: "app:prefs",
+  storage,
+  onError: (error, { name, phase }) => console.error(name, phase, error),
+});
+```
+
+<FaqSection />

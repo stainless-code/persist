@@ -1,0 +1,94 @@
+---
+title: All options
+description: Every option of persistStore with what it does and its default, the object you get back, and what each of its functions does.
+sidebar:
+  label: All options
+search:
+  boost: 2
+  keywords: ["options", "api", "configuration", "partialize", "migrate", "merge", "onError", "PersistOptions", "PersistApi"]
+related:
+  - /reference/imports
+  - /reference/api
+  - /concepts/load-and-save
+---
+
+`persistStore`, `persistAtom`, `persistProxy`, `persistObservable` and `persistSource` take the same options.
+
+## Where and under which name
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `name` | The key in the storage. Each store needs its own | You have to give it |
+| `storage` | [Where it is saved](/storage) | JSON in localStorage |
+
+## What is saved
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `partialize` | Returns [the part to save](/guides/save-a-part) | The whole state |
+| `skipPersist` | Returns true to [remove the entry](/guides/save-a-part#dont-save-the-defaults) instead of writing it | Always write |
+| `throttleMs` | Collects changes and [writes once](/guides/save-less-often) in this time | Write each change |
+| `retryWrite` | Returns [a smaller state](/guides/full-storage) when a write fails | Don't try again |
+
+## What is loaded
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `version` | The version of the shape of your state | `0` |
+| `migrate` | Turns data of [another version](/guides/change-the-shape) into the current shape | Don't load it |
+| `merge` | [Combines](#merge) saved and current state | Saved fields go over the current ones |
+| `maxAge` | Removes data that is [older](/guides/old-data), in milliseconds | Never |
+| `buster` | Removes data that was saved [with another value](/guides/old-data#start-over-for-everyone) | Off |
+| `skipHydration` | Waits with loading until [you call `rehydrate`](/guides/several-users) | `false` |
+
+## What you hear about
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `onError` | Gets each error, and `{ name, phase }`. The phase is `write`, `hydrate`, `migrate` or `crossTab` | The console during development, nothing in production |
+| `onRehydrateStorage` | Is called before loading. It may return a function that is called after it | Off |
+
+## Several tabs and stores
+
+| Option | What it does | Default |
+| --- | --- | --- |
+| `crossTab` | Loads [the changes of other tabs](/guides/several-tabs) | `false` |
+| `crossTabEventTarget` | Where the news from other tabs comes from | `window` |
+| `onCrossTabRemove` | Is called when another tab [removes the entry](/guides/several-tabs#when-another-tab-clears-it) | Keep the state |
+| `registry` | [Clears several stores](/guides/several-users#clear-everything-at-logout) with one call | Off |
+
+## merge
+
+Saved fields go over the current ones, one level deep. For nested settings, say it yourself:
+
+```ts
+persistStore(store, {
+  name: "app:settings",
+  storage,
+  merge: (saved, current) => ({
+    ...current,
+    settings: { ...current.settings, ...(saved as State).settings },
+  }),
+});
+```
+
+`persistAtom` replaces the whole value instead, because an atom can also hold a number or a text.
+
+## What you get back
+
+```ts
+const saved = persistStore(store, options);
+```
+
+| Function | What it does |
+| --- | --- |
+| `saved.rehydrate()` | Loads the state again. The promise ends when it is in the store |
+| `saved.hasHydrated()` | Says whether the saved state is in |
+| `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |
+| `saved.onFinishHydration(listener)` | Calls you when loading is over, also when it failed. Returns a function to stop |
+| `saved.clearStorage()` | Removes the entry. The state stays in memory |
+| `saved.setOptions(options)` | Changes options. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
+| `saved.getOptions()` | Returns the current options |
+| `saved.destroy()` | Stops listening, and writes what was still waiting |
+
+For your UI, take [the signal](/frameworks) instead of `hasHydrated`: it tells your framework when to draw again.

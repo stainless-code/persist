@@ -1,0 +1,57 @@
+---
+title: What Persist is
+description: Persist saves the state of your app and tells your UI when it is back. What it does, which three things you choose, and where to start.
+sidebar:
+  label: What Persist is
+search:
+  boost: 3
+  keywords: ["about", "what is persist", "overview", "introduction", "licence"]
+---
+
+Someone fills a cart, reloads the page, and the cart is empty. Or it is there, but the page shows an empty one first and then jumps.
+
+Persist takes care of both. It saves your store with every change, loads it after a reload, and tells your UI when the saved state is in.
+
+## You choose three things
+
+| You choose | For example | Find yours |
+| --- | --- | --- |
+| **Your store** | Zustand, Redux, Pinia, Jotai, Valtio, MobX, TanStack Store or your own | [Connect your store](/stores) |
+| **Where it is saved** | localStorage, IndexedDB, the storage of a phone, files, or your own | [Choose a storage](/storage) |
+| **Your framework** | React, Vue, Svelte, Solid, Angular, Preact, Lit, Alpine or another | [Wait for the saved state](/frameworks) |
+
+Every store works with every storage and every framework. Change one of them later, and the other two stay as they are.
+
+## What it looks like
+
+```ts
+const saved = persistStore(cart, {
+  name: "shop:cart",
+  storage: createIdbStorage(),
+});
+export const cartReady = toHydrationSignal(saved);
+```
+
+And in your component:
+
+```tsx
+const { hydrated } = useHydrated(cartReady);
+if (!hydrated) return <Placeholder />;
+```
+
+## What else it takes care of
+
+- [Old data in a new version of your app](/guides/change-the-shape)
+- [Data that is broken or was edited by hand](/guides/check-saved-data)
+- [Several open tabs](/guides/several-tabs)
+- [A full storage](/guides/full-storage)
+- [Several users on one device](/guides/several-users), and clearing everything at logout
+- [Encryption and compression](/guides/encrypt)
+
+## What it costs
+
+Nothing. Persist is open source under the MIT licence, also for use at work. The core has no dependencies, and your app contains only the parts that you import. What it saves stays on the device, unless you connect a storage that sends it somewhere.
+
+You already use something else? [See what differs](/compare).
+
+Next: [save your first store](/start/quickstart).

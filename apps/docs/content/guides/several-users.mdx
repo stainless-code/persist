@@ -1,0 +1,55 @@
+---
+title: Several users on one device
+description: Give each user an entry of their own, load it after the login, and clear every store with one call when they log out.
+sidebar:
+  label: Several users, logout
+search:
+  boost: 1
+  keywords: ["logout", "clearAll", "registry", "createPersistRegistry", "skipHydration", "rehydrate", "multi user", "login"]
+related:
+  - /reference/options
+  - /guides/encrypt
+---
+
+## An entry for each user
+
+You know the user only after the login. So wait with loading, and put the user into the name:
+
+```ts ts2js
+const saved = persistStore(prefs, {
+  name: "app:prefs",
+  storage,
+  skipHydration: true,
+});
+
+export async function onLogin(userId: string) {
+  saved.setOptions({ name: `app:prefs:${userId}` });
+  await saved.rehydrate();
+}
+```
+
+Until then, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
+
+## Clear everything at logout
+
+Put your stores into one registry. `clearAll` removes what each of them saved:
+
+```ts ts2js
+import { createPersistRegistry } from "{{pkg}}";
+
+const registry = createPersistRegistry();
+
+persistStore(prefs, { name: "app:prefs", storage, registry });
+persistStore(cart, { name: "app:cart", storage, registry });
+
+export async function logout() {
+  await registry.clearAll();
+  location.assign("/login");
+}
+```
+
+`clearAll` tries every store, also when one of them fails.
+
+**The state is still in memory** after this, and the next change would save it again. Load the page anew as above, or reset your stores first.
+
+For one store, `saved.clearStorage()` does the same.

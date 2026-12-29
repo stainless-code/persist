@@ -1,0 +1,50 @@
+---
+title: Save a MobX store
+description: Save a MobX object or class in localStorage or IndexedDB, and see why a list has to be replaced and not pushed to.
+sidebar:
+  label: MobX
+search:
+  boost: 2
+  keywords: ["persist mobx", "mobx localStorage", "makeAutoObservable", "push not saved"]
+related:
+  - /frameworks/react
+  - /guides/save-a-part
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { makeAutoObservable } from "mobx";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistObservable } from "{{pkg}}/sources/mobx";
+
+class Cart {
+  items: string[] = [];
+  constructor() {
+    makeAutoObservable(this);
+  }
+  add(item: string) {
+    this.items = [...this.items, item];
+  }
+}
+export const cart = new Cart();
+
+const saved = persistObservable(cart, {
+  name: "shop:cart",
+  storage: createJSONStorage(() => localStorage),
+  partialize: (state) => ({ items: state.items }),
+});
+export const cartReady = toHydrationSignal(saved);
+```
+
+A plain `observable({ … })` works the same way.
+
+## Replace a list, don't push
+
+Persist watches the fields of the object itself. `this.items = [...this.items, item]` sets a field, so it is saved. `this.items.push(item)` changes the list inside, and is saved only with the next change of a field. The same goes for objects in your object.
+
+## In strict mode
+
+Persist loads the state in an action of its own, so `enforceActions: "always"` doesn't complain.

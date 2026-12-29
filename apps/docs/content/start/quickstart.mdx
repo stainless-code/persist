@@ -1,0 +1,78 @@
+---
+title: Save your first store
+description: Install Persist, connect your store to IndexedDB, and show a placeholder until the saved state is back after a reload.
+sidebar:
+  label: Quickstart
+search:
+  boost: 3
+  keywords: ["setup", "quickstart", "installation", "getting started"]
+related:
+  - /frameworks
+  - /stores
+  - /storage
+---
+
+This page takes a Zustand store in React and saves it in IndexedDB. With another store, storage or framework, only the lines that name them change.
+
+## Install
+
+```package-install
+npm i {{pkg}} idb-keyval
+```
+
+`idb-keyval` is the small library behind the IndexedDB storage. Persist itself has no dependencies. What each import needs is in [All imports](/reference/imports).
+
+## Connect your store
+
+```ts ts2js
+// cart.ts
+import { create } from "zustand";
+import { toHydrationSignal } from "{{pkg}}";
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+type Cart = { items: string[] };
+
+export const useCart = create<Cart>(() => ({ items: [] }));
+
+const saved = persistStore(useCart, {
+  name: "shop:cart",
+  storage: createIdbStorage<Cart>(),
+});
+export const cartReady = toHydrationSignal(saved);
+```
+
+From now on, every change is saved under the name `shop:cart`. The store itself is the same as before.
+
+## Wait for the saved state
+
+After a reload, IndexedDB answers a moment after the first paint. `useHydrated` tells you when:
+
+```tsx
+// CartPanel.tsx
+import { useHydrated } from "{{pkg}}/frameworks/react";
+import { cartReady, useCart } from "./cart";
+
+export function CartPanel() {
+  const { hydrated } = useHydrated(cartReady);
+  const items = useCart((cart) => cart.items);
+  if (!hydrated) return <p>Loading your cart…</p>;
+  return <p>{items.length} items</p>;
+}
+```
+
+Without this check, the page shows an empty cart first and then jumps to the saved one. Vue, Svelte, Solid and the others are in [Wait for the saved state](/frameworks).
+
+## Check that it works
+
+Add something to the cart and reload the page. In the developer tools of Chrome, the saved value is under **Application**, **IndexedDB**, `keyval-store`.
+
+## What it runs on
+
+| Runs with | Version |
+| --- | --- |
+| Node | 20.19 or newer, or 22.12 or newer |
+| Bun | 1.0 or newer |
+| React | 18 or 19 |
+
+The versions of the other stores and frameworks are in [All imports](/reference/imports). If something doesn’t work, look at [Questions and problems](/help). Persist is before version 1.0, so a minor release can change an option. The [changelog](/changelog) says so when it does.

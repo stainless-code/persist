@@ -1,0 +1,36 @@
+---
+title: Save less often
+description: Someone types or draws, and each change is a write. Save at most every so many milliseconds instead, and know what can get lost.
+sidebar:
+  label: Save less often
+search:
+  boost: 1
+  keywords: ["throttleMs", "throttle", "debounce", "performance", "typing"]
+related:
+  - /guides/save-a-part
+  - /storage/your-own
+---
+
+While someone types or draws, a write for each change is too much. `throttleMs` collects them:
+
+```ts
+persistStore(store, { name: "app:canvas", storage, throttleMs: 250 });
+```
+
+The first change starts the 250 ms. When they are over, Persist writes once, with the latest state.
+
+## What can get lost
+
+What waits in that time is lost if the tab is closed. With 250 ms that is hardly ever noticed. If it matters, save before the page goes away:
+
+```ts
+addEventListener("pagehide", () => saved.destroy());
+```
+
+`destroy()` starts the waiting write at once. After it, the store isn't saved any more, so this fits only when the page really ends.
+
+## When it is worth it
+
+- Your storage is a [server](/storage/your-own), and each write is a request.
+- Your state is large, and turning it into text takes time.
+- Changes come in bursts, for example from a slider.

@@ -1,0 +1,45 @@
+---
+title: Save only a part of your state
+description: Choose which fields are saved. The rest stays in memory, and a store with actions in it can go into IndexedDB.
+sidebar:
+  label: Save only a part
+search:
+  boost: 1
+  keywords: ["partialize", "skipPersist", "whitelist", "blacklist", "pick fields"]
+related:
+  - /guides/change-the-shape
+  - /reference/options
+---
+
+What `partialize` returns is saved. The rest, such as an open menu, stays in memory:
+
+```ts
+persistStore(store, {
+  name: "app:state",
+  storage,
+  partialize: (state) => ({ theme: state.theme, language: state.language }),
+});
+```
+
+After a reload, the saved fields go over the defaults of your store. Everything else starts as always.
+
+## When you need it
+
+- **Your store has actions in it and you save in IndexedDB.** It refuses functions. [Zustand](/stores/zustand#actions-and-indexeddb) has the example.
+- **A part of your state belongs to this visit only,** such as the scroll position.
+- **A part is secret,** such as a token. Leave it out, or save it [somewhere safer](/storage/react-native#secure-store).
+- **A part is large** and can be made again. The rest is then faster to save.
+
+## Don't save the defaults
+
+When `skipPersist` returns true, the saved entry is removed instead of written. So someone who goes back to the defaults has nothing on the device:
+
+```ts
+persistStore(store, {
+  name: "app:prefs",
+  storage,
+  skipPersist: (state) => state.theme === "light" && state.filters.length === 0,
+});
+```
+
+With [several tabs](/guides/several-tabs#when-another-tab-clears-it), add `onCrossTabRemove`, so that the others go back too.

@@ -5,27 +5,21 @@ import { withBase } from "blume/components/islands/base-path.ts";
 
 import PageLayout from "../components/blume/PageLayout.astro";
 import { answerPath, bodyPath } from "../components/brand/drawings.ts";
-import source from "./_home/drum.ts?raw";
 
 const { config } = data;
 const title = "The story behind the drum of Persist";
 const description =
-  "Why a steel drum shows what Persist saves: the computer memory of 1953, eight holes for a byte, and the text that this site keeps in your browser.";
-/** The part that draws, without empty lines. */
-const lines = source
-  .slice(source.indexOf("const FRAGMENT"), source.indexOf("const compile"))
-  .split("\n")
-  .filter((line) => line.trim()).length;
+  "How Persist got its steel drum: the computer memory of 1953, a sentence from 1958, an idea that told a lie, and eight holes for each letter you save.";
 /** Until the script knows what is saved. */
 const example = '{"state":{"note":"Still here","reloads":0},"version":0}';
 const chapters = [
   { id: "start", name: "The drum" },
   { id: "1953", name: "Memory used to turn" },
   { id: "quote", name: "A sentence from 1958" },
+  { id: "tape", name: "It was a tape at first" },
   { id: "holes", name: "Holes, so that you can see it" },
   { id: "saved", name: "Not a picture" },
   { id: "dark", name: "Dark means wait" },
-  { id: "steel", name: "Steel without a model" },
   { id: "end", name: "Your turn" },
 ];
 ---
@@ -105,6 +99,21 @@ const chapters = [
       </div>
     </section>
 
+    <section data-chapter="tape" id="tape">
+      <div class="ps-plate">
+        <h2>It was a tape at first</h2>
+        <p>
+          The first idea for Persist was a strip of steel tape, with a new piece
+          punched for each save. It looked good, and it was wrong. A tape
+          remembers everything you ever wrote. Persist keeps only the latest.
+        </p>
+        <p>
+          The same book from 1958 had the answer. A word on the drum stays
+          “until another word is stored on top of it”.
+        </p>
+      </div>
+    </section>
+
     <section data-chapter="holes" id="holes">
       <div class="ps-plate">
         <h2>Holes, so that you can see it</h2>
@@ -152,31 +161,11 @@ const chapters = [
       <div class="ps-plate">
         <h2>Dark means wait</h2>
         <p>
-          After a reload, the storage needs a moment. Until it answers, the drum
-          stays dark. Your app can do the same: show a placeholder, and not an
-          empty cart. Persist tells you when the lights are on.
+          After a reload, the storage needs a moment to answer. An app that
+          doesn’t wait shows an empty cart. So the drum stays dark until the
+          words are back, and only then the lights go on.
         </p>
-        <p class="signal"><code data-signal>hydrated: false</code></p>
-        <p>
-          <a href={contentHref("/guides/hydration")}>Wait for the saved state</a>
-        </p>
-      </div>
-    </section>
-
-    <section data-chapter="steel" id="steel">
-      <div class="ps-plate">
-        <h2>Steel without a model</h2>
-        <p>
-          There is no 3D file behind this. {lines} lines of code work out every
-          pixel: the brushed grooves, the light in each hole, the shadow on the
-          paper. When nothing moves, they don’t run.
-        </p>
-        <p>
-          <a
-            href="https://github.com/stainless-code/persist/blob/main/apps/docs/pages/_home/drum.ts"
-            >Read the code of the drum</a
-          >
-        </p>
+        <p class="signal"><span data-signal>Waiting for the storage</span></p>
       </div>
     </section>
 
@@ -186,7 +175,7 @@ const chapters = [
         <p>Write on the drum, reload the page, and see what remains.</p>
         <div class="go">
           <a class="ps-key" href={withBase("/")}>Write on the drum</a>
-          <a class="ps-key" href={contentHref("/guides/getting-started")}>
+          <a class="ps-key" href={contentHref("/start/quickstart")}>
             Use Persist in your app
           </a>
         </div>
@@ -380,9 +369,13 @@ const chapters = [
       0 0 8px rgb(255 184 31 / 0.75);
   }
 
-  output,
-  .signal code {
+  output {
     font: 650 0.875rem var(--blume-font-mono);
+  }
+
+  .signal span {
+    color: var(--ps-ink);
+    font-weight: 650;
   }
 
   pre {
@@ -399,7 +392,7 @@ const chapters = [
     font-size: 0.875rem;
   }
 
-  .signal code::before {
+  .signal span::before {
     content: "";
     display: inline-block;
     width: 0.625rem;
@@ -410,7 +403,7 @@ const chapters = [
     box-shadow: inset 0 0 0 1px var(--ps-label);
   }
 
-  .signal code[data-on]::before {
+  .signal span[data-on]::before {
     background: #ffb81f;
     box-shadow: 0 0 8px rgb(255 184 31 / 0.9);
   }

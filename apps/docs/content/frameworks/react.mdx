@@ -1,0 +1,60 @@
+---
+title: Wait for the saved state in React
+description: Show a placeholder in React until the saved state is in, for one store or several, with Next.js, and in a component with its own store.
+sidebar:
+  label: React
+search:
+  boost: 2
+  keywords: ["react", "next.js", "useHydrated", "ssr", "useEffect", "react persist state"]
+related:
+  - /stores
+  - /storage/indexeddb
+---
+
+```tsx
+import { useHydrated } from "{{pkg}}/frameworks/react";
+import { cartReady, useCart } from "./cart";
+
+export function Cart() {
+  const { hydrated } = useHydrated(cartReady);
+  const items = useCart((cart) => cart.items);
+  if (!hydrated) return <CartPlaceholder />;
+  return <CartItems items={items} />;
+}
+```
+
+`useHydrated` only says whether the state is in. You read the state from the store, as always. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+## Several stores
+
+```tsx
+const { hydrated: hasCart } = useHydrated(cartReady);
+const { hydrated: hasPrefs } = useHydrated(prefsReady);
+if (!hasCart || !hasPrefs) return <Placeholder />;
+```
+
+Wait only where you show saved state. The rest of the page can be there at once.
+
+## With Next.js and other servers
+
+The server has no storage, so it renders your defaults, and `hydrated` is `true` there. In the browser it turns `false` until the storage has answered. A component that uses it has to be a client component:
+
+```tsx
+"use client";
+```
+
+## A store that belongs to one component
+
+A store that lives as long as the app needs no cleanup. One that comes and goes with a component does:
+
+```tsx ts2js
+useEffect(() => {
+  const saved = persistStore(filters, {
+    name: `app:filters:${id}`,
+    storage: createIdbStorage<Filters>(),
+  });
+  return () => saved.destroy();
+}, [id]);
+```
+
+`destroy()` stops listening to the store. What is saved stays saved.

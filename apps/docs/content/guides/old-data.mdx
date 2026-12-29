@@ -1,0 +1,40 @@
+---
+title: Drop saved data that is too old
+description: Let saved state expire after a time that you set, or start over for everyone with a new release when old data is simply wrong.
+sidebar:
+  label: Drop old data
+search:
+  boost: 1
+  keywords: ["maxAge", "buster", "expire", "ttl", "expiration", "cache busting"]
+related:
+  - /guides/change-the-shape
+  - /reference/options
+---
+
+A draft from last year isn't helpful any more. `maxAge` is the time in milliseconds after which saved data no longer counts:
+
+```ts
+persistStore(store, {
+  name: "app:draft",
+  storage,
+  maxAge: 7 * 24 * 60 * 60 * 1000, // seven days
+});
+```
+
+Each change starts the time again. Persist looks at it when it loads, and removes the entry if it is older. Nothing happens to it while nobody opens your app.
+
+## Start over for everyone
+
+Change `buster`, and what was saved with another value is removed instead of loaded:
+
+```ts
+persistStore(store, {
+  name: "app:layout",
+  storage,
+  buster: "grid-2",
+});
+```
+
+Use it when old data is wrong and can't be repaired. If it can, [bring it along](/guides/change-the-shape).
+
+If you add `buster` to a store that is already in use, everything saved before has none, and is removed once.

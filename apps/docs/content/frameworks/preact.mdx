@@ -1,0 +1,26 @@
+---
+title: Wait for the saved state in Preact
+description: Show a placeholder in Preact until the saved state is in, with a hook of its own that doesn’t need preact/compat.
+sidebar:
+  label: Preact
+search:
+  boost: 1
+  keywords: ["preact", "hook", "useHydrated"]
+related:
+  - /stores
+  - /storage/indexeddb
+---
+
+```tsx
+import { useHydrated } from "{{pkg}}/frameworks/preact";
+import { cartReady } from "./cart";
+
+export function CartPanel() {
+  const { hydrated } = useHydrated(cartReady);
+  return hydrated ? <Cart /> : <CartPlaceholder />;
+}
+```
+
+`useHydrated` only says whether the state is in. You read the state from the store, as always. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+You need Preact 10.19 or newer. The hook works like the one for [React](/frameworks/react), so [several stores](/frameworks/react#several-stores) and [a store in one component](/frameworks/react#a-store-that-belongs-to-one-component) are the same here.

@@ -1,0 +1,50 @@
+---
+title: Save a Redux store
+description: Save Redux or Redux Toolkit state in localStorage or IndexedDB. Wrap the root reducer once, and choose which slices are saved.
+sidebar:
+  label: Redux
+search:
+  boost: 2
+  keywords: ["persist redux", "redux toolkit persist", "redux localStorage", "rtk"]
+related:
+  - /guides/save-a-part
+  - /guides/change-the-shape
+  - /start/move
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { combineReducers, configureStore } from "@reduxjs/toolkit";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistableReducer, persistStore } from "{{pkg}}/sources/redux";
+import { cart } from "./cart";
+import { menu } from "./menu";
+
+export const store = configureStore({
+  reducer: persistableReducer(
+    combineReducers({ cart: cart.reducer, menu: menu.reducer }),
+  ),
+});
+
+const saved = persistStore(store, {
+  name: "app:store",
+  storage: createJSONStorage(() => localStorage),
+  partialize: (state) => ({ cart: state.cart }),
+});
+export const storeReady = toHydrationSignal(saved);
+```
+
+This saves the cart, and leaves the menu out.
+
+## Why the reducer has to be wrapped
+
+Redux state changes only through a reducer. `persistableReducer` adds one action to yours, with which the saved state comes back. Wrap the root reducer and not each slice. If you forget it, you see a warning during development.
+
+## A new field in a slice
+
+Saved slices replace the ones in the store as a whole. A field that you add to a slice later is missing for everyone who has saved state from before. Raise the `version` and [fill it in](/guides/change-the-shape), or combine the slices [in `merge`](/reference/options#merge).
+
+Is this store saved in another way today? [Move it to Persist](/start/move#from-redux-persist).

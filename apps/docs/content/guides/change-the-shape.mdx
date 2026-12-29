@@ -1,0 +1,52 @@
+---
+title: Bring saved data along when your state changes
+description: You rename a field or add one. Raise the version and describe the step, and nobody loses what they saved.
+sidebar:
+  label: Change the shape
+search:
+  boost: 2
+  keywords: ["migrate", "version", "migration", "createMigrationChain", "schema change", "rename field"]
+related:
+  - /guides/old-data
+  - /guides/check-saved-data
+---
+
+Your users have data on their devices from every version of your app. When the shape of your state changes, raise `version` and say how the old data becomes the new:
+
+```ts ts2js
+import { createMigrationChain } from "{{pkg}}";
+
+persistStore(store, {
+  name: "app:prefs",
+  storage,
+  version: 2,
+  migrate: createMigrationChain<Prefs>({
+    version: 2,
+    steps: {
+      // from 0 to 1: "dark: true" became "theme"
+      0: ({ dark, ...rest }) => ({ ...rest, theme: dark ? "dark" : "light" }),
+      // from 1 to 2: a new field
+      1: (old) => ({ ...old, filters: [] }),
+    },
+  }),
+});
+```
+
+Someone who comes back after a year goes through all the steps in order. The result is saved right away, so it happens once.
+
+Without `version`, yours is 0. So the first change goes to 1.
+
+## Keep the name
+
+A new `name` is a new entry. Persist finds nothing there, and the old one stays on the device.
+
+## Do I need this for a new field?
+
+- **At the top of your state:** no. A field that isn't in the saved data keeps its default.
+- **Inside an object:** yes. The saved object replaces the whole one in your store, so a field that you added inside is missing. Add a step, or combine them in [`merge`](/reference/options#merge).
+
+## If you forget it
+
+When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it.
+
+If the old data is simply wrong, [start over for everyone](/guides/old-data#start-over-for-everyone) instead.

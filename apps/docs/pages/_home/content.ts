@@ -26,49 +26,49 @@ export const asks = [
     question: "What if the shape of my state changes?",
     code: "migrate",
     text: "brings saved data from any older version up to date, step by step.",
-    href: "/recipes/options#bring-old-data-up-to-date",
+    href: "/guides/change-the-shape",
   },
   {
     question: "What if the saved data is broken?",
     code: "withStandardSchema",
     text: "checks it with Zod, Valibot or ArkType. What doesn’t fit is not loaded.",
-    href: "/recipes/standard-schema",
+    href: "/guides/check-saved-data",
   },
   {
     question: "What if it is too old?",
     code: "maxAge",
     text: "ignores and removes saved state that is older than you allow.",
-    href: "/recipes/options#drop-what-is-too-old",
+    href: "/guides/old-data",
   },
   {
     question: "What if storage is full?",
     code: "retryWrite",
     text: "asks you for a smaller state and tries again.",
-    href: "/recipes/options#react-to-a-full-storage",
+    href: "/guides/full-storage",
   },
   {
     question: "Do my other tabs follow?",
     code: "crossTab",
     text: "loads the change in every open tab, with IndexedDB too.",
-    href: "/recipes/crosstab",
+    href: "/guides/several-tabs",
   },
   {
     question: "Can I save only a part?",
     code: "partialize",
     text: "picks what is saved. The rest stays in memory.",
-    href: "/recipes/options#save-only-a-part",
+    href: "/guides/save-a-part",
   },
   {
     question: "Can I encrypt it?",
     code: "createEncryptedStorage",
     text: "puts AES-GCM around any storage that keeps text. You bring the key.",
-    href: "/recipes/composition",
+    href: "/guides/encrypt",
   },
   {
     question: "How do I clear everything at logout?",
     code: "clearAll",
     text: "removes the saved state of every store in your registry.",
-    href: "/recipes/options#clear-everything-at-logout",
+    href: "/guides/several-users#clear-everything-at-logout",
   },
 ];
 
@@ -94,25 +94,25 @@ export const works = [
   {
     title: "Stores",
     text: "Zustand, Redux, Pinia, Jotai, Valtio, MobX, TanStack Store, or your own.",
-    href: "/recipes/wrapping-stores",
+    href: "/stores",
     link: "Connect your store",
   },
   {
     title: "Storage",
     text: "localStorage, IndexedDB, files in Node, and AsyncStorage, MMKV and Secure Store on phones. Or your own, with three functions.",
-    href: "/concepts/choosing-storage",
+    href: "/storage",
     link: "Choose a storage",
   },
   {
     title: "Frameworks",
     text: "React, Vue, Svelte, Solid, Angular, Preact, Lit and Alpine.",
-    href: "/guides/hydration",
+    href: "/frameworks",
     link: "Wait for the saved state",
   },
   {
     title: "Formats",
     text: "JSON as it comes, or seroval for Set, Map and Date. IndexedDB keeps those without any.",
-    href: "/concepts/choosing-codec",
+    href: "/guides/set-map-date",
     link: "Choose a format",
   },
 ];
@@ -121,7 +121,7 @@ export const facts = [
   {
     title: "Only what you import",
     text: "The core has no dependencies. Each store, storage and framework is an import of its own.",
-    href: "/concepts/entry-points",
+    href: "/reference/imports",
     link: "All imports",
   },
   {

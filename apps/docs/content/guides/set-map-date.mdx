@@ -1,0 +1,52 @@
+---
+title: Save Set, Map and Date
+description: JSON turns a Date into text and loses a Set and a Map. Two ways to keep them, and how to use a format of your own.
+sidebar:
+  label: Set, Map and Date
+search:
+  boost: 1
+  keywords: ["codec", "serialize", "seroval", "createSerovalStorage", "Set", "Map", "Date", "superjson"]
+related:
+  - /storage/indexeddb
+  - /guides/check-saved-data
+---
+
+Most storages keep only text, so your state becomes JSON and back. JSON has no `Set` and no `Map`, and a `Date` comes back as text.
+
+**In IndexedDB,** there is nothing to do. [`createIdbStorage`](/storage/indexeddb) keeps them as they are.
+
+**In localStorage and other storages for text,** use `createSerovalStorage`:
+
+```package-install
+npm i seroval
+```
+
+```ts
+import { createSerovalStorage } from "{{pkg}}/codecs/seroval";
+
+persistStore(store, {
+  name: "app:prefs",
+  storage: createSerovalStorage<Prefs>(() => localStorage),
+});
+```
+
+It also keeps objects that point at each other.
+
+:::warning
+It can't read what was saved as JSON before. If your app is already in use, everyone starts once with the defaults.
+:::
+
+## A format of your own
+
+Two functions, one for each direction:
+
+```ts
+import { createStorage } from "{{pkg}}";
+
+const storage = createStorage<Prefs>(() => localStorage, {
+  encode: (entry) => pack(entry), // to text
+  decode: (text) => unpack(text), // and back
+});
+```
+
+Both have to answer at once. For something that takes time, such as encryption in a browser, put it [around the storage](/guides/encrypt).

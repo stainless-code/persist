@@ -1,0 +1,51 @@
+---
+title: Wait for the saved state in Alpine
+description: Show a placeholder in Alpine until the saved state is in, with a plugin, one magic property, or a value in your own data.
+sidebar:
+  label: Alpine
+search:
+  boost: 1
+  keywords: ["alpine", "alpinejs", "x-show", "magic", "plugin"]
+related:
+  - /stores/your-own
+  - /storage/indexeddb
+---
+
+```ts
+import Alpine from "alpinejs";
+import persist from "{{pkg}}/frameworks/alpine";
+import { cartReady } from "./cart";
+
+Alpine.plugin(persist);
+Alpine.data("cart", () => ({ ready: cartReady }));
+Alpine.start();
+```
+
+```html
+<div x-data="cart">
+  <p x-show="!$hydrated(ready).hydrated">Loading your cart…</p>
+  <ul x-show="$hydrated(ready).hydrated">…</ul>
+</div>
+```
+
+Add the plugin before `Alpine.start()`. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+## In your data
+
+```ts
+import { useHydrated } from "{{pkg}}/frameworks/alpine";
+
+Alpine.data("cart", () => {
+  const saved = useHydrated(cartReady);
+  return {
+    get hydrated() {
+      return saved.hydrated;
+    },
+    destroy() {
+      saved.destroy();
+    },
+  };
+});
+```
+
+`$hydrated` cleans up by itself. Here you do it in `destroy`.

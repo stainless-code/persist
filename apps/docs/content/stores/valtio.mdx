@@ -1,0 +1,38 @@
+---
+title: Save a Valtio proxy
+description: Save a Valtio proxy in localStorage or IndexedDB. Changes deep inside are saved too, and your UI knows when the state is back.
+sidebar:
+  label: Valtio
+search:
+  boost: 2
+  keywords: ["persist valtio", "valtio localStorage", "valtio proxy"]
+related:
+  - /frameworks/react
+  - /guides/save-less-often
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { proxy } from "valtio";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistProxy } from "{{pkg}}/sources/valtio";
+
+export const prefs = proxy({ theme: "light", editor: { tabSize: 2 } });
+
+const saved = persistProxy(prefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+export const prefsReady = toHydrationSignal(saved);
+```
+
+You go on changing the proxy as you always did. `prefs.editor.tabSize = 4` is saved like a change at the top.
+
+## What comes back
+
+The saved fields are written into your proxy, one level deep. So the saved `editor` replaces the whole `editor` in the example. If you add a field to it later, [fill it in](/guides/change-the-shape) for data from before.
+
+If you type into a field that writes to the proxy, [save less often](/guides/save-less-often).

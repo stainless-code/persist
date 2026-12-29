@@ -1,0 +1,54 @@
+---
+title: Save a Pinia store
+description: Save a Pinia store in localStorage or IndexedDB, choose the fields, and wait for the saved state in your Vue components.
+sidebar:
+  label: Pinia
+search:
+  boost: 2
+  keywords: ["persist pinia", "pinia localStorage", "pinia indexeddb", "vue store"]
+related:
+  - /frameworks/vue
+  - /guides/save-a-part
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+// stores/prefs.ts
+import { defineStore } from "pinia";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/pinia";
+
+export const usePrefs = defineStore("prefs", {
+  state: () => ({ theme: "light", draft: "" }),
+});
+
+export function savePrefs() {
+  const saved = persistStore(usePrefs(), {
+    name: "app:prefs",
+    storage: createJSONStorage(() => localStorage),
+    partialize: (state) => ({ theme: state.theme }),
+  });
+  return toHydrationSignal(saved);
+}
+```
+
+Call it once, when Pinia is there:
+
+```ts
+// main.ts
+const app = createApp(App);
+app.use(createPinia());
+export const prefsReady = savePrefs();
+app.mount("#app");
+```
+
+Persist goes on saving when the component that used the store first is gone.
+
+## Wait for it
+
+With localStorage there is nothing to wait for. With IndexedDB, [wait in Vue](/frameworks/vue).
+
+Is this store saved in another way today? [Move it to Persist](/start/move#from-the-pinia-plugin).

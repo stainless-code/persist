@@ -1,0 +1,75 @@
+---
+title: Save in IndexedDB
+description: Save large state in IndexedDB, with Set, Map and Date as they are. A complete example with React and a placeholder.
+sidebar:
+  label: IndexedDB
+search:
+  boost: 2
+  keywords: ["indexeddb", "idb-keyval", "DataCloneError", "large state", "createIdbStorage", "react indexeddb"]
+related:
+  - /frameworks
+  - /guides/several-tabs
+  - /guides/save-a-part
+---
+
+IndexedDB holds far more than localStorage, and keeps `Set`, `Map` and `Date` as they are. It answers after the first paint, so your UI has to wait for it.
+
+```package-install
+npm i {{pkg}} idb-keyval
+```
+
+`idb-keyval` is the small library that Persist uses for it.
+
+```ts ts2js
+// library.ts
+import { create } from "zustand";
+import { toHydrationSignal } from "{{pkg}}";
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+type Library = { read: Set<string>; openedAt: Date | null };
+
+export const useLibrary = create<Library>(() => ({
+  read: new Set<string>(),
+  openedAt: null,
+}));
+
+const saved = persistStore(useLibrary, {
+  name: "app:library",
+  storage: createIdbStorage<Library>(),
+});
+export const libraryReady = toHydrationSignal(saved);
+```
+
+```tsx
+// ReadCount.tsx
+import { useHydrated } from "{{pkg}}/frameworks/react";
+import { libraryReady, useLibrary } from "./library";
+
+export function ReadCount() {
+  const { hydrated } = useHydrated(libraryReady);
+  const read = useLibrary((library) => library.read);
+  if (!hydrated) return <p>Loading…</p>;
+  return <p>{read.size} read</p>;
+}
+```
+
+[The other frameworks](/frameworks) wait in the same way.
+
+## Nothing is saved?
+
+IndexedDB refuses functions. If your store has actions in it, name the fields to save with [`partialize`](/guides/save-a-part). You see the error, a `DataCloneError`, in [`onError`](/help).
+
+## A database of its own
+
+All entries are in the database `keyval-store`. To keep yours apart:
+
+```ts
+import { createStore } from "idb-keyval";
+
+createIdbStorage<Library>({ store: createStore("my-app", "state") });
+```
+
+## Other tabs
+
+The browser doesn't tell other tabs about a change in IndexedDB. [A few lines](/guides/several-tabs#indexeddb) do.

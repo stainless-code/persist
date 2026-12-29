@@ -9,6 +9,7 @@
     "components/**/*.ts",
     "content/**/meta.ts",
     "navigation.ts",
+    "redirects.ts",
     "pages/**/*.ts",
     "scripts/**/*.ts"
   ]

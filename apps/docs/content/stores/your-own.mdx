@@ -1,0 +1,45 @@
+---
+title: Save a store of your own
+description: Anything that you can read, change and listen to can be saved. Pass Persist these three functions, with a full example.
+sidebar:
+  label: Your own
+search:
+  boost: 1
+  keywords: ["custom store", "persistSource", "PersistableSource", "own store"]
+related:
+  - /storage/your-own
+  - /frameworks/your-own
+---
+
+Persist needs to read the state, to set it, and to hear about changes. If your store can do that, pass the three functions to `persistSource`:
+
+```ts ts2js
+import { createJSONStorage, persistSource, toHydrationSignal } from "{{pkg}}";
+
+let state = { theme: "light" };
+const listeners = new Set<() => void>();
+
+const source = {
+  getState: () => state,
+  setState: (update: (before: typeof state) => typeof state) => {
+    state = update(state);
+    for (const listener of listeners) listener();
+  },
+  subscribe: (listener: () => void) => {
+    listeners.add(listener);
+    return { unsubscribe: () => void listeners.delete(listener) };
+  },
+};
+
+const saved = persistSource(source, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+export const prefsReady = toHydrationSignal(saved);
+```
+
+- `setState` gets a function that turns the current state into the next one.
+- `subscribe` returns an object with `unsubscribe`, not a function.
+- Call the listeners after each change, also when the change came through `setState`.
+
+The [home page](/) saves its drum in this way.

@@ -4,6 +4,7 @@ import { filesystem, githubReleases } from "blume/sources";
 
 import { CURATED_POPULAR } from "./components/curated-popular";
 import { header, sidebar } from "./navigation";
+import { redirects } from "./redirects";
 
 const title = "Persist";
 const description =
@@ -23,14 +24,7 @@ export default defineConfig({
 
   lastModified: "git",
 
-  // Lists of pages that the sidebar replaces.
-  redirects: [
-    { from: "/guides", to: "/guides/getting-started", status: 301 },
-    { from: "/recipes", to: "/recipes/options", status: 301 },
-    { from: "/concepts", to: "/concepts/three-seams", status: 301 },
-    { from: "/adapters", to: "/concepts/entry-points", status: 301 },
-    { from: "/reference", to: "/reference/api", status: 301 },
-  ],
+  redirects: redirects.map((redirect) => ({ ...redirect, status: 301 })),
 
   variables: {
     pkg: "@stainless-code/persist",
