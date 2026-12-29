@@ -14,7 +14,7 @@ Another name or storage with `setOptions` mixes up nothing any more:
 - A change that waited for a load isn't lost when `onFinishHydration` sets another name or loads again.
 - With Valtio and Pinia, a change right before another name is saved under the old one. Before, it went to the new one.
 - `clearStorage()` and `clearAll()` delete the entry they were called for, also when the name changes right after. With Valtio and Pinia, a change right before `clearStorage()` no longer brings the entry back. With every store, a load that ends after it doesn't either.
-- `clearAll()` also removes what changes until its promise is done.
+- `clearAll()` also removes what changes until its promise is done. After that, a change of something else doesn't bring the entry back, only one of what you save.
 - A tab that stopped because a newer version of your app has saved stays stopped, until its `version` changes. Before, another name or storage was enough, and it could save its old data over newer data.
 
 [What happens when the name changes](https://stainless-code.com/persist/concepts/load-and-save#another-name-or-storage)

@@ -1714,9 +1714,14 @@ describe("a change of something that isn’t saved", () => {
         await cleared;
         await settle(30);
         expect(memory.getItem("a")).toBeNull();
+        // Nor does one after that bring anything back.
         touch();
         await api.flush();
-        expect(saved("a")?.notes).toEqual(["x"]);
+        await settle(30);
+        expect(memory.getItem("a")).toBeNull();
+        type("later");
+        await api.flush();
+        expect(saved("a")?.notes).toEqual(["x", "later"]);
         api.destroy();
         memory.clear();
       }

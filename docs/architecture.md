@@ -93,7 +93,7 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **`known` changes** in these places only:
 
-- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is.
+- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is. After `clearAll()`, a change of something else isn't either (`isGone`): at a logout, one part of a store must not come back because another one changes.
 - A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives. `isUnsaved` says so.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
 - A migration makes it `undefined`: nobody can say.

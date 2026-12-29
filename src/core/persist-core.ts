@@ -512,7 +512,8 @@ export interface PersistRegistry {
    * Wipe every registered store's key. Each registered clear is attempted
    * even if one throws — the first rejection is re-thrown after all run.
    * What changes until the promise resolves is removed too, as long as the
-   * store keeps its name.
+   * store keeps its name. After that, only a change of what is saved brings an
+   * entry back, and not one of something else.
    */
   clearAll: () => Promise<void>;
 }
@@ -1152,6 +1153,8 @@ interface Known {
    * new. Until it has arrived, a change of anything writes again.
    */
   isUnsaved?: boolean;
+  /** By `clearAll`, as at a logout. Only a change of this brings it back. */
+  isGone?: boolean;
   /** The state when the first load began. What was typed before that is no change. */
   typed?: Form;
   /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
@@ -1946,6 +1949,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (
       known &&
       (known === late ||
+        known.isGone ||
         (loading.has(store) && !known.isUnsaved && isSure(known.form))) &&
       formOfState(known) === known.form
     )
@@ -2417,7 +2421,12 @@ export function persistSource<TState, TPersistedState = TState>(
     leftPlaces.clear();
     const at = place;
     const leaves = leaveCount;
-    let removal = clear(at);
+    const clearHere = () => {
+      const removal = clear(at);
+      if (at === place && at.known) at.known.isGone = true;
+      return removal;
+    };
+    let removal = clearHere();
     let count = changeCount;
     // What changes until this is done goes with it: a store may tell a change from before
     // only now, or answer one of another store. But not when somebody else is there.
@@ -2427,7 +2436,7 @@ export function persistSource<TState, TPersistedState = TState>(
       await removal;
       await Promise.resolve();
       if (count === changeCount || leaves !== leaveCount) continue;
-      removal = clear(at);
+      removal = clearHere();
       count = changeCount;
       quiet = 0;
     }
