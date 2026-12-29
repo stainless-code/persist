@@ -293,14 +293,24 @@ for (const [store, createTab] of Object.entries(stores)) {
         close();
         place.writes.length = settings.writes.length = 0;
 
+        // With `maxAge`, a change renews the time after 20 ms. A visit alone doesn’t.
         const second = createTab();
-        saveBooks(second);
+        const api = saveBooks(second, { maxAge: 2000 });
         saveTheme(second);
         await settle();
         expect(second.read().theme).toBe("dark");
         expect(second.read().books).toHaveLength(1);
         expect([...place.writes, ...settings.writes]).toEqual([]);
         expect((await place.read("books"))?.timestamp).toBe(
+          before?.timestamp as number,
+        );
+        // A few times, since the other pages of this test load in the same process.
+        for (let isOpen = 1; isOpen < 6; isOpen++) {
+          second.set({ isOpen });
+          await settle(3);
+          await api.flush();
+        }
+        expect((await place.read("books"))?.timestamp).toBeGreaterThan(
           before?.timestamp as number,
         );
         close();

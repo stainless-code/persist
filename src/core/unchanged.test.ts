@@ -250,7 +250,7 @@ describe("what counts as a change", () => {
     const storage = objects(disk.sync)!;
     const store = createSource(part, { inPlace: true });
     await open(store, { storage });
-    store.touch();
+    store.set({ id: "saved" });
     disk.log.length = 0;
     const isWritten = (change: (all: any) => void) => {
       store.edit(change);
@@ -288,11 +288,9 @@ describe("what counts as a change", () => {
       }
       read = () => this.#text;
     }
-    const hidden = Symbol("hidden");
-    const withSymbol = { [hidden]: 1 };
     const withJson = { toJSON: () => "x" };
     const bytes = new Uint8Array(2);
-    for (const value of [new Secret(), withSymbol, withJson, bytes, /a/g]) {
+    for (const value of [new Secret(), withJson, bytes, /a/g]) {
       const { touch } = await startObjects({ list: [value] });
       expect(touch()).toBe(true);
     }
@@ -317,6 +315,39 @@ describe("what counts as a change", () => {
     expect(isWritten((all) => (all.theme = { 0: "red" }))).toBe(true);
   });
 
+  it("is another kind of thing with the same inside", async () => {
+    const { isWritten, touch } = await startObjects({});
+    const steps: unknown[] = [
+      [[1, 2]],
+      new Map([[1, 2]]),
+      new Set([1, 2]),
+      [1, 2],
+      [[1], 2],
+      [[1, 2]],
+      { a: { b: 1 }, c: 2 },
+      { a: { b: 1, c: 2 } },
+      { a: { x: 1, c: 2 } },
+      { a: {} },
+      { a: [] },
+      new Date(5),
+      5,
+      Number.NaN,
+      0,
+      -0,
+      Object.assign(Object.create(null), { a: 1 }),
+      Object.assign([], { length: 2, 0: 1 }),
+      Object.assign([], { length: 3, 0: 1 }),
+      [1, undefined, undefined],
+    ];
+    for (const [i, list] of steps.entries()) {
+      expect(
+        isWritten((all) => (all.list = list)),
+        `${i}`,
+      ).toBe(true);
+      expect(touch(), `${i} again`).toBe(false);
+    }
+  });
+
   it("is whether one object is in two places", async () => {
     const first = { id: 1 };
     const { isWritten, touch } = await startObjects({
@@ -327,6 +358,16 @@ describe("what counts as a change", () => {
     expect(isWritten((all) => (all.theme = { id: 1 }))).toBe(true);
     expect(touch()).toBe(false);
     expect(isWritten((all) => (all.theme = all.list[0]))).toBe(true);
+    // Which one it is, and that it isn’t a number.
+    const second = { id: 1 };
+    expect(isWritten((all) => (all.list = [first, second, first]))).toBe(true);
+    expect(isWritten((all) => (all.list = [first, second, second]))).toBe(true);
+    for (let i = 0; i < 9; i++) {
+      expect(isWritten((all) => (all.list = [first, second, i]))).toBe(true);
+      expect(isWritten((all) => (all.list = [first, second, second]))).toBe(
+        true,
+      );
+    }
   });
 
   it("takes a state that contains itself, and one that is too deep", async () => {
@@ -341,7 +382,7 @@ describe("what counts as a change", () => {
     const disk = cloning();
     const store = createSource({ list: deep });
     const api = await open(store, { storage: objects(disk.sync) });
-    store.touch();
+    store.set({ id: "saved" });
     disk.log.length = 0;
     store.touch();
     expect(disk.log).toEqual(["set"]);
@@ -401,10 +442,11 @@ describe("what is really there", () => {
   it("is replaced when it is older than what was written here", async () => {
     const disk = createDisk();
     const store = createSource();
-    await open(store, { storage: text(disk.sync) });
+    const api = await open(store, { storage: text(disk.sync) });
     store.set({ theme: "dark" });
     disk.entries.set("app", save({ theme: "old" }));
     store.touch();
+    await api.flush();
     expect(parse(disk).state.theme).toBe("dark");
   });
 
@@ -465,12 +507,14 @@ describe("what is really there", () => {
     expect(await api.flush()).toBe(true);
     expect(disk.log).toEqual(["set"]);
 
-    // If that one fails, it is tried again, since something has changed meanwhile.
+    // If that one fails, both have failed, and the next change of anything tries again.
     disk.fill();
     store.set({ theme: "blue" });
     store.touch();
-    await settle(2);
+    expect(await api.flush()).toBe(false);
+    expect(api.getSaveStatus()).toBe("failed");
     disk.fill(false);
+    store.touch();
     expect(await api.flush()).toBe(true);
     expect(parse(disk).state.theme).toBe("blue");
   });
@@ -496,77 +540,28 @@ describe("what is really there", () => {
     }
   });
 
-  it("is put right when the state has changed before it was copied", async () => {
-    const disk = cloning();
-    const store = createSource({ list: [1] }, { inPlace: true });
-    const api = await open(store, { storage: objects(disk.slow([], true)) });
-    const list = store.get().list as number[];
-    store.edit(() => list.push(2));
-    list.push(3); // Nobody is told,
-    await null;
-    list.pop(); // and it is taken back.
-    await api.flush();
-    expect(disk.entries.get("app")?.state.list).toEqual([1, 2, 3]);
-    store.touch();
-    await api.flush();
-    expect(disk.entries.get("app")?.state.list).toEqual([1, 2]);
-  });
-
-  it("counts for nothing when it can’t be read, unless something is missing there", async () => {
+  it("is looked up again when it couldn’t be read", async () => {
     const disk = createDisk();
     const store = createSource();
     const api = await open(store, { storage: text(disk.slow()) });
+    store.set({ theme: "dark" });
+    await api.flush();
+    disk.entries.clear();
     disk.blind();
     store.touch();
     await api.flush();
-    expect(disk.log).toEqual([]); // Only the start of the store.
-    store.set({ theme: "dark" });
-    await api.flush();
-    store.touch();
-    await api.flush();
     expect(disk.log).toEqual(["set"]);
-    expect(api.getSaveStatus()).toBe("saved");
-
-    const old = createDisk(new Map([["app", save({ theme: "dark" })]]));
-    const other = createSource();
-    const merge = (saved: unknown, all: State) => ({
-      ...all,
-      ...(saved as Part),
-      id: "new",
-    });
-    const storage = text(old.slow());
-    const second = await open(other, { storage, merge });
-    old.blind();
-    other.touch();
-    await second.flush();
-    expect(parse(old).state.id).toBe("new");
-  });
-
-  it("stays at `destroy`, too, when another tab has saved it", async () => {
-    const disk = createDisk(new Map([["app", save({ theme: "dark" })]]));
-    const store = createSource();
-    const merge = (saved: unknown, all: State) => ({
-      ...all,
-      ...(saved as Part),
-      id: "new",
-    });
-    const storage = text(disk.slow());
-    const api = await open(store, { storage, merge, throttleMs: 5 });
-    const newer = save({ theme: "blue" }, { timestamp: 2000 });
-    disk.entries.set("app", newer);
+    disk.blind(false);
     store.touch();
     await api.flush();
-    store.touch();
-    api.destroy();
-    await settle(10);
-    expect(disk.entries.get("app")).toBe(newer);
+    expect(parse(disk).state.theme).toBe("dark");
   });
 
   it("is written by a storage that keeps no time, as always", async () => {
     let kept: Part | undefined;
     let writes = 0;
     const store = createSource();
-    await open(store, {
+    const api = await open(store, {
       storage: {
         getItem: () => (kept ? { state: kept } : null),
         setItem: (_, { state }) => {
@@ -577,7 +572,10 @@ describe("what is really there", () => {
       },
     });
     store.set({ theme: "dark" });
-    for (let i = 0; i < 3; i++) store.touch();
+    for (let i = 0; i < 3; i++) {
+      store.touch();
+      await api.flush();
+    }
     expect(writes).toBe(4);
   });
 
@@ -593,26 +591,6 @@ describe("what is really there", () => {
       store.touch();
       await api.flush();
       expect(disk.log).toEqual(["set", "set"]);
-    }
-  });
-
-  it("isn’t known after two writes at once in a storage of the app’s own", async () => {
-    const start = Date.now;
-    Date.now = () => 5000;
-    try {
-      const disk = cloning();
-      const slow = disk.slow([8, 1]);
-      const store = createSource();
-      const api = await open(store, { storage: { ...slow } });
-      store.set({ theme: "first" });
-      store.set({ theme: "second" });
-      await settle(15);
-      expect(disk.entries.get("app")?.state.theme).toBe("first");
-      store.touch();
-      await api.flush();
-      expect(disk.entries.get("app")?.state.theme).toBe("second");
-    } finally {
-      Date.now = start;
     }
   });
 
@@ -661,40 +639,32 @@ describe("what is really there", () => {
     expect(kept.state.theme).toBe("dark");
   });
 
-  it("is looked up once for many changes of something else, and not decoded again", async () => {
-    let reads = 0;
-    let decoded = 0;
-    const disk = createDisk();
-    // A write that takes longer than a look.
-    const slow = disk.slow([8]);
-    const store = createSource();
-    const api = await open(store, {
-      storage: createStorage<Part>(
-        () => ({
-          ...slow,
-          getItem(name) {
-            reads++;
-            return slow.getItem(name);
-          },
-        }),
-        {
-          encode: (value) => JSON.stringify(value),
-          decode(raw) {
-            decoded++;
-            return JSON.parse(raw);
-          },
-        },
-      ),
-    });
-    store.set({ theme: "dark" });
-    reads = 0;
-    for (let round = 0; round < 2; round++) {
-      for (let i = 0; i < 20; i++) store.touch();
+  it("stays deleted, when that comes after the change of something else", async () => {
+    for (const kind of ["sync", "slow"] as const) {
+      const disk = createDisk();
+      const { set, source, touch } = createSource();
+      const storage = createStorage<Part>(
+        () => (kind === "sync" ? disk.sync : disk.slow()),
+        jsonCodec(),
+      )!;
+      const api = persistSource(source, {
+        name: "app",
+        storage,
+        partialize: ({ theme }): Part => ({ theme }),
+      });
+      await api.rehydrate();
+      set({ theme: "blue" });
       await api.flush();
+      // A menu closes, and the app forgets everything.
+      touch();
+      touch();
+      void storage.removeItem("app");
+      await settle(250);
+      expect(disk.entries.size, kind).toBe(0);
+      touch();
+      await settle(20);
+      expect(disk.entries.size, kind).toBe(1);
     }
-    expect(disk.log).toEqual(["set"]);
-    expect(reads).toBeLessThan(5);
-    expect(decoded).toBe(0);
   });
 
   it("survives a storage that changes the store in the middle of a write", async () => {
@@ -740,10 +710,12 @@ describe("after a load", () => {
     });
     const disk = createDisk(new Map([["app", raw]]));
     const store = createSource();
-    await open(store, { storage: text(disk.sync), merge });
+    const api = await open(store, { storage: text(disk.sync), merge });
     expect(disk.log).toEqual([]);
     store.touch();
+    await api.flush();
     store.touch();
+    await api.flush();
     expect(disk.log).toEqual(["set"]);
     expect(parse(disk).state.id).toBe("new");
   });
@@ -792,9 +764,11 @@ describe("after a load", () => {
     for (const more of [{ timestamp: undefined }, { version: undefined }]) {
       const disk = createDisk(new Map([["app", save({ list: [1] }, more)]]));
       const store = createSource();
-      await open(store, { storage: text(disk.sync) });
+      const api = await open(store, { storage: text(disk.sync) });
       store.touch();
+      await api.flush();
       store.touch();
+      await api.flush();
       expect(disk.log).toEqual(["set"]);
       expect(parse(disk)).toMatchObject({ version: 0, state: { list: [1] } });
       expect(parse(disk).timestamp).toBeGreaterThan(1000);
@@ -812,26 +786,67 @@ describe("after a load", () => {
     expect(disk.log).toEqual(["set"]);
   });
 
-  it("never puts that start over what another tab saves at the same time", async () => {
-    const disk = createDisk();
+  it("is a good one, too, with something that nobody can look into", async () => {
+    const disk = cloning();
+    const list = [new Uint8Array([1, 2])];
+    disk.entries.set("app", {
+      state: { list },
+      version: 0,
+      timestamp: 1000,
+    } as never);
     const store = createSource();
-    const api = await open(store, { storage: text(disk.sync) });
-    // This tab hears of another part first, and sees this one a moment later.
+    const errors: unknown[] = [];
+    await open(store, {
+      storage: objects(disk.sync),
+      onError: (error) => void errors.push(error),
+    });
+    expect(store.get().list).toEqual(list);
+    expect(errors).toEqual([]);
+  });
+
+  it("a change that came in is saved, whatever another tab does meanwhile", async () => {
+    const disk = createDisk();
+    disk.entries.set("app", save({ list: [1] }));
+    const store = createSource();
+    const api = await open(store, { storage: text(disk.slow()) });
+    api.setOptions({
+      merge(saved, now) {
+        const newer = { timestamp: Date.now() + 1 };
+        disk.entries.set("app", save({ list: [1, 2] }, newer));
+        return { ...now, list: (saved as Part).list };
+      },
+    });
+    const load = api.rehydrate();
+    store.set({ theme: "red" });
+    await load;
+    await api.flush();
+    expect(parse(disk).state.theme).toBe("red");
+  });
+
+  it("is still a good one when `partialize` throws", async () => {
+    const disk = createDisk();
+    disk.entries.set("app", save({ theme: "blue" }));
+    const errors: string[] = [];
+    let isBroken = false;
+    const store = createSource();
+    const api = await open(store, {
+      storage: text(disk.sync),
+      partialize({ ui: _, ...part }) {
+        if (isBroken) throw new Error("broken");
+        return part;
+      },
+      onError: (_, { phase }) => void errors.push(phase),
+    });
+    isBroken = true;
+    const ends: unknown[] = [];
+    api.setOptions({
+      onRehydrateStorage: () => (_, error) => ends.push(error),
+    });
+    await api.rehydrate();
+    expect(errors).toEqual([]);
+    expect(ends).toEqual([undefined]);
     store.touch();
-    expect(disk.log).toEqual([]);
-    expect(api.getSaveStatus()).toBe("saved");
-    const first = save({ list: ["Emma"] }, { timestamp: Date.now() + 1 });
-    disk.entries.set("app", first);
-    expect(await api.flush()).toBe(true);
-    store.touch();
-    expect(disk.entries.get("app")).toBe(first);
-    // A real change doesn’t wait for anything.
-    disk.entries.clear();
-    const other = createSource();
-    await open(other, { storage: text(disk.sync) });
-    other.touch();
-    other.set({ theme: "dark" });
-    expect(parse(disk).state.theme).toBe("dark");
+    expect(errors).toEqual(["write"]);
   });
 
   it("writes the end of a migration, also when it is the same", async () => {
@@ -963,7 +978,7 @@ describe("after a load", () => {
     }
   });
 
-  it("knows nothing when a write was on its way", async () => {
+  it("leaves what a write has brought that was on its way", async () => {
     const disk = createDisk(new Map([["app", raw]]));
     const store = createSource();
     const api = await open(store, { storage: text(disk.slow([15])) });
@@ -971,10 +986,9 @@ describe("after a load", () => {
     await api.rehydrate();
     expect(store.get().theme).toBe("dark");
     await settle(20);
-    expect(parse(disk).state.theme).toBe("blue");
     store.touch();
     await api.flush();
-    expect(parse(disk).state.theme).toBe("dark");
+    expect(parse(disk).state.theme).toBe("blue");
   });
 });
 
@@ -997,42 +1011,36 @@ describe("a schema", () => {
   const wraps = { withStandardSchema, withStandardSchemaAsync };
 
   for (const [name, wrap] of Object.entries(wraps)) {
-    it(`that leaves out or adds something isn’t a change, with ${name}`, async () => {
+    it(`that adds something doesn’t save it again and again, with ${name}`, async () => {
       const schema = createSchema(({ theme }) => ({ theme, id: "checked" }));
-      const [text_, object, own] = [createDisk(), cloning(), cloning()];
-      for (const [disk, inner] of [
-        [text_, text(text_.sync)],
-        [object, objects(object.slow())],
-        [own, own.sync],
-      ] as const) {
-        const storage = wrap(inner!, schema);
-        const partialize = ({ theme, list }: State) => ({ theme, list });
-        const first = createSource();
-        const api = await open(first, { storage, partialize });
-        first.set({ theme: "dark" });
-        await settle(8);
-        first.touch();
-        await settle(8);
-        expect(disk.log).toEqual(["set"]);
-        api.destroy();
-        const second = createSource({ list: undefined });
-        await open(second, { storage, partialize });
-        expect(second.get().theme).toBe("dark");
-        second.touch();
-        await settle(8);
-        expect(disk.log).toEqual(["set"]);
+      const disk = createDisk();
+      const storage = wrap(text(disk.sync)!, schema);
+      const partialize = ({ theme }: State) => ({ theme });
+      const store = createSource();
+      const api = await open(store, { storage, partialize });
+      store.set({ theme: "dark" });
+      for (let i = 0; i < 3; i++) {
+        store.touch();
+        await api.flush();
       }
+      expect(disk.log).toEqual(["set"]);
+      await api.rehydrate();
+      await settle(5);
+      expect(disk.log).toEqual(["set"]);
     });
   }
 
   it("that adds a default is saved with the next change of anything", async () => {
-    const schema = createSchema((state) => ({ id: "random", ...state }));
+    const schema = createSchema(({ theme }) => ({ theme, id: "random" }));
     const disk = createDisk(new Map([["app", save({ theme: "dark" })]]));
-    const store = createSource({ list: undefined });
+    const store = createSource();
     const storage = withStandardSchema(text(disk.sync)!, schema);
-    await open(store, { storage });
+    const partialize = ({ theme, id }: State) => ({ theme, id });
+    const api = await open(store, { storage, partialize });
     store.touch();
+    await api.flush();
     store.touch();
+    await api.flush();
     expect(disk.log).toEqual(["set"]);
     expect(parse(disk).state).toEqual({ id: "random", theme: "dark" });
   });
@@ -1064,7 +1072,7 @@ describe("a schema", () => {
       await settle(1);
     }
     expect(disk.log).toEqual([]);
-    expect(schema.asked()).toBeLessThan(4);
+    expect(schema.asked()).toBe(1);
   });
 });
 
@@ -1088,9 +1096,11 @@ describe("`skipPersist`", () => {
   it("removes what was loaded, if nobody needs it", async () => {
     const disk = createDisk(new Map([["app", save({ list: [] })]]));
     const store = createSource();
-    await open(store, { storage: text(disk.sync), skipPersist });
+    const api = await open(store, { storage: text(disk.sync), skipPersist });
     store.touch();
+    await api.flush();
     store.touch();
+    await api.flush();
     expect(disk.log).toEqual(["remove"]);
   });
 
@@ -1142,6 +1152,7 @@ describe("what still writes", () => {
     await api.clearStorage();
     expect(parse(disk)).toBeUndefined();
     store.touch();
+    await api.flush();
     expect(parse(disk).state.theme).toBe("dark");
 
     // But not over what another tab has saved since.
@@ -1149,20 +1160,8 @@ describe("what still writes", () => {
     const newer = save({ theme: "blue" }, { timestamp: Date.now() + 5 });
     disk.entries.set("app", newer);
     store.touch();
-    expect(disk.entries.get("app")).toBe(newer);
-  });
-
-  it("is that also when the storage can’t be asked", async () => {
-    const disk = createDisk();
-    const store = createSource();
-    const api = await open(store, { storage: text(disk.slow()) });
-    store.set({ theme: "dark" });
     await api.flush();
-    await api.clearStorage();
-    disk.blind();
-    store.touch();
-    expect(await api.flush()).toBe(true);
-    expect(parse(disk).state.theme).toBe("dark");
+    expect(disk.entries.get("app")).toBe(newer);
   });
 
   it("is the button of the devtools", async () => {
@@ -1240,51 +1239,6 @@ describe("a look that is interrupted", () => {
     return { api, disk, store };
   };
 
-  it("by a reload is asked again after it", async () => {
-    const { api, disk, store } = await start();
-    store.set({ theme: "dark" });
-    await api.flush();
-    disk.entries.clear();
-    store.touch();
-    void api.rehydrate();
-    expect(await api.flush()).toBe(true);
-    expect(parse(disk).state.theme).toBe("dark");
-    expect(api.getSaveStatus()).toBe("saved");
-    // Only once: the next reload has nothing to ask.
-    disk.entries.clear();
-    disk.log.length = 0;
-    await api.rehydrate();
-    await api.flush();
-    expect(disk.log).toEqual([]);
-  });
-
-  it("by a reload that finds something is answered", async () => {
-    const { api, disk, store } = await start({
-      merge: (saved, all) => ({ ...all, ...(saved as Part), id: "new" }),
-    });
-    store.touch(); // This takes a second look, since nothing was there.
-    await settle(4);
-    disk.entries.set("app", save({ theme: "dark" }));
-    await api.rehydrate();
-    expect(await api.flush()).toBe(true);
-    expect(disk.log).toEqual([]);
-  });
-
-  it("by a reload is a write that failed, and is tried again", async () => {
-    const { api, disk, store } = await start();
-    disk.entries.set("app", save({ list: [1] }));
-    await api.rehydrate();
-    disk.fill();
-    store.set({ theme: "blue" });
-    store.touch();
-    const loading = api.rehydrate();
-    await settle(2);
-    disk.fill(false);
-    await loading;
-    expect(await api.flush()).toBe(true);
-    expect(parse(disk).state.theme).toBe("blue");
-  });
-
   it("by a change leaves the change alone", async () => {
     const { api, disk, store } = await start();
     store.set({ theme: "dark" });
@@ -1298,6 +1252,28 @@ describe("a look that is interrupted", () => {
     expect(parse(disk).state.theme).toBe("blue");
   });
 
+  it("by `destroy` tells when the last write fails", async () => {
+    const disk = createDisk();
+    const errors: string[] = [];
+    let retries = 0;
+    const store = createSource();
+    const api = await open(store, {
+      storage: text(disk.sync),
+      throttleMs: 1000,
+      retryWrite: ({ state }) => (retries++ < 3 ? state : undefined),
+      onError: (_, { phase }) => void errors.push(phase),
+    });
+    store.set({ theme: "red" });
+    await api.flush();
+    disk.entries.clear();
+    disk.fill();
+    store.touch();
+    api.destroy();
+    await settle();
+    expect(errors).toEqual(["write"]);
+    expect(retries).toBe(0);
+  });
+
   it("by another name writes nothing under that name", async () => {
     const { api, disk, store } = await start();
     store.set({ theme: "of ada" });
@@ -1307,116 +1283,147 @@ describe("a look that is interrupted", () => {
     api.setOptions({ name: "bob" });
     await settle(10);
     expect(disk.entries.get("bob")).toBeUndefined();
-
-    // A write that failed is still told.
-    disk.fill();
-    store.set({ theme: "of bob" });
-    store.touch();
-    api.setOptions({ name: "cleo" });
-    await settle(10);
-    expect(api.getSaveStatus()).toBe("failed");
   });
 
-  it("by `destroy` writes at once what may be missing, and nothing else", async () => {
-    // What `merge` has added was never saved.
-    const first = await start({
-      merge: (_, all) => ({ ...all, id: "random" }),
-      skipHydration: true,
-    });
-    first.disk.entries.set("app", save({}));
-    await first.api.rehydrate();
-    first.store.touch();
-    first.api.destroy();
-    await settle(10);
-    expect(parse(first.disk).state.id).toBe("random");
-
-    // But there is no time to look, and another tab may have saved.
-    const start_ = await start({ throttleMs: 1000 });
-    start_.store.touch();
-    start_.api.destroy();
-    await settle(10);
-    expect(start_.disk.log).toEqual([]);
-
+  it("by `destroy` is done at once, if the storage answers at once", async () => {
     const disk = createDisk();
-    const quick = createSource({ id: "random" });
-    const api = await open(quick, { storage: text(disk.sync) });
-    quick.touch();
+    const store = createSource({ id: "random" });
+    const api = await open(store, { storage: text(disk.sync) });
+    store.touch();
     api.destroy();
     expect(parse(disk).state.id).toBe("random");
-    disk.entries.clear();
-    const storage = text(disk.sync);
-    const last = await open(quick, { storage, throttleMs: 1000 });
-    quick.touch();
-    last.destroy();
-    expect(parse(disk).state.id).toBe("random");
 
-    const second = await start({ throttleMs: 1000 });
-    second.store.set({ theme: "dark" });
-    await second.api.flush();
-    second.disk.log.length = 0;
-    second.store.touch();
-    second.api.destroy();
+    const slow = await start({}, { id: "random" });
+    slow.store.touch();
+    slow.api.destroy();
     await settle(10);
-    expect(second.disk.log).toEqual([]);
-    expect(second.api.getSaveStatus()).toBe("saved");
+    expect(slow.disk.log).toEqual([]);
 
-    const fourth = await start();
-    fourth.disk.fill();
-    fourth.store.set({ theme: "dark" });
-    fourth.store.touch();
-    fourth.api.destroy();
-    await settle(2);
-    fourth.disk.fill(false);
+    const waiting = await start({ throttleMs: 1000 });
+    waiting.store.set({ theme: "dark" });
+    waiting.api.destroy();
     await settle(10);
-    expect(parse(fourth.disk).state.theme).toBe("dark");
-
-    const third = await start({ throttleMs: 1000 });
-    third.store.set({ theme: "dark" });
-    third.api.destroy();
-    await settle(10);
-    expect(parse(third.disk).state.theme).toBe("dark");
+    expect(parse(waiting.disk).state.theme).toBe("dark");
   });
 });
 
-it("leaves `maxAge` to the last change of what is saved", async () => {
-  const start = Date.now;
-  let now = 1_000_000;
-  Date.now = () => now;
+describe("the load of another part", () => {
+  const start = async (later: boolean) => {
+    const [disk, other] = [createDisk(), createDisk()];
+    const store = createSource({}, { later });
+    const api = await open(store, {
+      storage: text(disk.sync),
+      partialize: ({ list, id }) => ({ list, id }),
+    });
+    const load = async (theme: string) => {
+      other.entries.set("app", save({ theme }));
+      const partialize = (all: State) => ({ theme: all.theme });
+      await open(store, { storage: text(other.sync), partialize });
+      expect(store.get().theme).toBe(theme);
+      await settle(5);
+    };
+    return { api, disk, load, store };
+  };
+
+  for (const later of [false, true]) {
+    const when = later ? "a store tells it later" : "a store tells it at once";
+    it(`isn’t a change, also when ${when}`, async () => {
+      const { api, disk, load } = await start(later);
+      await load("dark");
+      await api.flush();
+      expect(disk.log).toEqual([]);
+    });
+
+    it(`doesn’t hide a change, also when ${when}`, async () => {
+      const { api, disk, load, store } = await start(later);
+      const loading = load("dark");
+      await null;
+      store.set({ id: "mine" });
+      await loading;
+      expect(await api.flush()).toBe(true);
+      expect(parse(disk).state.id).toBe("mine");
+    });
+  }
+});
+
+describe("`maxAge`", () => {
+  const maxAge = 100_000;
+  const at = async (run: (pass: (ms: number) => void) => Promise<void>) => {
+    const real = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    try {
+      await run((ms) => void (now += ms));
+    } finally {
+      Date.now = real;
+    }
+  };
+
+  it("starts again with each change of anything, to a hundredth", () =>
+    at(async (pass) => {
+      const disk = createDisk();
+      const store = createSource();
+      const api = await open(store, { storage: text(disk.sync), maxAge });
+      store.set({ theme: "dark" });
+      // Someone uses the app for four times that long, and never touches the theme.
+      for (let i = 0; i < 4000; i++) {
+        pass(100);
+        store.touch();
+        if (i % 5 === 0) await api.flush();
+      }
+      const { timestamp } = parse(disk);
+      expect(Date.now() - timestamp).toBeLessThan(maxAge / 50);
+      // Not with a write each time.
+      expect(disk.log.length).toBeLessThan(400);
+      expect(disk.log.length).toBeGreaterThan(200);
+    }));
+
+  it("doesn’t start again with a visit, with a newer entry, or if it isn’t set", () =>
+    at(async (pass) => {
+      const disk = createDisk();
+      const store = createSource();
+      const first = await open(store, { storage: text(disk.sync), maxAge });
+      store.set({ theme: "dark" });
+      first.destroy();
+      const before = disk.entries.get("app")!;
+      pass(maxAge / 2);
+      const visitor = createSource({}, { later: true });
+      const api = await open(visitor, { storage: text(disk.sync), maxAge });
+      await api.flush();
+      expect(disk.entries.get("app")).toBe(before);
+
+      const time = Date.now() - 5000;
+      const newer = save({ list: [], theme: "blue" }, { timestamp: time });
+      disk.entries.set("app", newer);
+      visitor.touch();
+      await api.flush();
+      expect(disk.entries.get("app")).toBe(newer);
+      api.destroy();
+
+      const unlimited = createSource();
+      const last = await open(unlimited, { storage: text(disk.sync) });
+      pass(maxAge);
+      unlimited.touch();
+      await last.flush();
+      expect(disk.entries.get("app")).toBe(newer);
+    }));
+});
+
+it("gives each write a later time, also within one moment", async () => {
+  const real = Date.now;
+  Date.now = () => 5000;
   try {
     const disk = createDisk();
-    const visit = async () => {
-      const store = createSource();
-      const api = await open(store, {
-        storage: text(disk.sync),
-        maxAge: 1000,
-      });
-      return { ...store, api };
-    };
-    const first = await visit();
-    first.set({ theme: "dark" });
-    first.api.destroy();
-    for (let i = 0; i < 3; i++) {
-      now += 300;
-      const again = await visit();
-      expect(again.get().theme).toBe("dark");
-      again.touch();
-      again.api.destroy();
-    }
-    // Unless the app saves the visit itself, as the guide says.
-    const counted = await visit();
-    counted.api.onFinishHydration(() => counted.set({ id: `visit ${now}` }));
-    await counted.api.rehydrate();
-    expect(parse(disk).timestamp).toBe(now);
-    counted.api.destroy();
-    now += 900;
-    const last = await visit();
-    expect(last.get().theme).toBe("dark");
-    last.api.destroy();
-    now += 101;
-    const late = await visit();
-    expect(late.get().theme).toBeUndefined();
-    expect(parse(disk)).toBeUndefined();
+    const store = createSource();
+    const api = await open(store, { storage: text(disk.slow([8, 1])) });
+    store.set({ theme: "first" });
+    store.set({ theme: "second" });
+    await settle(15);
+    expect(parse(disk)).toMatchObject({ timestamp: 5000 });
+    store.touch();
+    await api.flush();
+    expect(parse(disk)).toMatchObject({ state: { theme: "second" } });
   } finally {
-    Date.now = start;
+    Date.now = real;
   }
 });

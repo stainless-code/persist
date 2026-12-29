@@ -10,8 +10,8 @@ import type {
 } from "../../core/persist-core";
 import {
   createStorage,
-  linkEntry,
   jsonCodec,
+  passText,
   PersistDecodeRethrowError,
 } from "../../core/persist-core";
 
@@ -174,18 +174,14 @@ export function withStandardSchema<S>(
   schema: StandardSchemaV1<unknown, S>,
   options?: StandardSchemaStorageOptions,
 ): PersistStorage<S> {
-  const check = <T>(value: StorageValue<T>) =>
-    ({
-      ...value,
-      state: validateSync(schema, value.state),
-    }) as StorageValue<unknown> as StorageValue<T>;
   const gate = (
     name: string,
     value: StorageValue<S> | null,
   ): StorageValue<S> | null => {
     if (value === null) return null;
     try {
-      return linkEntry(check(value), value, check);
+      const state = validateSync(schema, value.state);
+      return passText(value, { ...value, state });
     } catch (error) {
       // Wrong lane (async ~standard on sync wrap) is a programmer error — never
       // treat as corrupt / clearCorrupt (would delete valid keys).
@@ -212,7 +208,8 @@ export function withStandardSchema<S>(
       return gate(name, value);
     },
     setItem(name, value) {
-      return storage.setItem(name, check(value));
+      const state = validateSync(schema, value.state);
+      return storage.setItem(name, { ...value, state });
     },
     removeItem(name) {
       return storage.removeItem(name);
@@ -244,25 +241,13 @@ export function withStandardSchemaAsync<S>(
   schema: StandardSchemaV1<unknown, S>,
   options?: StandardSchemaStorageOptions,
 ): PersistStorage<S> {
-  /** Many schemas answer at once here, too. One that doesn't is asked only once. */
-  let isLater = false;
-  const check = <T>(value: StorageValue<T>): StorageValue<T> => {
-    if (isLater) return value;
-    try {
-      const state = validateSync(schema, value.state);
-      return { ...value, state } as StorageValue<unknown> as StorageValue<T>;
-    } catch (error) {
-      isLater = isAsyncValidateSyncLaneError(error);
-      return value;
-    }
-  };
   return {
     async getItem(name) {
       const value = (await storage.getItem(name)) ?? null;
       if (value === null) return null;
       try {
         const state = await validateAsync(schema, value.state);
-        return linkEntry({ ...value, state }, value, check);
+        return passText(value, { ...value, state });
       } catch {
         if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
           try {
