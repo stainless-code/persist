@@ -56,9 +56,10 @@ export interface PersistStorage<S> {
   /**
    * Which version is saved, also when this app can't read its state. It must change
    * nothing: no validation, no clean-up. A tab uses it to find out that a newer version
-   * of the app has saved. Return the `timestamp` too, or an app that started with newer
-   * data can miss the next save. `createStorage` has it, and a wrapper passes it on.
-   * Without it, `getItem` is asked.
+   * of the app has saved, and whether what was saved is still there when something else
+   * changes. Return the `timestamp` too, or an app that started with newer data can miss
+   * the next save, and a change of something else can write the same again.
+   * `createStorage` has it, and a wrapper passes it on. Without it, `getItem` is asked.
    */
   peek?: (name: string) => SavedStamp | null | Promise<SavedStamp | null>;
   /**
@@ -155,7 +156,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    */
   storage?: PersistStorage<TPersistedState>;
   /**
-   * Project `TState` to the slice that should be persisted.
+   * Project `TState` to the slice that should be persisted. A change that leaves this
+   * slice as it was writes nothing. Its content decides: the same object with something
+   * else inside is a change, and a new object with the same inside is none.
    * @default identity — the full state is persisted
    */
   partialize?: (state: TState) => TPersistedState;
@@ -175,8 +178,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
   version?: number;
   /**
    * Transform persisted state from an older version to the current one.
-   * Without it, a version mismatch discards the payload (reported to
-   * `onError`, phase `"migrate"`). For "old values are simply wrong, don't
+   * Without it, a version mismatch isn't loaded (reported to `onError`, phase
+   * `"migrate"`), and the entry stays until something that is saved changes.
+   * For "old values are simply wrong, don't
    * migrate them" see {@link buster}.
    * @param persistedState The stored payload's state, as read from storage.
    * @param version The STORED payload's version (not the configured one).
@@ -279,6 +283,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * Max age in ms. On hydrate, a payload older than this (by its `timestamp`
    * stamp — a payload without one counts as expired) is treated as absent
    * and the key removed, so the store keeps its current/initial state.
+   * Each change of the store starts the time again, also one of something that isn't
+   * saved. For those, the time is renewed only once a hundredth of it has passed, and
+   * never over what another tab has saved. A load alone doesn't renew it.
    * Expiry runs BEFORE version/migrate — expired data is never migrated.
    * @default undefined (no expiry)
    */
@@ -305,7 +312,7 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * post-migrate write-back. `destroy()` flushes a pending write immediately
    * (initiated at teardown; an async backend's `setItem` is fired, not
    * awaited) so no coalesced state is silently dropped.
-   * @default undefined (no throttling — every setState writes)
+   * @default undefined (no throttling — every change is written at once)
    */
   throttleMs?: number;
   /**
@@ -472,6 +479,12 @@ export interface PersistableSource<TState> {
    * can't save those.
    */
   toPlain?: <T>(slice: T) => T;
+  /**
+   * The store that this reads. When you save two parts of one store, both need the same
+   * one here, so that the load of one part isn't taken for a change of the other.
+   * @default this source itself
+   */
+  store?: object;
 }
 
 /**
@@ -659,6 +672,28 @@ export const identityCodec = <S>(): StorageCodec<S, StorageValue<S>> => ({
   decode: (raw) => raw,
 });
 
+/** The text that an entry has in its storage. Only for codecs that make one. */
+const textOf = /* @__PURE__ */ new WeakMap<object, string>();
+
+/** How a storage from `createStorage` encodes an entry. */
+const encodeOf = /* @__PURE__ */ new WeakMap<
+  object,
+  (entry: StorageValue<any>) => unknown
+>();
+
+/**
+ * For a wrapper that hands on `other` instead of an entry that it has read, or instead of
+ * the storage itself.
+ * @internal
+ */
+export function passText<T extends object>(from: object, other: T): T {
+  const text = textOf.get(from);
+  if (text !== undefined) textOf.set(other, text);
+  const encode = encodeOf.get(from);
+  if (encode) encodeOf.set(other, encode);
+  return other;
+}
+
 /**
  * The one shared `PersistStorage` plumbing: getStorage try-guard (returns
  * `undefined` when the backend is unavailable), sync-vs-Promise branching on
@@ -701,13 +736,27 @@ export function createStorage<S, TRaw = string>(
     return;
   }
 
+  /** The latest text, so that a look which finds it again needs no `decode`. */
+  let latest: { raw: string; stamp: SavedStamp } | undefined;
+  const noteText = (value: StorageValue<S>, raw: TRaw) => {
+    if (
+      typeof raw === "string" &&
+      typeof value === "object" &&
+      value !== null
+    ) {
+      textOf.set(value, raw);
+      latest = { raw, stamp: value };
+    }
+    return value;
+  };
+
   const parseStored = (
     name: string,
     raw: TRaw | null,
   ): StorageValue<S> | null => {
     if (raw === null) return null;
     try {
-      return codec.decode(raw);
+      return noteText(codec.decode(raw), raw);
     } catch (error) {
       // Wrong-lane / programmer decode errors must surface — not clearCorrupt.
       if (error instanceof PersistDecodeRethrowError) throw error;
@@ -726,7 +775,7 @@ export function createStorage<S, TRaw = string>(
     }
   };
 
-  return {
+  const made: PersistStorage<S> = {
     getItem(name) {
       const raw = storage.getItem(name) ?? null;
       if (raw instanceof Promise) {
@@ -735,7 +784,9 @@ export function createStorage<S, TRaw = string>(
       return parseStored(name, raw);
     },
     setItem(name, value) {
-      return storage.setItem(name, codec.encode(value)) as void | Promise<void>;
+      const raw = codec.encode(value);
+      noteText(value, raw);
+      return storage.setItem(name, raw) as void | Promise<void>;
     },
     removeItem(name) {
       return storage.removeItem(name) as void | Promise<void>;
@@ -744,6 +795,7 @@ export function createStorage<S, TRaw = string>(
       const stampOf = (raw: TRaw | null | undefined): SavedStamp | null => {
         try {
           if (raw == null) return null;
+          if (raw === latest?.raw) return latest.stamp;
           return codec.peek ? codec.peek(raw) : codec.decode(raw);
         } catch {
           return null;
@@ -758,6 +810,8 @@ export function createStorage<S, TRaw = string>(
     // back to key-only matching.
     raw: storage,
   };
+  encodeOf.set(made, (entry) => codec.encode(entry));
+  return made;
 }
 
 /**
@@ -903,6 +957,61 @@ function copyPlain<T>(value: T, seen = new Map<unknown, unknown>()): T {
   return copy as T;
 }
 
+/**
+ * Everything that is in a value, one after the other, in one flat list that nobody else can
+ * change. Gives back `old` itself when that has the same in it. Then a storage that keeps
+ * objects, such as IndexedDB, saves the same, with the order of keys and with one object in
+ * two places. Throws for an object of a class, since that may have hidden parts.
+ * How many parts come next is always in it, so one list is never the start of another.
+ */
+function listAll(value: unknown, old: unknown[] = []): unknown[] {
+  let list = old;
+  let next = 0;
+  const places = new Map<object, number>();
+  const add = (part: unknown) => {
+    if (list === old) {
+      if (Object.is(part, old[next])) return void next++;
+      list = old.slice(0, next);
+    }
+    list[next++] = part;
+  };
+  const visit = (part: unknown): void => {
+    if (typeof part !== "object" || part === null) return add(part);
+    const place = places.get(part);
+    if (place !== undefined) {
+      add(listAll); // Nothing else in a list is this.
+      return add(place);
+    }
+    places.set(part, places.size);
+    const kind: unknown = Object.getPrototypeOf(part) ?? Object.prototype;
+    add(kind);
+    if (kind === Date.prototype) return add(+part);
+    if (kind === Map.prototype || kind === Set.prototype)
+      return visit([...(part as Set<unknown>)]);
+    const isList = kind === Array.prototype;
+    const keys = isList || kind === Object.prototype ? Object.keys(part) : [];
+    const parts = part as Record<string, unknown> & unknown[];
+    const { length } = keys;
+    // A list with gaps or with names is rare, and has other keys than its numbers.
+    const isPlain = isList
+      ? parts.length === length &&
+        (!length || keys[length - 1] === `${length - 1}`)
+      : kind === Object.prototype;
+    if (!isPlain || "toJSON" in part) {
+      // The content of a file never changes, so the same object is enough.
+      if (typeof Blob !== "undefined" && part instanceof Blob) return add(part);
+      throw new Error("[persistStore] Can't look into this object.");
+    }
+    add(length);
+    for (let i = 0; i < length; i++) {
+      if (!isList) add(keys[i]);
+      visit(parts[isList ? i : keys[i]!]);
+    }
+  };
+  visit(value);
+  return list;
+}
+
 function joinInspectHub(store: InspectedStore): Inspection {
   const hub = (inspectWorld()[INSPECT_KEY()] ??= {
     stores: new Set(),
@@ -999,9 +1108,38 @@ function resolveDefaultStorage<TState, TPersistedState>(
   return createJSONStorage<TPersistedState>(() => localStorage);
 }
 
+type Form = string | unknown[] | null;
+
+/** What the storage has, as far as this tab knows. See docs/architecture.md. */
+interface Known {
+  /**
+   * The text of the entry, or a list of everything in it when the codec makes no text.
+   * `null` for no entry, because of `skipPersist`.
+   */
+  form: Form;
+  /** The time of the entry. The start of a store is older than any. */
+  at: number;
+  /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
+  isOwed?: boolean;
+  /** The write may still fail. Until it has arrived, a change of anything writes again. */
+  isOnItsWay?: boolean;
+}
+
+/** Older than any entry. */
+const NOTHING: Known = { at: 0, form: null };
+
+/** With `maxAge`, a change of something else renews the time after this share of it. */
+const RENEW_AFTER = 1 / 100;
+
+/** The stores that are telling of a load right now. */
+const loading = /* @__PURE__ */ new WeakSet<object>();
+
+/** What a write ends in. `unchanged`: there was nothing to write. */
+type WriteResult = boolean | "unchanged";
+
 /**
  * Attach persist to any `PersistableSource`: hydrate from storage on create,
- * subscribe-write on every `setState`. Returns the lifecycle `PersistApi`.
+ * write when a `setState` has changed what is saved. Returns the lifecycle `PersistApi`.
  * No-op `PersistApi` (always hydrated) when storage is unavailable (SSR / tests).
  */
 export function persistSource<TState, TPersistedState = TState>(
@@ -1107,23 +1245,61 @@ export function persistSource<TState, TPersistedState = TState>(
   // never clobber fresher state (or resurrect a removed key).
   let writeGeneration = 0;
 
+  /** `undefined` when nobody can say what the storage has. Then the next change is saved. */
+  let known: Known | undefined;
+  let lastTime = 0;
+  const store = source.store ?? source;
+  /** Each write is later than the one before, so that the time tells which one is there. */
+  const nextTime = () => (lastTime = Math.max(Date.now(), lastTime + 1));
+
   // Envelope built fresh per attempt (retry included): always stamp
   // `timestamp` (cheap, backward compatible) so `maxAge` expiry has a basis;
   // `buster` only when configured — both read at attempt time.
   const buildEnvelope = (
     state: TPersistedState,
+    timestamp: number,
   ): StorageValue<TPersistedState> => ({
-    state,
+    state: source.toPlain ? source.toPlain(state) : state,
     version: options.version,
-    timestamp: Date.now(),
+    timestamp,
     ...(options.buster !== undefined ? { buster: options.buster } : {}),
   });
 
-  const attemptWrite = (state: TPersistedState) =>
-    storage!.setItem(
-      options.name,
-      buildEnvelope(source.toPlain ? source.toPlain(state) : state),
-    );
+  const attemptWrite = (entry: StorageValue<TPersistedState>) =>
+    storage!.setItem(options.name, entry);
+
+  /**
+   * What the storage has for this entry. It is `old` itself, if that is the same, and
+   * `undefined` when nobody can say. A text has the time of the entry in it. A list
+   * leaves it out.
+   */
+  const formOf = (
+    entry: StorageValue<TPersistedState>,
+    old?: Form,
+  ): Form | undefined => {
+    try {
+      const text = encodeOf.get(storage!)?.(entry);
+      if (typeof text === "string") return text;
+      const list = Array.isArray(old) ? old : [];
+      return listAll({ ...entry, timestamp: 0 }, list);
+    } catch {
+      return undefined;
+    }
+  };
+
+  /** The same for the state of now, if it was written. */
+  const formOfState = (
+    getSlice: () => TPersistedState,
+    { at, form }: Known,
+  ): Form | undefined => {
+    try {
+      const state = getSlice();
+      if (options.skipPersist?.(state)) return null;
+      return formOf(buildEnvelope(state, at), form);
+    } catch {
+      return undefined;
+    }
+  };
 
   // The `retryWrite` loop, entered only after a first failure with the
   // option configured (contract on the `retryWrite` option JSDoc). Generation
@@ -1157,7 +1333,7 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       current = next;
       try {
-        await attemptWrite(current);
+        await attemptWrite(buildEnvelope(current, nextTime()));
         return true;
       } catch (nextError) {
         error = nextError;
@@ -1174,27 +1350,56 @@ export function persistSource<TState, TPersistedState = TState>(
   const writeGuarded = (
     state: TPersistedState,
     generation: number,
+    canRetry: boolean,
+    form: Form | undefined,
   ): boolean | Promise<boolean> => {
-    try {
-      const result = attemptWrite(state);
-      if (result instanceof Promise) {
-        return result.then(
-          () => true,
-          (error) => {
-            if (!options.retryWrite) throw error; // → writeSafe's containment
-            return retryLoop(state, error, generation);
-          },
-        );
-      }
-      return true;
-    } catch (error) {
-      if (!options.retryWrite) throw error; // → writeSafe's containment
+    const onFailure = (error: unknown) => {
+      if (!options.retryWrite || !canRetry) throw error; // → writeSafe's containment
       return retryLoop(state, error, generation);
+    };
+    try {
+      const entry = buildEnvelope(state, nextTime());
+      const result = attemptWrite(entry);
+      return know(entry, form, result, onFailure);
+    } catch (error) {
+      return onFailure(error);
     }
   };
 
-  const writeToStorage = (): boolean | Promise<boolean> => {
-    const state = getPersistedSlice();
+  /**
+   * From now on, the storage has this entry, or none. A write that fails never arrives.
+   * `form` is the one from the comparison. A text needs the new time.
+   */
+  const know = (
+    entry: StorageValue<TPersistedState>,
+    form: Form | undefined,
+    result: void | Promise<void>,
+    onFailure: (error: unknown) => boolean | Promise<boolean>,
+  ): boolean | Promise<boolean> => {
+    // A schema writes another entry, and then there is no text for this one yet.
+    if (typeof form === "string") form = textOf.get(entry) ?? formOf(entry);
+    const mine: Known | undefined =
+      form === undefined ? form : { at: entry.timestamp!, form };
+    known = mine;
+    if (!(result instanceof Promise)) return true;
+    if (mine) mine.isOnItsWay = true;
+    return result.then(() => {
+      if (mine) mine.isOnItsWay = false;
+      return true;
+    }, onFailure);
+  };
+
+  const writeToStorage = (
+    canRetry = true,
+    getState = getPersistedSlice,
+  ): WriteResult | Promise<WriteResult> => {
+    const state = getState();
+    const form = formOfState(() => state, known ?? NOTHING);
+    if (known && !known.isOnItsWay && form === known.form) {
+      looking = look(state, canRetry);
+      return "unchanged";
+    }
+    known = undefined;
     const generation = ++writeGeneration;
     // skipPersist semantics are on the option JSDoc (evaluated against the
     // partialized slice). The removal is never retried (`retryWrite` covers
@@ -1202,9 +1407,63 @@ export function persistSource<TState, TPersistedState = TState>(
     // loop must not resurrect a key the removal just deleted.
     if (options.skipPersist?.(state)) {
       const removal = storage!.removeItem(options.name);
-      return removal instanceof Promise ? removal.then(() => true) : true;
+      const entry = { state, timestamp: nextTime() };
+      return know(entry, null, removal, (error) => {
+        throw error;
+      });
     }
-    return writeGuarded(state, generation);
+    return writeGuarded(state, generation, canRetry, form);
+  };
+
+  /** The latest look. */
+  let looking: Promise<void> | undefined;
+
+  /**
+   * Something else has changed, and the state that is saved is still the same. Whether the
+   * storage still has it is another question: the app may have deleted it, or another tab
+   * may have saved. It asks at once, because an app that deletes the entry after this
+   * change doesn't want it back. An answer that took its time is asked for again before a
+   * write, since another tab may have saved meanwhile, or the app may have deleted it.
+   *
+   * `destroy` doesn't stop it. So it writes the state that it was started for, once, and
+   * never what the store has become since.
+   */
+  const look = async (state: TPersistedState, canRetry: boolean) => {
+    const mine = known;
+    const generation = writeGeneration;
+    // A load that has begun since brings what the storage has, whatever that is.
+    const isToWrite = (entry: SavedStamp | null | undefined) =>
+      mine !== undefined &&
+      mine === known &&
+      !isLoading &&
+      isMissing(mine, entry);
+    try {
+      const answer = peek();
+      const entry = answer instanceof Promise ? await answer : answer;
+      if (!isToWrite(entry)) return;
+      if (answer instanceof Promise) {
+        const again = await peek();
+        if (!isToWrite(again) || (entry && !again)) return;
+      }
+    } catch {
+      return; // The next change of anything looks again.
+    }
+    // A store that changes in place may have changed this state too.
+    if (!mine || formOfState(() => state, mine) !== mine.form) return;
+    known = undefined;
+    void writeSafe(canRetry && generation === writeGeneration, () => state);
+  };
+
+  const isMissing = (
+    { at, form, isOwed }: Known,
+    entry: SavedStamp | null | undefined,
+  ) => {
+    if (!entry) return form !== null;
+    const time = entry.timestamp ?? 0;
+    // A newer one is from another tab. There is no news here to replace it.
+    if (time !== at) return time < at;
+    const { maxAge = Infinity } = options;
+    return isOwed || Date.now() - at > maxAge * RENEW_AFTER;
   };
 
   let saveStatus: SaveStatus = "saved";
@@ -1222,7 +1481,7 @@ export function persistSource<TState, TPersistedState = TState>(
   };
   // Only the end of the latest write says something about the latest change.
   let latestWrite: object | undefined;
-  let writeOnItsWay: Promise<boolean> | undefined;
+  let writeOnItsWay: Promise<WriteResult> | undefined;
 
   const isNewer = (stamp: SavedStamp | null | undefined, known = accepted) =>
     typeof stamp?.version === "number" &&
@@ -1304,32 +1563,33 @@ export function persistSource<TState, TPersistedState = TState>(
   // `reportError` — a failing write always leaves a signal in dev. Returns the
   // in-flight promise so the post-migrate write-back can await settlement.
   const writeSafe = (
-    write: () => boolean | Promise<boolean> = writeToStorage,
-  ): boolean | Promise<boolean> => {
+    canRetry = true,
+    getState?: () => TPersistedState,
+  ): WriteResult | Promise<WriteResult> => {
     if (isOutdated) {
       setSaveStatus("failed");
       return false;
     }
     const current = (latestWrite = {});
     const start = era;
-    const end = (isSaved: boolean): boolean => {
+    const end = (result: WriteResult): WriteResult => {
       // It has our version now, so whatever is newer from here on is from another tab.
       // `accepted` stays: a slow look that began before can still find that entry.
-      if (isSaved && start === era) hasLoaded = true;
+      if (result === true && start === era) hasLoaded = true;
       if (current === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
-          setSaveStatus(isSaved ? "saved" : "failed");
-        if (isSaved) inspection?.tell("saved");
+          setSaveStatus(result ? "saved" : "failed");
+        if (result === true) inspection?.tell("saved");
       }
-      return isSaved;
+      return result;
     };
-    const fail = (error: unknown): boolean => {
+    const fail = (error: unknown): WriteResult => {
       reportError(error, "write");
       return end(false);
     };
     try {
-      const result = write();
+      const result = writeToStorage(canRetry, getState);
       if (!(result instanceof Promise)) return end(result);
       writeOnItsWay = result.then(end, fail);
       setSaveStatus("saving");
@@ -1357,10 +1617,7 @@ export function persistSource<TState, TPersistedState = TState>(
   const writePendingAtTeardown = () => {
     if (throttleTimer === undefined) return;
     cancelPendingWrite();
-    writeSafe(() => {
-      const result = attemptWrite(getPersistedSlice());
-      return result instanceof Promise ? result.then(() => true) : true;
-    });
+    writeSafe(false);
   };
 
   // Subscribe-write entry point: immediate without `throttleMs`; otherwise
@@ -1402,11 +1659,20 @@ export function persistSource<TState, TPersistedState = TState>(
   // mount/scope) leaks a subscription + registry entry per mount and keeps
   // writing after unmount.
   const sourceSubscription = source.subscribe(() => {
+    // The persist-core-driven merge is not a user write.
+    if (internalSetState) return;
+    // Nor is the load of another part of this store, or one that the store tells of later.
+    // It must not save what this tab has, since another tab may have saved something newer.
+    if (
+      loading.has(store) &&
+      known &&
+      !known.isOnItsWay &&
+      formOfState(getPersistedSlice, known) === known.form
+    )
+      return;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
-      // flush would race the storage read); re-scheduled after settle. Skip the
-      // persist-core-driven merge (`internalSetState`) — not a user write to recover.
-      if (internalSetState) return;
+      // flush would race the storage read); re-scheduled after settle.
       writeAfterLoad = true;
       if (isLoading && !isOutdated) setSaveStatus("saving");
       return;
@@ -1562,11 +1828,39 @@ export function persistSource<TState, TPersistedState = TState>(
     // Mark this as persist-core's own setState so the subscribe gate doesn't
     // record it as a user write to re-schedule (the merge is not a write event).
     internalSetState = true;
+    loading.add(store);
     try {
       source.setState(() => merge(migratedState, source.getState()));
     } finally {
       internalSetState = false;
+      // Some stores, such as Valtio, tell it only after this.
+      setTimeout(() => loading.delete(store), 0);
     }
+  };
+
+  /** At the start and after `clearStorage`, nobody has changed anything that isn't saved. */
+  const knowStart = (at: number) => {
+    const form = formOfState(getPersistedSlice, { at, form: null });
+    known = form === undefined ? form : { at, form };
+  };
+
+  /** What a load has found. Asked before the merge, which may change it in place. */
+  const readKnown = (
+    stored: StorageValue<TPersistedState>,
+  ): Known | undefined => {
+    const text = encodeOf.has(storage!) ? textOf.get(stored) : undefined;
+    const form = text ?? formOf(stored);
+    return form === undefined ? form : { at: stored.timestamp ?? 0, form };
+  };
+
+  /** `merge`, a codec or a schema may have made something else of what was loaded. */
+  const knowLoaded = (loaded: Known | undefined) => {
+    known = undefined;
+    const form = loaded && formOfState(getPersistedSlice, loaded);
+    if (!loaded || form === undefined) return;
+    if (form === loaded.form) known = loaded;
+    // A change that came in while it loaded is saved now. The rest waits for a change.
+    else if (!writeAfterLoad) known = { ...loaded, form, isOwed: true };
   };
 
   // Shared finish/fail epilogue: settle the post-rehydration callback, flip
@@ -1714,7 +2008,11 @@ export function persistSource<TState, TPersistedState = TState>(
         }
       }
 
+      const loaded = live ? readKnown(live) : undefined;
       applyResolvedState(resolved.state);
+      if (resolved.migrated) known = undefined;
+      else if (live && resolved.state !== undefined) knowLoaded(loaded);
+      // Otherwise there was nothing to use, and what was known before is still right.
 
       if (resolved.migrated) {
         // State already hydrated + merged — a failing write-back is a "write"
@@ -1778,6 +2076,7 @@ export function persistSource<TState, TPersistedState = TState>(
         accepted = latestQuestion = undefined;
         era++;
       }
+      if (isOtherPlace || isOther("name")) known = undefined;
       options = mergeDefined(options, newOptions);
       if (newOptions.storage) {
         storage = newOptions.storage;
@@ -1792,6 +2091,12 @@ export function persistSource<TState, TPersistedState = TState>(
         if (throttleTimer !== undefined) {
           cancelPendingWrite();
           writeSafe();
+        }
+        if (looking) {
+          const mine = looking;
+          await mine;
+          if (looking === mine) looking = undefined;
+          continue;
         }
         if (saveStatus !== "saving" || !writeOnItsWay)
           return hasHydratedFlag && saveStatus === "saved";
@@ -1808,6 +2113,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
+      // A write that is still on its way is older than this.
+      knowStart(nextTime());
       writeGeneration++;
       latestWrite = undefined;
       writeOnItsWay = undefined;
@@ -1860,10 +2167,12 @@ export function persistSource<TState, TPersistedState = TState>(
     getStorage: () => storage,
     isOutdated: () => isOutdated,
     save() {
+      known = undefined;
       if (hasHydratedFlag) writeSafe();
     },
   });
 
+  knowStart(NOTHING.at);
   // After the devtools know the store, so that they hear of the first load too.
   if (!options.skipHydration) {
     void hydrate();

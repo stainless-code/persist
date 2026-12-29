@@ -70,6 +70,7 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
 ): PersistApi<TState, TPersistedState> {
   return persistSource(
     {
+      store: proxyObject,
       getState: () => snapshot(proxyObject) as TState,
       setState: (updater) => {
         const before = snapshot(proxyObject) as TState;
