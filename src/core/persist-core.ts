@@ -1862,10 +1862,12 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const look = async (at: Place, state: TPersistedState, canRetry = true) => {
     const { known } = at;
+    // A load that has begun since brings what the storage has, whatever that is.
     const isToWrite = (entry: SavedStamp | null | undefined) =>
       at === place &&
       known !== undefined &&
       known === at.known &&
+      !isLoading &&
       isMissing(known, entry);
     try {
       const answer = peek(at);
