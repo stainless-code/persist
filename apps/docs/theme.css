@@ -326,3 +326,15 @@ dialog button > .opacity-60 {
     font-size: 2.25rem;
   }
 }
+
+/* Blume keeps 4.5rem clear at the top, so that a heading doesn't land behind the header.
+   The controls of the header are in that strip: without this, a focus scrolls the page. */
+[data-blume-header] :is(a, button, input) {
+  scroll-margin-top: -4.5rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-key {
+    transition: none;
+  }
+}
