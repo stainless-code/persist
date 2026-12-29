@@ -123,7 +123,7 @@ The script then takes the setting of the device, and so does the store. This is 
 
 ## When you change the shape
 
-The script runs before [`migrate`](/guides/change-the-shape), so it can meet data from an older version of your app. It doesn't break, but it doesn't find the theme, and the page flashes once more. If version 0 had `dark: true` instead of `theme`, teach the script both:
+The script runs before [`migrate`](/guides/change-the-shape), so it can meet data from an older version of your app. It doesn't break, but it doesn't find the theme, and the page flashes once more. If version 0 had `dark: true` instead of `theme`, teach the script both. These lines replace the one inside the `try`:
 
 ```js
 const { state, version } = JSON.parse(localStorage.getItem("app:prefs"));
