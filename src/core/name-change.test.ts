@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import { createEncryptedStorage } from "../adapters/backends/encrypted";
 import { MemoryStorage } from "../testing/memory-storage";
 import { createMockSource } from "../testing/mock-source";
-import { createStorage, jsonCodec, persistSource } from "./persist-core";
+import {
+  createPersistRegistry,
+  createStorage,
+  jsonCodec,
+  persistSource,
+} from "./persist-core";
 import type {
   PersistableSource,
   PersistApi,
@@ -683,5 +689,555 @@ describe("a tab that stopped as an old one", () => {
     save("b", { pages: 1 }, 3, 3);
     page.dispatchEvent(Object.assign(new Event("storage"), { key: "b" }));
     expect(outdated()).toBe(2);
+  });
+});
+
+const on = (backend: StateStorage) =>
+  createStorage<Notes>(() => backend, jsonCodec())!;
+const entry = (state: unknown, version = 1, timestamp = Date.now()) =>
+  JSON.stringify({ state, version, timestamp });
+const stateIn = (store: MemoryStorage, name = "a"): unknown => {
+  const raw = store.getItem(name);
+  return raw && JSON.parse(raw).state;
+};
+/** Reads what is there at once, and answers later. So a save can end in between. */
+const slowReads = (ms: number, writes = 0): StateStorage => ({
+  async getItem(name) {
+    const raw = memory.getItem(name);
+    await settle(ms);
+    return raw;
+  },
+  async setItem(name, raw) {
+    await settle(writes);
+    memory.setItem(name, raw);
+  },
+  async removeItem(name) {
+    await settle(writes);
+    memory.removeItem(name);
+  },
+});
+/** Tries again a moment later, with the same state. */
+const tryAgain: PersistOptions<Notes>["retryWrite"] = async ({ state }) => {
+  await settle();
+  return state;
+};
+
+describe("another storage under the same name", () => {
+  let others: MemoryStorage;
+  beforeEach(() => {
+    others = new MemoryStorage();
+    others.setItem("a", entry({ notes: ["by bob"] }));
+  });
+
+  it("gets nothing of what waits", async () => {
+    const { api, errors, type } = await open({ throttleMs: 5 });
+    type("by alice");
+    api.setOptions({ storage: on(others) });
+    await settle(15);
+    expect(saved("a")).toEqual({ notes: ["by alice"] });
+    expect(stateIn(others)).toEqual({ notes: ["by bob"] });
+    expect(errors).toEqual([]);
+  });
+
+  it("gets nothing of a save that is tried again", async () => {
+    let isFull = true;
+    const { api, type } = await open({
+      backend: full(() => isFull),
+      retryWrite: tryAgain,
+    });
+    await settle();
+    type("by alice");
+    api.setOptions({ storage: on(others) });
+    isFull = false;
+    await settle(20);
+    expect(saved("a")).toEqual({ notes: ["by alice"] });
+    expect(stateIn(others)).toEqual({ notes: ["by bob"] });
+  });
+
+  it("loses nothing to a load of the old one that finds something too old", async () => {
+    save("a", { notes: ["old"] }, 1, 1);
+    const { api } = await open({
+      backend: createSlow().backend,
+      maxAge: 60_000,
+    });
+    api.setOptions({ storage: on(others) });
+    await settle(20);
+    expect(memory.getItem("a")).toBeNull();
+    expect(stateIn(others)).toEqual({ notes: ["by bob"] });
+  });
+
+  it("gets nothing of what the old one had to `migrate`", async () => {
+    save("a", { notes: ["by alice"] }, 0);
+    const { api } = await open({
+      migrate: async (state) => {
+        await settle(10);
+        return state as Notes;
+      },
+    });
+    api.setOptions({ storage: on(others) });
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
+    expect(stateIn(others)).toEqual({ notes: ["by bob"] });
+  });
+
+  it("doesn’t show an unfinished save of the first one, also after a guest", async () => {
+    const guests = new MemoryStorage();
+    const { api, source, type } = await open({ backend: slowReads(1, 20) });
+    await api.flush();
+    type("by alice");
+    api.setOptions({ name: "guest", storage: on(guests) });
+    await api.rehydrate();
+    api.setOptions({ name: "a", storage: on(others) });
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["by bob"] });
+    type("too");
+    await settle(30);
+    expect(saved("a")).toEqual({ notes: ["by alice"] });
+    expect(stateIn(others)).toEqual({ notes: ["by bob", "too"] });
+  });
+
+  it("is the same one in a wrapper with its `raw`, so an unfinished save goes on there", async () => {
+    let isFull = true;
+    const { api, type } = await open({
+      backend: full(() => isFull),
+      retryWrite: tryAgain,
+      throttleMs: 1,
+    });
+    await settle();
+    type("x");
+    await settle(3);
+    const own = api.getOptions().storage!;
+    api.setOptions({ storage: { ...own, raw: own.raw } });
+    isFull = false;
+    expect(await api.flush()).toBe(true);
+    expect(saved("a")).toEqual({ notes: ["x"] });
+  });
+});
+
+describe("what has begun", () => {
+  it("is loaded with the options of its beginning, also when the name comes back with others", async () => {
+    save("a", { notes: ["x"] }, 1, Date.now() - 500);
+    for (const there of [{ name: "b" }, {}]) {
+      const { api, source } = await open({
+        backend: createSlow().backend,
+        maxAge: 60_000,
+      });
+      api.setOptions(there);
+      api.setOptions({ name: "a", maxAge: 1 });
+      await settle(20);
+      expect(source.getState()).toEqual({ notes: ["x"] });
+      expect(saved("a")).toEqual({ notes: ["x"] });
+    }
+  });
+
+  it("isn’t migrated by a `version` that comes later", async () => {
+    save("a", { notes: ["x"] });
+    let migrated = 0;
+    const { api } = await open({ backend: createSlow().backend });
+    api.setOptions({
+      migrate: (state) => (migrated++, state as Notes),
+      version: 2,
+    });
+    await settle(20);
+    expect(migrated).toBe(0);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
+  });
+
+  it("writes the result of `migrate` with its own version", async () => {
+    save("a", { notes: ["x"] }, 0);
+    const { api } = await open({
+      migrate: async (state) => {
+        await settle(10);
+        return state as Notes;
+      },
+    });
+    api.setOptions({ version: 2 });
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
+  });
+
+  it("saves the state that was taken with its own version, and what waits with the one of then", async () => {
+    let isFull = true;
+    const { api, type } = await open({
+      backend: full(() => isFull),
+      retryWrite: tryAgain,
+    });
+    await settle();
+    type("x");
+    api.setOptions({ throttleMs: 5, version: 2 });
+    isFull = false;
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
+    type("y");
+    api.setOptions({ version: 3 });
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(3);
+  });
+});
+
+describe("a name that comes back", () => {
+  it("still has what was being saved, when the storage answers with what was there before", async () => {
+    save("a", { notes: ["old"] });
+    const { api, source, type } = await open({ backend: slowReads(10, 5) });
+    await api.flush();
+    type("typed");
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["old", "typed"] });
+    type("more");
+    await api.flush();
+    expect(saved("a")).toEqual({ notes: ["old", "typed", "more"] });
+  });
+
+  it("still has it with an encrypted storage", async () => {
+    const key = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    const { api, source, type } = await open({
+      backend: createEncryptedStorage(() => memory, { key }),
+    });
+    await api.flush();
+    type("old");
+    await api.flush();
+    type("typed");
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["old", "typed"] });
+    await api.flush();
+  });
+
+  it("still has it when it is loaded twice", async () => {
+    save("a", { notes: ["old"] });
+    const { api, source, type } = await open({ backend: slowReads(1, 30) });
+    await api.flush();
+    type("typed");
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["old", "typed"] });
+    expect(await api.flush()).toBe(true);
+  });
+
+  it("doesn’t bring back what `skipPersist` or `clearStorage` is removing", async () => {
+    const removals = [
+      ({ source }: Awaited<ReturnType<typeof open>>) =>
+        source.setState(() => ({ notes: [] })),
+      ({ api, source }: Awaited<ReturnType<typeof open>>) => {
+        const stop = api.onSaveStatus((status) => {
+          if (status !== "saved") return;
+          stop();
+          api.setOptions({ name: "between" });
+          source.setState(() => ({ notes: [] }));
+        });
+        void api.clearStorage();
+      },
+      ({ api, source }: Awaited<ReturnType<typeof open>>) => {
+        void api.clearStorage();
+        api.setOptions({ name: "between" });
+        source.setState(() => ({ notes: [] }));
+      },
+    ];
+    for (const remove of removals) {
+      memory.clear();
+      const all = await open({
+        backend: slowReads(1, 10),
+        skipPersist: ({ notes }) => notes.length === 0,
+      });
+      await all.api.flush();
+      all.type("secret");
+      await all.api.flush();
+      all.type("more");
+      remove(all);
+      all.api.setOptions({ name: "b" });
+      all.api.setOptions({ name: "a" });
+      await all.api.rehydrate();
+      expect(all.source.getState()).toEqual({ notes: [] });
+      await settle(30);
+      expect(memory.getItem("a")).toBeNull();
+    }
+  });
+
+  it("gives `toPlain` the state only", async () => {
+    const seen: unknown[] = [];
+    const source = createMockSource<Notes>({ notes: [] });
+    let isFull = true;
+    const { api, errors, type } = await open({
+      backend: full((name) => isFull && name === "a"),
+      retryWrite: tryAgain,
+      source: {
+        ...source,
+        toPlain: (slice) => {
+          seen.push(slice);
+          const { notes } = slice as unknown as Notes;
+          return { ...slice, notes: [...notes] };
+        },
+      },
+    });
+    await settle();
+    type("typed");
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: ["by b"] }));
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["typed"] });
+    expect(errors).toEqual([]);
+    expect(seen.every((slice) => !("state" in (slice as object)))).toBe(true);
+    isFull = false;
+    expect(await api.flush()).toBe(true);
+  });
+
+  it("isn’t `failed` because of a retry that a later save has replaced", async () => {
+    let isFull = false;
+    const { api, type } = await open({
+      backend: full(() => isFull),
+      retryWrite: async ({ state }) => {
+        await settle(20);
+        return state;
+      },
+    });
+    await settle();
+    isFull = true;
+    type("1");
+    isFull = false;
+    type("2");
+    expect(api.getSaveStatus()).toBe("saved");
+    api.setOptions({ name: "b" });
+    await api.rehydrate();
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    await settle(30);
+    expect(api.getSaveStatus()).toBe("saved");
+    expect(await api.flush()).toBe(true);
+  });
+
+  it("stops when a newer version has saved there meanwhile", async () => {
+    let isFull = true;
+    let outdated = 0;
+    const { api, type } = await open({
+      backend: full((name) => isFull && name === "a"),
+      onOutdated: () => outdated++,
+      retryWrite: async ({ state }) => {
+        await settle(20);
+        return state;
+      },
+    });
+    await settle();
+    type("typed");
+    api.setOptions({ name: "b" });
+    save("a", { notes: ["newer"] }, 2, Date.now());
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    isFull = false;
+    await settle(40);
+    expect(outdated).toBe(1);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(2);
+  });
+});
+
+describe("what was saved on leaving", () => {
+  it("isn’t deleted by a load that found something too old", async () => {
+    const { api, type } = await open({
+      backend: slowReads(10),
+      maxAge: 30,
+    });
+    await api.flush();
+    type("x");
+    await api.flush();
+    await settle(40);
+    void api.rehydrate();
+    await settle(14);
+    type("typed");
+    api.setOptions({ name: "b" });
+    await settle(40);
+    expect(saved("a")).toEqual({ notes: ["x", "typed"] });
+  });
+
+  it("isn’t replaced by the result of `migrate`, in the storage or in memory", async () => {
+    const { api, source, type } = await open({
+      migrate: async (state) => {
+        await settle(10);
+        return state as Notes;
+      },
+    });
+    save("a", { notes: ["by an old tab"] }, 0);
+    void api.rehydrate();
+    type("typed");
+    await settle();
+    api.setOptions({ name: "b" });
+    await settle(20);
+    expect(saved("a")).toEqual({ notes: ["typed"] });
+    expect(source.getState()).toEqual({ notes: ["typed"] });
+  });
+
+  it("has what a listener of the status changes in answer to it", async () => {
+    const { api, source, type } = await open({ throttleMs: 5 });
+    api.onSaveStatus((status) => {
+      if (status === "saved" && !source.getState().theme)
+        source.setState((all) => ({ ...all, theme: "just saved" }));
+    });
+    type("typed");
+    api.setOptions({ name: "b" });
+    await settle(15);
+    expect(saved("a")).toEqual({ notes: ["typed"], theme: "just saved" });
+  });
+
+  it("is for the name of the change when a listener of `saving` sets another one", async () => {
+    save("b", { notes: ["by b"] });
+    const { api, type } = await open({ throttleMs: 5 });
+    const stop = api.onSaveStatus(() => {
+      stop();
+      api.setOptions({ name: "b" });
+    });
+    type("typed");
+    await settle(15);
+    expect(saved("a")).toEqual({ notes: ["typed"] });
+    expect(saved("b")).toEqual({ notes: ["by b"] });
+  });
+
+  it("doesn’t end saving when `onError` throws, and the name changes anyway", async () => {
+    let isFull = true;
+    const { api, type } = await open({
+      backend: full(() => isFull),
+      onError: (error) => {
+        throw error;
+      },
+      throttleMs: 5,
+    });
+    await settle();
+    type("1");
+    expect(() => api.setOptions({ name: "b" })).toThrow("full");
+    expect(api.getOptions().name).toBe("b");
+    isFull = false;
+    type("2");
+    await settle(15);
+    expect(saved("b")).toEqual({ notes: ["1", "2"] });
+    expect(await api.flush()).toBe(true);
+  });
+});
+
+describe("a save that goes on under a name that was left", () => {
+  const leave = async (options: Parameters<typeof open>[0] = {}) => {
+    const state = { isFull: true };
+    const all = await open({
+      backend: full((name) => state.isFull && name === "a"),
+      retryWrite: tryAgain,
+      ...options,
+    });
+    await settle();
+    all.type("typed");
+    all.api.setOptions({ name: "b" });
+    return { ...all, free: () => (state.isFull = false) };
+  };
+
+  it("doesn’t replace what a newer version has saved there", async () => {
+    const heard: string[] = [];
+    const { api, free } = await leave({
+      onOutdated: () => heard.push("outdated"),
+    });
+    save("a", { notes: ["newer"] }, 2, Date.now());
+    free();
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(2);
+    expect(heard).toEqual(["outdated"]);
+    expect(api.getSaveStatus()).toBe("failed");
+  });
+
+  it("only gives up there when this app has a newer version by now itself", async () => {
+    const { api, errors, free, type } = await leave();
+    api.setOptions({ version: 2 });
+    save("a", { notes: ["newer"] }, 2, Date.now());
+    free();
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(2);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("a write:");
+    type("on");
+    expect(saved("b")).toEqual({ notes: ["typed", "on"] });
+  });
+
+  it("is over after `clearAll` and `destroy`, but not after `clearStorage`", async () => {
+    for (const how of ["clearAll", "destroy", "clearStorage"] as const) {
+      memory.clear();
+      const registry = createPersistRegistry();
+      const { api, free } = await leave({ registry });
+      if (how === "clearAll") await registry.clearAll();
+      else await api[how]();
+      free();
+      await settle(20);
+      expect(saved("a")).toEqual(
+        how === "clearStorage" ? { notes: ["typed"] } : undefined,
+      );
+      api.destroy();
+    }
+  });
+
+  it("is done at once when a listener of the end of a load calls `destroy`", async () => {
+    let hook = () => {};
+    const { api, type } = await open({
+      backend: slowReads(2),
+      onRehydrateStorage: () => () => hook(),
+    });
+    await api.flush();
+    void api.rehydrate();
+    type("typed");
+    hook = api.destroy;
+    await settle(20);
+    expect(saved("a")).toEqual({ notes: ["typed"] });
+  });
+
+  it("is over after `destroy`, also when `onError` throws in it", async () => {
+    let hasFailed = false;
+    const { api, free, type } = await leave({
+      onError: (error) => {
+        hasFailed = true;
+        throw error;
+      },
+      retryWrite: async ({ state }) => {
+        await settle();
+        return state;
+      },
+      partialize: (state) => {
+        if (state.notes.includes("bad")) throw new Error("bad");
+        return state;
+      },
+      throttleMs: 1,
+    });
+    await settle(2);
+    type("bad");
+    expect(() => api.destroy()).toThrow("bad");
+    expect(hasFailed).toBe(true);
+    free();
+    await settle(20);
+    expect(saved("a")).toBeUndefined();
+  });
+
+  it("isn’t taken for the next name by a `clearAll` right before it", async () => {
+    save("a", { notes: ["by a"] });
+    save("b", { notes: ["by b"] });
+    const registry = createPersistRegistry();
+    const { api } = await open({ registry });
+    void registry.clearAll();
+    api.setOptions({ name: "b" });
+    await settle();
+    expect(memory.getItem("a")).toBeNull();
+    expect(saved("b")).toEqual({ notes: ["by b"] });
+  });
+
+  it("isn’t begun by another name after `destroy`", async () => {
+    save("a", { notes: ["x"] });
+    const { api, type } = await open({ backend: slowReads(10) });
+    await api.flush();
+    void api.rehydrate();
+    type("typed");
+    api.destroy();
+    api.setOptions({ name: "b" });
+    await settle(30);
+    expect(saved("a")).toEqual({ notes: ["x"] });
+    expect(saved("b")).toBeUndefined();
   });
 });

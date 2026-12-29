@@ -238,6 +238,41 @@ describe("a tab that is older than what is saved", () => {
     expect(api.getSaveStatus()).toBe("saved");
   });
 
+  it("stays stopped with another storage", async () => {
+    const { api, heard, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    tell();
+    const other = new MemoryStorage();
+    const theirs = '{"state":{"pages":["bob"]},"version":2}';
+    other.setItem("notes", theirs);
+    api.setOptions({ storage: createStorage<Notes>(() => other, jsonCodec()) });
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["y"] }));
+    await settle();
+    expect(other.getItem("notes")).toBe(theirs);
+    expect(api.getSaveStatus()).toBe("failed");
+    expect(heard).toHaveLength(1);
+  });
+
+  it("says which name it was, and waits for a load that `onOutdated` starts", async () => {
+    const errors: string[] = [];
+    const { api, source } = await open({
+      onError: (error) => errors.push((error as Error).message),
+      onOutdated: () => {
+        api.setOptions({ name: "notes:2", version: 2 });
+        void api.rehydrate();
+        expect(api.hasHydrated()).toBe(false);
+      },
+    });
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    await api.rehydrate();
+    await settle();
+    expect(api.hasHydrated()).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   it("listens to nothing after `destroy`", async () => {
     let listening = 0;
     const add = page.addEventListener.bind(page);
