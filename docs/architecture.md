@@ -77,7 +77,19 @@ A per-entry self-check test pins the invariant: every adapter's relative imports
 
 ## Hydration lifecycle
 
-`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes on every `setState` (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes when what is saved has changed (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+
+## What counts as a change
+
+A notification of a store says only that something has changed. Before a write, the slice is compared with the **agreed state**: what the store and the storage had in common last. In doubt, it is written.
+
+- **Agreed** is what was written with success and alone, what a load has brought, or the start state if a load found nothing to use. A write that failed, was made smaller by `retryWrite`, or is unknown for another reason leaves nothing agreed, so the next notification writes.
+- **The same** is what the codec makes the same of, with the same time. For a text that is a proof: a write would store the same characters. An identity codec makes no text, so all of the entry has to equal a private copy: plain objects, lists, `Map`, `Set` and `Date`, with the order of keys and with shared objects. A reference proves nothing, since a store may change in place. An object that hides something (a class, a symbol, a `toJSON`) is never the same. A `Blob` is, because it can't change.
+- **A look at the storage follows** (`peek`), because an app can delete the entry without a word. Gone, older, or not what was agreed: it is written, as it would be after a real change. Newer: another tab has saved, and there is no news here to replace that with. After a load that failed, or data of another version, anything that is there stays. The start of a store is written only after a second look, 100 ms later: browsers run each tab in a process of its own, so a tab can hear of one entry a moment before it sees another one. At `destroy`, an async storage leaves no time to look, and then the start isn't written.
+- **A real change never waits.** Only the case "same state" looks first. With an async storage, one look runs at a time, and a newer change makes it void.
+- **Texts are compared by encoding, never by keeping a second copy.** Before that, a quick look at the first objects finds most changes, so a real change is encoded once.
+
+`linkEntry` lets the Standard Schema wraps say that the entry they hand on is the one in the storage, and what they do to it before a write.
 
 ## Sync vs async
 
@@ -104,7 +116,7 @@ What the core deliberately does **not** do — the seams exist for these, but no
 - **Async detection is native same-realm `Promise` only** — cross-realm / custom-thenable backends aren't supported (deliberate, so a stored value with a `then` property isn't mistaken for a pending read).
 - **Cross-tab `onCrossTabRemove` is the only removal primitive** — no symmetric "another tab wrote" callback distinct from `rehydrate()`.
 - **No telemetry / observability beyond `onError`** — no write-success / hydrate-success / retry-attempt events.
-- **`partialize` runs on every `setState`** — no memoization hook for expensive projections (consumer's responsibility).
+- **`partialize` runs on every `setState`**, and once around each load — no memoization hook for expensive projections (consumer's responsibility).
 - **No time-travel** — the devtools show the state of now and what is saved, not a history of states.
 
 ## Publishing & API docs

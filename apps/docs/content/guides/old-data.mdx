@@ -21,7 +21,15 @@ persistStore(store, {
 });
 ```
 
-Each change starts the time again. Persist looks at it when it loads, and removes the entry if it is older. Nothing happens to it while nobody opens your app.
+Each change of what you save starts the time again. A visit doesn't, and neither does a change of a field that you [leave out](/guides/save-a-part). So a draft that nobody has touched for seven days is gone, also when its author came by every day.
+
+Persist looks at the time when it loads, and removes the entry if it is older. Nothing happens to it while nobody opens your app.
+
+If a visit should count too, save it as a part of your state:
+
+```ts
+saved.onFinishHydration(() => store.setState({ lastVisit: Date.now() }));
+```
 
 ## Start over for everyone
 
