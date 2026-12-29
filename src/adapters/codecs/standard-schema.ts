@@ -199,7 +199,7 @@ export function withStandardSchema<S>(
     }
   };
 
-  return {
+  return passText(storage, {
     getItem(name) {
       const value = storage.getItem(name) ?? null;
       if (value instanceof Promise) {
@@ -216,7 +216,7 @@ export function withStandardSchema<S>(
     },
     ...passPeek(storage),
     raw: storage.raw,
-  };
+  });
 }
 
 /**
@@ -241,7 +241,7 @@ export function withStandardSchemaAsync<S>(
   schema: StandardSchemaV1<unknown, S>,
   options?: StandardSchemaStorageOptions,
 ): PersistStorage<S> {
-  return {
+  return passText(storage, {
     async getItem(name) {
       const value = (await storage.getItem(name)) ?? null;
       if (value === null) return null;
@@ -268,7 +268,7 @@ export function withStandardSchemaAsync<S>(
     },
     ...passPeek(storage),
     raw: storage.raw,
-  };
+  });
 }
 
 /**

@@ -304,12 +304,9 @@ for (const [store, createTab] of Object.entries(stores)) {
         expect((await place.read("books"))?.timestamp).toBe(
           before?.timestamp as number,
         );
-        // A few times, since the other pages of this test load in the same process.
-        for (let isOpen = 1; isOpen < 6; isOpen++) {
-          second.set({ isOpen });
-          await settle(3);
-          await api.flush();
-        }
+        second.set({ isOpen: 1 });
+        await settle(3);
+        await api.flush();
         expect((await place.read("books"))?.timestamp).toBeGreaterThan(
           before?.timestamp as number,
         );
