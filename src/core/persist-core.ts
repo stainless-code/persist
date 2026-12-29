@@ -1731,7 +1731,8 @@ export function persistSource<TState, TPersistedState = TState>(
     const time = entry?.timestamp ?? nextTime();
     const mine: Known | undefined =
       form === undefined ? form : { at: time, form, of };
-    at.known = mine;
+    // Without a form, `save` hasn't written what is in memory.
+    if (mine) at.known = mine;
     if (!(result instanceof Promise)) return true;
     if (mine) mine.isUnsaved = true;
     return result.then(() => {
@@ -1799,7 +1800,7 @@ export function persistSource<TState, TPersistedState = TState>(
    * never what the store has become since.
    */
   const look = async (at: Place, state: TPersistedState, canRetry = true) => {
-    const { known, writeGeneration: generation } = at;
+    const { known } = at;
     const isToWrite = (entry: SavedStamp | null | undefined) =>
       at === place &&
       known !== undefined &&
@@ -1819,9 +1820,9 @@ export function persistSource<TState, TPersistedState = TState>(
     // A store that changes in place may have changed this state too.
     const form = formOfState(known, options, () => state);
     if (form !== known!.form) return;
-    const isOnce = !canRetry || generation !== at.writeGeneration;
     at.saveCount++;
-    void writeSafe((_, save) => saveSlice(at, save, state, !isOnce, form));
+    canRetry &&= !isDestroyed;
+    void writeSafe((_, save) => saveSlice(at, save, state, canRetry, form));
   };
 
   const isMissing = (

@@ -566,6 +566,29 @@ describe("switchTo", () => {
     expect(saved("a")).toEqual({ notes: ["late"] });
   });
 
+  it("finds an untold change also while such a visit is being saved", async () => {
+    const source = createMockSource<Notes>({ notes: [] });
+    const all = await open({
+      backend: slowReads(5, 20),
+      source: {
+        ...source,
+        subscribe: (listener) =>
+          source.subscribe(() => queueMicrotask(listener)),
+      },
+    });
+    all.source.setState((state) => ({ ...state, notes: ["one"] }));
+    await settle(1);
+    void all.api.switchTo("b", emptyOf(all));
+    void all.api.switchTo("a", emptyOf(all));
+    // The first visit is being saved now, and the second one still loads.
+    await settle(7);
+    expect(all.api.hasHydrated()).toBe(false);
+    all.source.setState((state) => ({ ...state, theme: "two" }));
+    await all.api.switchTo("b", emptyOf(all));
+    await settle(60);
+    expect(saved("a")).toEqual({ notes: ["one"], theme: "two" });
+  });
+
   it("doesn’t do that to a change that is told later either", async () => {
     save("a", { theme: "dark" });
     let isBroken = false;
