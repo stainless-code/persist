@@ -48,6 +48,11 @@ Match Oxfmt/Oxlint; prefer **straight-line code** and extracted helpers over lon
 
 [@changesets/cli](https://github.com/changesets/changesets) — run **`bunx changeset`** when your PR should bump the version, and commit the `.changeset/*.md` file. The Release workflow opens a "Version packages" PR and publishes to npm on merge via trusted publishing (GitHub OIDC; no `NPM_TOKEN`); Sigstore provenance is auto-generated.
 
+Which bump, before 1.0: `^0.7.0` takes 0.7.x by itself and never 0.8.0. So:
+
+- **patch:** an app can take it without changing anything. Every fix, also when it comes with a small new option.
+- **minor:** one big new feature, or anything that people have to change or look at.
+
 **A new package** can't start with trusted publishing: npm only lets you set it up for a package that exists. Before the first "Version packages" PR with it is merged, someone with access publishes a placeholder by hand and adds the publisher:
 
 ```bash

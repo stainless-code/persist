@@ -10,6 +10,15 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.7.1": {
+    headline:
+      "Saving goes on after a lost connection, and with Pinia in IndexedDB",
+    points: [
+      "When a browser closes IndexedDB, for example after a long sleep, Persist opens it again.",
+      "A Pinia store can be saved in IndexedDB.",
+      "A MobX store keeps the other stores it refers to when it loads.",
+    ],
+  },
   "0.7.0": {
     headline: "See what is saved, in TanStack Devtools",
     points: [
