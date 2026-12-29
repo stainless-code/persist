@@ -1,0 +1,549 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { MemoryStorage } from "../testing/memory-storage";
+import { createMockSource } from "../testing/mock-source";
+import {
+  createPersistRegistry,
+  createStorage,
+  jsonCodec,
+  persistSource,
+} from "./persist-core";
+import type {
+  PersistableSource,
+  PersistApi,
+  PersistOptions,
+  StateStorage,
+} from "./persist-core";
+
+// Several parts of one store, or stores that follow each other. Each of them switches by
+// itself. `tests-dom/one-by-one.test.ts` has the common ways, with real stores.
+
+interface State {
+  notes: string[];
+  cart: string[];
+  theme: string;
+}
+const empty = (): State => ({ notes: [], cart: [], theme: "light" });
+const settle = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const world = globalThis as { window?: unknown };
+const before = world.window;
+let memory: MemoryStorage;
+let opened: PersistApi<any, any>[];
+
+beforeEach(() => {
+  memory = new MemoryStorage();
+  opened = [];
+  world.window = new EventTarget();
+});
+afterEach(() => {
+  for (const api of opened) api.destroy();
+  world.window = before;
+});
+
+const saved = (name: string) =>
+  JSON.parse(memory.getItem(name) ?? "null")?.state;
+const save = (name: string, state: Partial<State>) =>
+  memory.setItem(name, JSON.stringify({ state, version: 0, timestamp: 1 }));
+
+const slow = (ms = 10): StateStorage => ({
+  async getItem(name) {
+    await settle(ms);
+    return memory.getItem(name);
+  },
+  async setItem(name, raw) {
+    await settle(ms);
+    memory.setItem(name, raw);
+  },
+  async removeItem(name) {
+    await settle(ms);
+    memory.removeItem(name);
+  },
+});
+
+/** Its state is a new object each time, as with MobX. */
+const copies = (source: PersistableSource<State>) => ({
+  ...source,
+  getState: () => structuredClone(source.getState()),
+});
+
+/** Saves one field of `source` under `<field>:A`. */
+const open = (
+  source: PersistableSource<State>,
+  field: keyof State,
+  options: Partial<PersistOptions<State, any>> & {
+    backend?: StateStorage;
+  } = {},
+) => {
+  const { backend = memory, ...rest } = options;
+  const errors: string[] = [];
+  const api = persistSource<State, Partial<State>>(source, {
+    name: `${field}:A`,
+    partialize: (state) => ({ [field]: state[field] }),
+    storage: createStorage<Partial<State>>(() => backend, jsonCodec()),
+    onError: (error) => errors.push((error as Error).message),
+    ...rest,
+  });
+  opened.push(api);
+  const seen: boolean[] = [];
+  api.onHydrate(() => seen.push(api.hasHydrated()));
+  api.onFinishHydration(() => seen.push(api.hasHydrated()));
+  return { api, errors, seen };
+};
+const change = (source: PersistableSource<State>, fields: Partial<State>) =>
+  source.setState((state) => ({ ...state, ...fields }));
+
+describe("a part that the `reset` of another one has emptied", () => {
+  it("is loaded again, and tells it", async () => {
+    save("theme:A", { theme: "dark" });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const theme = open(source, "theme");
+    await settle();
+    theme.seen.length = 0;
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    // Whoever draws it must not take the empty one for what is saved.
+    expect(theme.api.hasHydrated()).toBe(false);
+    expect(theme.seen).toEqual([false]);
+    await settle();
+    expect(source.getState().theme).toBe("dark");
+    expect(theme.api.hasHydrated()).toBe(true);
+    expect(theme.seen).toEqual([false, false, true]);
+    expect(saved("theme:A")).toEqual({ theme: "dark" });
+  });
+
+  it("isn’t loaded for the last user while others still switch", async () => {
+    save("cart:A", { cart: ["by A"] });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const theme = open(source, "theme", { backend: slow(20) });
+    const cart = open(source, "cart");
+    await settle(30);
+    const carts: string[][] = [];
+    source.subscribe(() => carts.push(source.getState().cart));
+    const last = theme.api.switchTo("theme:B", () => {});
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle(10);
+    // There is time in between, but `theme` isn't done.
+    expect(cart.api.hasHydrated()).toBe(false);
+    await cart.api.switchTo("cart:B", () => {});
+    await last;
+    await settle();
+    expect(carts.flat()).toEqual([]);
+    expect(cart.api.hasHydrated()).toBe(true);
+  });
+
+  it("stays as it is after `destroy`, and when its own switch fails", async () => {
+    for (const isDestroyed of [true, false]) {
+      memory.clear();
+      save("cart:A", { cart: ["by A"] });
+      const source = createMockSource(empty());
+      const notes = open(source, "notes");
+      const cart = open(source, "cart");
+      await settle();
+      await notes.api.switchTo("notes:B", () => source.setState(empty));
+      if (isDestroyed) cart.api.destroy();
+      else {
+        const failing = cart.api.switchTo("cart:B", () => {
+          throw new Error("no way");
+        });
+        expect(failing).rejects.toThrow("no way");
+      }
+      await settle();
+      expect(source.getState().cart).toEqual([]);
+      expect(cart.api.hasHydrated()).toBe(false);
+      expect(saved("cart:A")).toEqual({ cart: ["by A"] });
+    }
+  });
+
+  it("keeps what was typed before its first load was over", async () => {
+    save("cart:A", { cart: ["old"] });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const cart = open(source, "cart", {
+      backend: slow(),
+      merge: (stored: any, now) => ({
+        ...now,
+        cart: [...stored.cart, ...now.cart],
+      }),
+    });
+    change(source, { cart: ["typed"] });
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await cart.api.switchTo("cart:B", () => {});
+    await settle(50);
+    expect(saved("cart:A")).toEqual({ cart: ["old", "typed"] });
+    expect(source.getState().cart).toEqual([]);
+  });
+
+  it("isn’t in the way when it can’t be saved, also when `onError` throws", async () => {
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const thrown: unknown[] = [];
+    // Such an error has to come out somewhere, as an unhandled rejection.
+    const { reject } = Promise;
+    Promise.reject = ((error: unknown) => {
+      thrown.push(error);
+      return new Promise(() => {});
+    }) as typeof reject;
+    const cart = open(source, "cart", {
+      throttleMs: 1000,
+      backend: {
+        getItem: () => null,
+        setItem() {
+          throw new Error("full");
+        },
+        removeItem() {},
+      },
+      onError(error) {
+        throw error;
+      },
+    });
+    await settle();
+    change(source, { cart: ["by A"] });
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle();
+    Promise.reject = reject;
+    expect(notes.api.hasHydrated()).toBe(true);
+    expect(cart.api.getOptions().name).toBe("cart:A");
+    expect(String(thrown[0])).toContain("full");
+  });
+});
+
+describe("a part that no `reset` of another one touches", () => {
+  it("isn’t loaded again", async () => {
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    let reads = 0;
+    const cart = open(source, "cart", {
+      backend: { ...slow(1), getItem: () => (reads++, null) },
+    });
+    await settle();
+    change(source, { cart: ["by A"] });
+    await cart.api.flush();
+    reads = 0;
+    await notes.api.switchTo("notes:B", () => change(source, { notes: [] }));
+    await settle();
+    expect(cart.api.hasHydrated()).toBe(true);
+    expect(cart.seen.length).toBeLessThan(3);
+    expect(reads).toBe(0);
+  });
+
+  it("may follow what comes back, and isn’t switched again for it", async () => {
+    save("theme:A", { theme: "dark" });
+    const source = createMockSource(empty());
+    const other = createMockSource(empty());
+    const theme = open(source, "theme");
+    source.subscribe(() => {
+      const { theme: now } = source.getState();
+      if (other.getState().theme !== now) change(other, { theme: now });
+    });
+    const all = open(other, "notes", { partialize: undefined });
+    await settle();
+    await all.api.switchTo("notes:B", () => {
+      other.setState(empty);
+      source.setState(empty);
+    });
+    await settle();
+    expect(theme.api.hasHydrated()).toBe(true);
+    expect(theme.errors).toEqual([]);
+    expect(all.api.hasHydrated()).toBe(true);
+    expect(other.getState().theme).toBe("dark");
+  });
+
+  it("may be the same part for two, though none of them has switched", async () => {
+    save("one", { theme: "dark" });
+    save("two", { theme: "blue" });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const one = open(source, "theme", { name: "one" });
+    const two = open(source, "theme", { name: "two" });
+    await settle();
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle();
+    for (const { api, errors } of [one, two]) {
+      expect(api.hasHydrated()).toBe(true);
+      expect(errors).toEqual([]);
+    }
+  });
+
+  it("isn’t loaded for the first time by that", async () => {
+    save("cart:A", { cart: ["by A"] });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const cart = open(source, "cart", { skipHydration: true });
+    await settle();
+    change(source, { cart: ["not yet"] });
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle();
+    expect(source.getState().cart).toEqual([]);
+    await cart.api.rehydrate();
+    expect(source.getState().cart).toEqual(["by A"]);
+  });
+
+  it("stays cleared when it only follows a load", async () => {
+    for (const isAll of [false, true]) {
+      memory.clear();
+      save("notes:B", { notes: ["by B"] });
+      const registry = createPersistRegistry();
+      const source = createMockSource(empty());
+      const other = createMockSource(empty());
+      source.subscribe(() => change(other, { notes: source.getState().notes }));
+      const notes = open(source, "notes");
+      const all = open(other, "notes", { name: "all", registry });
+      await settle();
+      change(other, { notes: ["old"] });
+      if (isAll) await registry.clearAll();
+      else await all.api.clearStorage();
+      await notes.api.switchTo("notes:B", () => source.setState(empty));
+      await settle();
+      // By contract, this brings the entry back only after `clearStorage`.
+      if (isAll) change(other, { theme: "not saved" });
+      await settle();
+      await all.api.switchTo("all of B", () => other.setState(empty));
+      expect(memory.getItem("all")).toBeNull();
+    }
+  });
+
+  it("stays cleared when it changes while `clearAll` runs", async () => {
+    const registry = createPersistRegistry();
+    const source = createMockSource(empty());
+    const cart = open(source, "cart", { registry, backend: slow() });
+    const notes = open(source, "notes", { registry });
+    await settle(30);
+    change(source, { cart: ["secret"] });
+    await cart.api.flush();
+    const clearing = registry.clearAll();
+    // As an answer of the app to something that is cleared.
+    change(source, { cart: ["secret", "more"] });
+    await Promise.all([
+      cart.api.switchTo("cart:B", () => source.setState(empty)),
+      notes.api.switchTo("notes:B", () => source.setState(empty)),
+      clearing,
+    ]);
+    await settle(40);
+    expect(memory.getItem("cart:A")).toBeNull();
+  });
+});
+
+describe("several rounds", () => {
+  it("load the next user again when a later `reset` empties them, with what is on its way", async () => {
+    const source = createMockSource(empty());
+    const backend = slow(5);
+    const notes = open(source, "notes", { backend });
+    const cart = open(source, "cart", { backend });
+    const reset = () => source.setState(empty);
+    await settle(20);
+    for (const user of ["B", "C", "B"]) {
+      await notes.api.switchTo(`notes:${user}`, reset);
+      const { notes: now } = source.getState();
+      change(source, { notes: [...now, `${user}1`] });
+      await cart.api.switchTo(`cart:${user}`, reset);
+      expect(source.getState().notes).toEqual([...now, `${user}1`]);
+      change(source, { notes: [...now, `${user}1`, `${user}2`] });
+      change(source, { cart: [user] });
+      await Promise.all([notes.api.flush(), cart.api.flush()]);
+    }
+    expect(saved("notes:B")).toEqual({ notes: ["B1", "B2", "B1", "B2"] });
+    expect(saved("notes:C")).toEqual({ notes: ["C1", "C2"] });
+    expect(saved("cart:B")).toEqual({ cart: ["B"] });
+    expect(saved("cart:C")).toEqual({ cart: ["C"] });
+  });
+
+  it("show nobody the state of the last one, also in a storage that answers later", async () => {
+    const source = createMockSource(empty());
+    const backend = slow(5);
+    const notes = open(source, "notes", { backend });
+    const cart = open(source, "cart", { backend });
+    const reset = () => source.setState(empty);
+    await settle(20);
+    change(source, { notes: ["by A"], cart: ["by A"] });
+    for (const user of ["B", "C"]) {
+      let isIn = false;
+      const stop = source.subscribe(() => {
+        const { notes: now } = source.getState();
+        if (isIn && now.length > 0) expect(now).toEqual([user]);
+      });
+      await notes.api.switchTo(`notes:${user}`, reset);
+      isIn = true;
+      expect(source.getState().notes).toEqual([]);
+      change(source, { notes: [user] });
+      await settle(10);
+      await cart.api.switchTo(`cart:${user}`, reset);
+      expect(source.getState().cart).toEqual([]);
+      change(source, { cart: [user] });
+      stop.unsubscribe();
+    }
+    await Promise.all([notes.api.flush(), cart.api.flush()]);
+    for (const user of ["A", "B", "C"]) {
+      const mark = user === "A" ? "by A" : user;
+      expect(saved(`notes:${user}`)).toEqual({ notes: [mark] });
+      expect(saved(`cart:${user}`)).toEqual({ cart: [mark] });
+    }
+  });
+
+  it("start anew: a second `reset` that does nothing brings nobody back", async () => {
+    const source = createMockSource(empty());
+    const backend = slow(5);
+    const notes = open(source, "notes", { backend });
+    const cart = open(source, "cart", { backend });
+    await settle(20);
+    for (const user of ["B", "C"]) {
+      await notes.api.switchTo(`notes:${user}`, () => source.setState(empty));
+      await cart.api.switchTo(`cart:${user}`, () => {});
+      expect(source.getState().cart).toEqual([]);
+      change(source, { cart: [user] });
+      await cart.api.flush();
+    }
+    expect(saved("cart:B")).toEqual({ cart: ["B"] });
+    expect(saved("cart:C")).toEqual({ cart: ["C"] });
+  });
+
+  it("take what is on its way, when the storage doesn’t have it yet", async () => {
+    // It reads at once, and writes later.
+    const backend: StateStorage = {
+      ...slow(10),
+      async getItem(name) {
+        const raw = memory.getItem(name);
+        await settle(1);
+        return raw;
+      },
+    };
+    const source = createMockSource(empty());
+    const notes = open(source, "notes", { backend });
+    const cart = open(source, "cart", { backend });
+    const reset = () => source.setState(empty);
+    await settle();
+    await notes.api.switchTo("notes:B", reset);
+    change(source, { notes: ["by B"] });
+    await cart.api.switchTo("cart:B", reset);
+    expect(source.getState().notes).toEqual(["by B"]);
+  });
+
+  it("save nothing over the entry while it is loaded again", async () => {
+    save("cart:A", { cart: ["by A"] });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const cart = open(source, "cart", { backend: slow() });
+    await settle(30);
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle(3);
+    // The app fills the empty one, as it does at each start.
+    change(source, { cart: ["welcome"] });
+    await cart.api.switchTo("cart:B", () => source.setState(empty));
+    await settle(40);
+    expect(saved("cart:A")).toEqual({ cart: ["by A"] });
+  });
+
+  it("wait for each other when there is a slow one in between", async () => {
+    save("cart:A", { cart: ["by A"] });
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const theme = open(source, "theme", { backend: slow(20) });
+    const cart = open(source, "cart");
+    await settle(30);
+    // The first one empties all of them, and the others rely on it.
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await theme.api.switchTo("theme:B", () => {});
+    await cart.api.switchTo("cart:B", () => {});
+    expect(source.getState()).toEqual(empty());
+    expect(cart.api.hasHydrated()).toBe(true);
+  });
+});
+
+describe("a `reset` that comes when the last user is back already", () => {
+  const start = async (
+    make: (source: PersistableSource<State>) => PersistableSource<State> = (
+      source,
+    ) => source,
+    first = empty,
+  ) => {
+    save("cart:A", { cart: ["by A"] });
+    save("cart:B", { cart: ["by B"] });
+    const source = make(createMockSource(empty()));
+    const notes = open(source, "notes");
+    const cart = open(source, "cart");
+    await settle();
+    await notes.api.switchTo("notes:B", () => source.setState(first));
+    // The app does something else first.
+    await settle();
+    expect(source.getState().cart).toEqual(["by A"]);
+    return { source, cart };
+  };
+
+  it("rejects when it empties nothing, and mixes nothing up", async () => {
+    const { source, cart } = await start();
+    const going = cart.api.switchTo("cart:B", () => {});
+    expect(going).rejects.toThrow("left the state of the last user");
+    await settle();
+    expect(cart.api.hasHydrated()).toBe(false);
+    expect(saved("cart:A")).toEqual({ cart: ["by A"] });
+    expect(saved("cart:B")).toEqual({ cart: ["by B"] });
+    await cart.api.switchTo("cart:B", () => source.setState(empty));
+    expect(source.getState().cart).toEqual(["by B"]);
+  });
+
+  it("may set the same as that, in a store that tells it apart", async () => {
+    const { source, cart } = await start();
+    await cart.api.switchTo("cart:B", () => change(source, { cart: ["by A"] }));
+    expect(source.getState().cart).toEqual(["by B"]);
+  });
+
+  it("may set the same as that after a change", async () => {
+    const { source, cart } = await start(copies);
+    change(source, { cart: ["by A", "more"] });
+    await cart.api.switchTo("cart:B", () => change(source, { cart: ["by A"] }));
+    expect(source.getState().cart).toEqual(["by B"]);
+    expect(saved("cart:A")).toEqual({ cart: ["by A", "more"] });
+  });
+
+  it("rejects also in a store that makes a new object each time", async () => {
+    const { cart } = await start(copies);
+    const going = cart.api.switchTo("cart:B", () => {});
+    expect(going).rejects.toThrow("left the state of the last user");
+    await settle();
+  });
+
+  it("may do nothing when that is what the other one had left, or nothing was saved", async () => {
+    for (const isSaved of [true, false]) {
+      memory.clear();
+      if (isSaved) save("cart:A", { cart: [] });
+      const source = copies(createMockSource(empty()));
+      const other = createMockSource(empty());
+      const notes = open(other, "notes");
+      const cart = open(source, "cart");
+      await settle();
+      // The cart follows the other store: empty at first, and full after its load.
+      let cartOfB = ["follows"];
+      other.subscribe(() => {
+        cartOfB = other.getState().notes.length > 0 ? ["follows"] : [];
+        change(source, { cart: cartOfB });
+      });
+      save("notes:B", { notes: ["by B"] });
+      change(other, { notes: ["by A"] });
+      await settle();
+      if (isSaved) save("cart:A", { cart: [] });
+      else memory.removeItem("cart:A");
+      await notes.api.switchTo("notes:B", () => other.setState(empty));
+      await settle();
+      await cart.api.switchTo("cart:B", () =>
+        change(source, { cart: isSaved ? [] : cartOfB }),
+      );
+      expect(cart.api.hasHydrated()).toBe(true);
+    }
+  });
+
+  it("isn’t held against a later switch when it came during the load", async () => {
+    save("cart:A", { cart: ["same"] });
+    save("cart:B", { cart: ["same"] });
+    const source = copies(createMockSource(empty()));
+    const notes = open(source, "notes");
+    const cart = open(source, "cart", { backend: slow(10) });
+    await settle(30);
+    await notes.api.switchTo("notes:B", () => source.setState(empty));
+    await settle(3); // The last user is being loaded again.
+    await cart.api.switchTo("cart:B", () => source.setState(empty));
+    await settle(20);
+    await cart.api.switchTo("cart:C", () => change(source, { cart: ["same"] }));
+    expect(cart.api.hasHydrated()).toBe(true);
+  });
+});
