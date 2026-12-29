@@ -550,8 +550,9 @@ export interface PersistRegistry {
    * Wipe every registered store's key. Each registered clear is attempted
    * even if one throws — the first rejection is re-thrown after all run.
    * What changes until the promise resolves is removed too, as long as the
-   * store keeps its name. At a logout, also call {@link PersistApi.switchTo},
-   * since the state is still in memory.
+   * store keeps its name. After that, only a change of what is saved brings an
+   * entry back, and not one of something else. At a logout, also call
+   * {@link PersistApi.switchTo}, since the state is still in memory.
    */
   clearAll: () => Promise<void>;
 }
@@ -1324,6 +1325,8 @@ interface Known {
    * new. Until it has arrived, a change of anything writes again.
    */
   isUnsaved?: boolean;
+  /** By `clearAll`, as at a logout. Only a change of this brings it back. */
+  isGone?: boolean;
   /** The state when the first load began. What was typed before that is no change. */
   typed?: Form;
   /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
@@ -2191,6 +2194,7 @@ export function persistSource<TState, TPersistedState = TState>(
       known &&
       (known === late ||
         isMoved ||
+        known.isGone ||
         (loading.has(store) && !known.isUnsaved && isSure(known.form))) &&
       formOfState(known) === known.form
     )
@@ -2950,9 +2954,14 @@ export function persistSource<TState, TPersistedState = TState>(
     leftPlaces.clear();
     const at = placeOfState();
     const leaves = leaveCount;
-    let removal = clear(at);
+    const clearHere = () => {
+      const removal = clear(at);
+      if (at === place && at.known) at.known.isGone = true;
+      isAllCleared = isCleared;
+      return removal;
+    };
+    let removal = clearHere();
     let count = changeCount;
-    isAllCleared = isCleared;
     // What changes until this is done goes with it: a store may tell a change from before
     // only now, or answer one of another store. But not when somebody else is there.
     let quiet = 0;
@@ -2961,8 +2970,7 @@ export function persistSource<TState, TPersistedState = TState>(
       await removal;
       await Promise.resolve();
       if (count === changeCount || leaves !== leaveCount) continue;
-      removal = clear(at);
-      isAllCleared = isCleared;
+      removal = clearHere();
       count = changeCount;
       quiet = 0;
     }
