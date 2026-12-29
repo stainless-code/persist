@@ -49,14 +49,16 @@ Set it. Without `onError`, you see the error in the console during development, 
 
 `saved.setOptions({ … })` replaces options while the app runs. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start.
 
-What has begun keeps the options it began with. That is a load, and a save that has its state already, also when `retryWrite` tries it again. A change that only waits, for `throttleMs` or for a load, is saved with the options of that moment.
+The new options count at once, also for a load that is under way, and for a change that waits for `throttleMs`. With another `version`, such a load runs `migrate` for that one. Only a save that has its state already keeps its `version`, also when `retryWrite` tries it again.
+
+If the state is loaded already, call `saved.rehydrate()` after you change the `version`.
 
 ### Another name or storage
 
 The state stays, and `await saved.rehydrate()` loads what is saved in the new place. Whatever is on its way ends in the old one:
 
 - A change that waits for `throttleMs` is saved there at once. `retryWrite` goes on there too.
-- A load ends there. So a new `maxAge` or `migrate` doesn't touch the old entry.
+- A load ends there, with the options from before. So a new `maxAge` or `migrate` doesn't touch the old entry.
 - If you go back while the last save there still isn't through, the next load starts from that save.
 
 Two storages can hold the same name. For Persist, those are two entries.
