@@ -445,14 +445,19 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * that isn't through goes on by itself, so a slow storage holds up nobody.
    *
    * `reset` has to put the empty state into your store, all at once: it must not return a
-   * promise. It runs a moment after the call, when `name` is set already, and isn't saved.
+   * promise, and what it does after that still reaches the store. It runs a moment after the call, when `name` is set already, and isn't saved.
    * So wait for the promise before you change the store. If `reset` throws, `onError`
    * hears about it (phase `"hydrate"`) and the promise rejects. Then nothing is loaded or
    * saved until a later switch succeeds.
    *
    * Resolves when the state is there. If calls overlap, the last one wins, and all of them
-   * end with it. After `destroy()` it rejects, as `reset` isn't called any more. To keep
-   * the state, use {@link setOptions}.
+   * end with it. If `destroy()` comes before that, it rejects: the state isn't there. To
+   * keep the state, use {@link setOptions}.
+   *
+   * Switch each store by itself, and each part of a store that you save by itself: in one
+   * go, or one after the other. Let `reset` empty its own part only. If it empties another
+   * one too, that isn't saved, and is loaded again. Until then, `hasHydrated()` is `false`
+   * there. A part that isn't switched yet still belongs to the last user.
    *
    * After `clearStorage()` or `clearAll()`, nothing of the last user is saved again, unless
    * something changes after it. Call no other method in `reset`. `clearStorage()` there

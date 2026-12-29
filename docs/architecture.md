@@ -117,6 +117,22 @@ The look asks at the moment of the change, never later: an app that closes a men
 
 **A change that couldn't be saved is still news.** If its write has failed, and another tab saves something newer, the next notification writes the change all the same, also one from the load of another part. "Newer wins" is only for a tab that has nothing new to say. Otherwise a full storage would lose a change that the person can see on the screen.
 
+## Several instances and `switchTo`
+
+Each `persistSource` call switches by itself, and an app may wait for one before it starts the next. But they can share a store, or follow each other, so the `reset` of one can empty the part of another that still belongs to the last user. The instances of a page know each other for that (`neighbours`, weakly, until `destroy()`). `makeMove` wraps the three things that change stores in a switch (`Move`):
+
+1. **`reset`.** Before it, each other instance saves what waits, under the name it has. After it, an instance whose part has changed stops (`stop`), as if its own switch had begun: it saves nothing, and `hasHydrated()` is `false`.
+2. **`load`** of the one that switches. What it changes elsewhere is derived. It is remembered as known, not saved.
+3. **`return`.** Someone who was stopped loads the entry again.
+
+**When somebody returns** depends on the `round`: those that have switched, until one of them switches a second time. Who has switched already returns at once, and the running `switchTo` waits for it (`returning`). Everybody else may be the next one to switch. So they wait until no switch runs, and one task longer (`waitingToReturn`). Then `await a.switchTo(…); await b.switchTo(…)` never shows the last user again in between, and a part that is the same for every user comes back.
+
+**A `reset` that comes too late.** If the app did something else in between, the last user is back in that part. A `reset` that does nothing, since the first one had emptied both, would leave them there. So `switchTo` rejects if exactly what came back is still in the store (`isBroughtBack`), unless that is also what the other `reset` had left, or the store has a new object. In a store that changes in place, a part that only follows another one can look like that by mistake. Then the entry isn't loaded, and nothing is lost.
+
+**Two for the same part.** An instance that somebody has forgotten to destroy would bring the last user back into the part of the one that has switched. That one switches again, and the forgotten one stays stopped, with an error and the status `failed`.
+
+A change by a person in a part that isn't switched yet is saved for the last user. Persist can't know better: the state there is still theirs.
+
 ## Sync vs async
 
 One API. Sync backends (localStorage) settle hydration before first paint; async backends (IndexedDB) ride the same `getItem` Promise branch (`instanceof Promise`, not thenable duck-typing — a stored value with `then` is never a pending read). Gate UI on `useHydrated` for async backends. Standard Schema: `withStandardSchema` / `withStandardSchemaAsync` for sync vs async `~standard`; JSON factories are sugar. `PersistDecodeRethrowError` from `decode` is rethrown by `createStorage` (not clearCorrupt).

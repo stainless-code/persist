@@ -29,7 +29,9 @@ export async function onLogin(userId: string) {
 }
 ```
 
-Until then, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
+`persistStore` and `storage` are those of [your store](/stores). In the examples here, `prefs` and `cart` are from TanStack Store.
+
+Until the login, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
 
 ## The next user
 
@@ -55,12 +57,16 @@ From the call on, `hasHydrated()` is `false`, and nothing that changes is saved 
 
 `createEmpty` is a function of yours that returns the empty state. It has to make new lists each time, since Valtio and MobX change them in place.
 
-- **It has to be done when it returns.** With a promise, one user would be seen under the name of another for a moment. So TypeScript refuses it, and Persist does too.
+- **It has to be done when it returns.** With a promise, one user would be seen under the name of another for a moment. So TypeScript refuses it, and `switchTo` rejects. But Persist can't stop your function: what it changes later still reaches your store.
 - **It only empties the store.** Call no other method of `saved` in it.
 - **If it throws,** `onError` hears about it and the promise of `switchTo` rejects. Then Persist loads and saves nothing until a later switch succeeds.
 - **If you switch twice in a row,** the last call wins, and both promises end when its state is there.
 
-With several stores, switch all of them, and all in one go. Then it does no harm if one store takes something from another:
+**Never empty the store before the switch.** For Persist, that is a change by the last user, and it is saved over their entry.
+
+## Several stores, or parts of one
+
+Switch each of them, best all in one go:
 
 ```ts ts2js
 export async function onLogin(userId: string) {
@@ -71,7 +77,9 @@ export async function onLogin(userId: string) {
 }
 ```
 
-**Never empty the store before the switch.** For Persist, that is a change by the last user, and it is saved over their entry.
+- **One after the other works too.** But let nobody type in between: a store that you haven't switched yet still belongs to the last user.
+- **Each function empties its own store or part.** If it empties more, Persist doesn't save that, and loads the other part again. So settings that are the same for every user come back by themselves. Until then, their `hasHydrated()` is `false`.
+- **A store may take something from another one.** What it takes while you switch isn't saved as a change.
 
 ## Keep a guest's cart
 
@@ -79,7 +87,7 @@ Somebody fills a cart and logs in after that. Keep the items for a moment, switc
 
 ```ts ts2js
 export async function onGuestLogin(userId: string) {
-  const { items } = cart.state;
+  const { items } = cart.state; // With Zustand: cart.getState()
   await savedCart.switchTo(`app:cart:${userId}`, emptyCart);
   cart.setState((state) => ({ ...state, items: [...state.items, ...items] }));
   if (await savedCart.flush()) await storage.removeItem("app:cart");
