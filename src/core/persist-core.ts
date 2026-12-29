@@ -1603,7 +1603,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (known && !known.isUnsaved && form === known.form && isSure(form)) {
       // An older save may still be on its way.
       at.save = before;
-      looking = look(at, canRetry);
+      looking = look(at, state, canRetry);
       return "unchanged";
     }
     at.known = undefined;
@@ -1640,26 +1640,34 @@ export function persistSource<TState, TPersistedState = TState>(
    * storage still has it is another question: the app may have deleted it, or another tab
    * may have saved. It asks at once, because an app that deletes the entry after this
    * change doesn't want it back. An answer that took its time is asked for again before a
-   * write, since another tab may have saved meanwhile. `destroy` doesn't stop it.
+   * write, since another tab may have saved meanwhile, or the app may have deleted it.
+   *
+   * `destroy` doesn't stop it. So it writes the state that it was started for, once, and
+   * never what the store has become since.
    */
-  const look = async (at: Place, canRetry?: boolean) => {
-    const { known } = at;
+  const look = async (at: Place, state: TPersistedState, canRetry = true) => {
+    const { known, writeGeneration: generation } = at;
     const isToWrite = (entry: SavedStamp | null | undefined) =>
       at === place &&
       known !== undefined &&
       known === at.known &&
-      isMissing(known, entry) &&
-      // After `destroy`, nobody tells that the store has another state by now.
-      formOfState(known) === known.form;
+      isMissing(known, entry);
     try {
       const answer = peek(at);
-      if (!isToWrite(answer instanceof Promise ? await answer : answer)) return;
-      if (answer instanceof Promise && !isToWrite(await peek(at))) return;
+      const entry = answer instanceof Promise ? await answer : answer;
+      if (!isToWrite(entry)) return;
+      if (answer instanceof Promise) {
+        const again = await peek(at);
+        if (!isToWrite(again) || (entry && !again)) return;
+      }
     } catch {
       return; // The next change of anything looks again.
     }
-    at.known = undefined;
-    void writeSafe((_, save, before) => saveMemory(at, save, before, canRetry));
+    // A store that changes in place may have changed this state too.
+    const form = formOfState(known, options, () => state);
+    if (form !== known!.form) return;
+    const isOnce = !canRetry || generation !== at.writeGeneration;
+    void writeSafe((_, save) => saveSlice(at, save, state, !isOnce, form));
   };
 
   const isMissing = (

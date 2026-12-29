@@ -1430,6 +1430,91 @@ describe("a look that takes its time", () => {
     expect(get("app")).toBe(newer);
   });
 
+  // What the look was for is written, as if there had been no look. Never what comes after.
+  const reasons: [string, StorageValue<Part> | undefined, Options][] = [
+    ["`maxAge`", { state: { list: ["important"] } }, { maxAge: 60_000 }],
+    [
+      "something that `merge` has added",
+      { state: { list: ["important"] } },
+      { merge: (saved, now) => ({ ...now, ...(saved as Part), id: "new" }) },
+    ],
+    ["a deleted entry", undefined, {}],
+  ];
+  for (const [reason, saved, options] of reasons) {
+    it(`never writes what the store is after \`destroy\`, for ${reason}`, async () => {
+      const timestamp = Date.now() - 30_000;
+      const disk = createDisk();
+      const raw = JSON.stringify({ version: 0, timestamp, ...saved });
+      if (saved) disk.entries.set("app", raw);
+      const store = createSource({ list: ["important"] });
+      const storage = text(disk.slow());
+      const api = await open(store, { storage, ...options });
+      store.touch();
+      api.destroy();
+      store.set({ list: [], id: "" });
+      await settle(30);
+      expect(parse(disk).state.list).toEqual(["important"]);
+      expect(parse(disk).timestamp).toBeGreaterThan(timestamp);
+    });
+  }
+
+  it("leaves an entry deleted that the app deletes while it asks", async () => {
+    for (const isOver of [true, false]) {
+      const disk = createDisk();
+      const old = { timestamp: Date.now() - 30_000 };
+      disk.entries.set("app", save({ list: ["important"] }, old));
+      const store = createSource();
+      const storage = text(disk.slow())!;
+      const api = await open(store, { storage, maxAge: 60_000 });
+      store.touch();
+      if (isOver) api.destroy();
+      void storage.removeItem("app");
+      await settle(30);
+      expect(disk.entries.size).toBe(0);
+    }
+  });
+
+  it("writes nothing when the state itself has changed after `destroy`", async () => {
+    const disk = createDisk();
+    const store = createSource({ list: ["important"] }, { inPlace: true });
+    const api = await open(store, { storage: text(disk.slow()) });
+    store.touch();
+    api.destroy();
+    store.edit((all) => (all.list.length = 0));
+    await settle(30);
+    expect(disk.log).toEqual([]);
+  });
+
+  it("leaves the store and the storage the same when a load comes in between", async () => {
+    const disk = createDisk();
+    const old = { timestamp: Date.now() - 30_000 };
+    disk.entries.set("app", save({ theme: "dark" }, old));
+    const store = createSource();
+    const storage = text(disk.slow());
+    const partialize = ({ theme }: State) => ({ theme });
+    const api = await open(store, { storage, partialize, maxAge: 60_000 });
+    store.touch();
+    const load = api.rehydrate();
+    store.set({ theme: "red" });
+    await load;
+    await settle(30);
+    await api.flush();
+    expect(store.get().theme).toBe(parse(disk).state.theme);
+  });
+
+  it("tries only once after `destroy`", async () => {
+    let tries = 0;
+    const { api, disk, touch } = await deleted({
+      retryWrite: ({ state }) => (++tries < 50 ? state : undefined),
+      onError() {},
+    });
+    touch();
+    disk.fill();
+    api.destroy();
+    await settle(80);
+    expect(tries).toBe(0);
+  });
+
   for (const throttleMs of [undefined, 1000]) {
     it(`isn’t lost with \`destroy\`, with \`throttleMs\` ${throttleMs}`, async () => {
       const { api, disk, touch } = await deleted();
