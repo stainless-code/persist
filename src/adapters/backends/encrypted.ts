@@ -1,5 +1,6 @@
 // AES-GCM encrypted storage wrapper — no peer dep (`crypto.subtle` is a web global, browsers + Node 20+). String-wire backends.
 import type { StateStorage } from "../../core/persist-core";
+import { transformStorage } from "../../core/transformed";
 
 export interface CreateEncryptedStorageOptions {
   /** AES-GCM `CryptoKey` — derive via `crypto.subtle.importKey` / `generateKey`. */
@@ -59,18 +60,11 @@ export function createEncryptedStorage(
     return undefined;
   }
 
-  return {
-    getItem: async (name) => {
-      const raw = await backend.getItem(name);
-      if (raw == null) return null;
-      return decryptAesGcm(raw, options.key);
-    },
-    setItem: async (name, value) => {
-      const ciphertext = await encryptAesGcm(value, options.key);
-      await backend.setItem(name, ciphertext);
-    },
-    removeItem: (name) => backend.removeItem(name),
-  };
+  return transformStorage(
+    backend,
+    (text) => encryptAesGcm(text, options.key),
+    (raw) => decryptAesGcm(raw, options.key),
+  );
 }
 
 async function encryptAesGcm(

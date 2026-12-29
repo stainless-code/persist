@@ -638,6 +638,29 @@ describe("persistSource", () => {
     expect(source.state.count).toBe(4); // merge landed before the throw
   });
 
+  it("saves a change that waited for a load, also when an onFinishHydration listener throws", async () => {
+    for (const throttleMs of [undefined, 1]) {
+      const memoryStorage = new MemoryStorage();
+      const source = createMockSource({ count: 0, theme: "light" });
+      const persist = persistSource(source, {
+        name: "waiting",
+        storage: createJSONStorage(() => ({
+          getItem: async (name) => memoryStorage.getItem(name),
+          setItem: (name, value) => memoryStorage.setItem(name, value),
+          removeItem: (name) => memoryStorage.removeItem(name),
+        })),
+        onError: () => {},
+        throttleMs,
+      });
+      persist.onFinishHydration(() => {
+        throw new Error("listener exploded");
+      });
+      source.setState((state) => ({ ...state, theme: "dark" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(memoryStorage.getItem("waiting")).toContain("dark");
+    }
+  });
+
   it("destroy() cancels an in-flight hydrate — no setState or flag flip after teardown", async () => {
     let resolveGet: ((value: string | null) => void) | undefined;
     const delayedStorage: StateStorage = {
