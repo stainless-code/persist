@@ -1,11 +1,11 @@
 ---
 /**
  * A steel drum that holds what this page saved with Persist: one byte in each column,
- * and its character below it. Without scripts or WebGL the text and the field stay away
- * and the headline stands alone.
+ * and its character below it. Without scripts or WebGL a picture of it takes its place.
  */
 import { answerPath, bodyPath } from "../../components/brand/drawings.ts";
 import Plate from "../_drum/Plate.astro";
+import Still from "../_drum/Still.astro";
 import { FIRST, LONGEST_NOTE } from "./memory.ts";
 ---
 
@@ -19,6 +19,7 @@ import { FIRST, LONGEST_NOTE } from "./memory.ts";
   <canvas
     aria-label="A steel drum. Each column of eight holes is one byte of the state this page saved. A hole that is open and lit is a 1."
     role="img"></canvas>
+  <Still />
   <div class="maker"><Plate /></div>
   <div class="row">
     <div class="words"><slot /></div>

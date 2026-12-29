@@ -107,6 +107,7 @@ export const startStory = (page: HTMLElement): void => {
   const { body, answer } = page.dataset;
   const font = getComputedStyle(raw).fontFamily;
   const drum = createDrum(canvas, { body: body!, answer: answer! }, font);
+  page.toggleAttribute("data-flat", drum === undefined);
   const open = createTracks(BITS);
   const lit = createTracks(BITS);
   let saved = encode(FIRST, Date.now());

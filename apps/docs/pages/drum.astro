@@ -5,6 +5,7 @@ import { withBase } from "blume/components/islands/base-path.ts";
 
 import PageLayout from "../components/blume/PageLayout.astro";
 import { answerPath, bodyPath } from "../components/brand/drawings.ts";
+import Still from "./_drum/Still.astro";
 
 const { config } = data;
 const title = "The story behind the drum of Persist";
@@ -50,6 +51,7 @@ const chapters = [
   >
     <div class="stage">
       <canvas aria-hidden="true"></canvas>
+      <Still />
       <nav aria-label="Chapters">
         {
           chapters.map(({ id, name }) => (
