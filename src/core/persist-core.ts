@@ -527,6 +527,13 @@ export interface PersistRegistry {
   clearAll: () => Promise<void>;
 }
 
+const listenTo =
+  <T>(listeners: Set<T>) =>
+  (listener: T) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+
 /**
  * Build a `PersistRegistry`. `clearAll` uses `allSettled` +
  * rethrow-first-rejection semantics: one throwing backend can't skip the
@@ -535,10 +542,7 @@ export interface PersistRegistry {
 export function createPersistRegistry(): PersistRegistry {
   const clears = new Set<() => void | Promise<void>>();
   return {
-    register(clearStorage) {
-      clears.add(clearStorage);
-      return () => clears.delete(clearStorage);
-    },
+    register: listenTo(clears),
     async clearAll() {
       const results = await Promise.allSettled(
         // At once, as each clears the name of now. The app may go on to the next one.
@@ -2174,16 +2178,13 @@ export function persistSource<TState, TPersistedState = TState>(
   /** Nobody has changed anything since. Not in a call, see `knowStart`. */
   const knowNow = (at: number, more?: Partial<Known>) => {
     starting = undefined;
-    readKnownState(at, more);
+    const form = formOfState({ at, form: null });
+    place.known =
+      form === undefined ? form : { at, form, of: options, ...more };
     const mine = (late = place.known);
     void Promise.resolve().then(() => {
       if (late === mine) late = undefined;
     });
-  };
-  const readKnownState = (at: number, more?: Partial<Known>) => {
-    const form = formOfState({ at, form: null });
-    place.known =
-      form === undefined ? form : { at, form, of: options, ...more };
   };
 
   /**
@@ -2201,7 +2202,9 @@ export function persistSource<TState, TPersistedState = TState>(
     const mine = (starting = {});
     void Promise.resolve()
       .then(() => {
-        if (starting === mine) readKnownState(at, more);
+        if (starting !== mine) return;
+        knowNow(at, more);
+        starting = mine;
       })
       .then(() => {
         if (starting === mine) starting = undefined;
@@ -2618,21 +2621,12 @@ export function persistSource<TState, TPersistedState = TState>(
       }
     },
     getSaveStatus: () => saveStatus,
-    onSaveStatus(fn) {
-      saveStatusListeners.add(fn);
-      return () => saveStatusListeners.delete(fn);
-    },
+    onSaveStatus: listenTo(saveStatusListeners),
     clearStorage: () => clear(place),
     rehydrate: hydrate,
     hasHydrated: () => hasHydratedFlag,
-    onHydrate(fn) {
-      hydrationListeners.add(fn);
-      return () => hydrationListeners.delete(fn);
-    },
-    onFinishHydration(fn) {
-      finishHydrationListeners.add(fn);
-      return () => finishHydrationListeners.delete(fn);
-    },
+    onHydrate: listenTo(hydrationListeners),
+    onFinishHydration: listenTo(finishHydrationListeners),
     getOptions: () => options,
     destroy() {
       isDestroyed = true;
