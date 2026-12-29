@@ -74,11 +74,15 @@ function isAsyncValidateSyncLaneError(error: unknown): boolean {
   );
 }
 
-/** The version of an entry whose state the schema rejects: it may be from a newer app. */
+/**
+ * The version of an entry whose state the schema rejects: it may be from a newer app.
+ * There always is one, as `getItem` of the wrapper may delete what the schema rejects.
+ */
 const passPeek = <S>(
   storage: PersistStorage<S>,
-): Pick<PersistStorage<S>, "peek"> =>
-  storage.peek ? { peek: (name) => storage.peek!(name) } : {};
+): Pick<PersistStorage<S>, "peek"> => ({
+  peek: (name) => (storage.peek ? storage.peek(name) : storage.getItem(name)),
+});
 
 /** The panel only looks, so nothing is cleaned up for it. The core has the same. */
 function areDevtoolsLooking(): boolean {

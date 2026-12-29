@@ -4,6 +4,8 @@ import {
   createStandardSchemaStorage,
   createStandardSchemaStorageAsync,
   standardSchemaCodec,
+  withStandardSchema,
+  withStandardSchemaAsync,
 } from "../adapters/codecs/standard-schema";
 import type { StandardSchemaV1 } from "../adapters/codecs/standard-schema";
 import { MemoryStorage } from "../testing/memory-storage";
@@ -20,6 +22,7 @@ import type {
   PersistOptions,
   PersistStorage,
   StateStorage,
+  StorageValue,
 } from "./persist-core";
 
 interface Notes {
@@ -64,10 +67,10 @@ describe("a tab that is older than what is saved", () => {
     return { api, heard, source };
   };
   /** The new version of the app, in another tab. */
-  const saveNewer = () =>
+  const saveNewer = (timestamp = 1) =>
     memory.setItem(
       "notes",
-      '{"state":{"pages":["a","b","c"]},"version":2,"timestamp":1}',
+      `{"state":{"pages":["a","b","c"]},"version":2,"timestamp":${timestamp}}`,
     );
   const saved = () => JSON.parse(memory.getItem("notes")!);
   const tell = () =>
@@ -494,11 +497,170 @@ describe("a tab that is older than what is saved", () => {
       migrate: (state) => state as Notes,
     });
     source.setState(() => ({ notes: ["x"] }));
-    saveNewer();
+    saveNewer(2);
     tell();
     await settle();
     expect(heard).toEqual(["outdated"]);
     expect(saved().version).toBe(2);
+  });
+
+  /** Reads and writes that overlap, as with an encrypted storage. */
+  const overlapping = (read: number, write = 0): StateStorage => ({
+    ...slow(read),
+    getItem: async (name) => {
+      const value = memory.getItem(name);
+      await wait(read);
+      return value;
+    },
+    setItem: async (name, value) => {
+      await wait(write);
+      memory.setItem(name, value);
+    },
+  });
+
+  it("goes on after a rollback when a slow look ends after the first save", async () => {
+    saveNewer();
+    const { api, heard, source } = await open(
+      { onError: () => {}, skipHydration: true },
+      overlapping(10),
+    );
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["mine"] }));
+    await api.rehydrate();
+    await wait(30);
+    source.setState(() => ({ notes: ["mine", "too"] }));
+    await wait(10);
+    expect(heard).toEqual([]);
+    expect(saved().state).toEqual({ notes: ["mine", "too"] });
+  });
+
+  it("still notices a newer tab when a reload came before the start was known", async () => {
+    const { api, heard, source } = await open(
+      { skipHydration: true },
+      overlapping(10),
+    );
+    void api.rehydrate();
+    await wait(14);
+    await api.rehydrate();
+    await wait(30);
+    saveNewer();
+    page.look();
+    await wait(30);
+    source.setState(() => ({ notes: ["old"] }));
+    await wait(10);
+    expect(heard).toEqual(["outdated"]);
+    expect(saved().version).toBe(2);
+  });
+
+  it("deletes nothing when a schema is around a storage of your own", async () => {
+    for (const around of [withStandardSchema, withStandardSchemaAsync]) {
+      const entries = new Map<string, StorageValue<Notes>>();
+      const own: PersistStorage<Notes> = {
+        getItem: (name) => entries.get(name) ?? null,
+        setItem: (name, value) => void entries.set(name, value),
+        removeItem: (name) => void entries.delete(name),
+      };
+      const { api, heard } = await open({
+        storage: around(own, schema, { clearCorruptOnFailure: true }),
+      });
+      const newer = { state: { pages: ["a"] }, version: 2, timestamp: 3 };
+      entries.set("notes", newer as unknown as StorageValue<Notes>);
+      page.look();
+      await settle();
+      expect(entries.get("notes")?.version).toBe(2);
+      expect(heard).toEqual(["outdated"]);
+      api.destroy();
+      // A second focus within a moment is one with the first.
+      await wait(110);
+    }
+  });
+
+  it("isn’t overwritten by a listener that changes the store", async () => {
+    const { api, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    api.onSaveStatus((status) => {
+      if (status === "failed") source.setState(() => ({ notes: ["warned"] }));
+    });
+    saveNewer();
+    tell();
+    await settle();
+    expect(saved().version).toBe(2);
+    expect(api.getSaveStatus()).toBe("failed");
+  });
+
+  it("loads although `peek` fails", async () => {
+    memory.setItem("notes", '{"state":{"notes":["1"]},"version":1}');
+    for (const peek of [
+      () => {
+        throw new Error("no");
+      },
+      () => Promise.reject(new Error("no")),
+    ]) {
+      const { api, heard, source } = await open({
+        storage: { ...createStorage<Notes>(() => memory, jsonCodec())!, peek },
+      });
+      source.setState(() => ({ notes: ["lost"] }));
+      memory.setItem("notes", '{"state":{"notes":["2"]},"version":1}');
+      await api.rehydrate();
+      expect(source.getState()).toEqual({ notes: ["2"] });
+      expect(heard).toEqual([]);
+      api.destroy();
+    }
+  });
+
+  it("goes on after a rollback when `peek` knows only the version", async () => {
+    saveNewer();
+    const codec = {
+      ...jsonCodec<Notes>(),
+      peek: (raw: string) => ({ version: JSON.parse(raw).version as number }),
+    };
+    const { heard, source } = await open({
+      onError: () => {},
+      storage: createStorage<Notes>(() => memory, codec),
+    });
+    page.look();
+    await settle();
+    source.setState(() => ({ notes: ["mine"] }));
+    expect(heard).toEqual([]);
+    expect(saved().state).toEqual({ notes: ["mine"] });
+  });
+
+  it("doesn’t mix up two storages when one is swapped during a save", async () => {
+    const other = new MemoryStorage();
+    other.setItem(
+      "notes",
+      '{"state":{"notes":["b"]},"version":2,"timestamp":1}',
+    );
+    const { api, heard, source } = await open(
+      { migrate: (state) => state as Notes, skipHydration: true },
+      overlapping(0, 10),
+    );
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["a"] }));
+    api.setOptions({ storage: createStorage<Notes>(() => other, jsonCodec()) });
+    await wait(20);
+    await api.rehydrate();
+    expect(heard).toEqual([]);
+    expect(source.getState()).toEqual({ notes: ["b"] });
+  });
+
+  it("goes on when a load began before the first save under another name", async () => {
+    const { api, heard, source } = await open(
+      { onError: () => {}, skipHydration: true },
+      overlapping(10, 5),
+    );
+    await api.rehydrate();
+    memory.setItem(
+      "notes:2",
+      '{"state":{"notes":["b"]},"version":2,"timestamp":1}',
+    );
+    api.setOptions({ name: "notes:2" });
+    source.setState(() => ({ notes: ["mine"] }));
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["mine", "too"] }));
+    await wait(20);
+    expect(heard).toEqual([]);
+    expect(JSON.parse(memory.getItem("notes:2")!).version).toBe(1);
   });
 
   it("doesn’t keep a store that nobody holds, and keeps one that is held", async () => {
