@@ -13,7 +13,7 @@ export const PERSIST_FAQS = [
   {
     question: "Why does my page show the defaults for a moment?",
     answer:
-      "Your storage answers after the first paint. IndexedDB, AsyncStorage, Secure Store and files always do, and so does everything encrypted or compressed. Show a placeholder until the state is in: [Wait for the saved state](/frameworks).",
+      "Your storage answers after the first paint. IndexedDB, AsyncStorage, Secure Store and files always do, and so does everything encrypted or compressed. Show a placeholder until the state is in: [Wait for the saved state](/frameworks). With localStorage, it is often a page that was built in advance and has the default theme in it: [Read the theme in the head](/guides/theme-without-flash).",
   },
   {
     question: "Why is a new field undefined for some users?",

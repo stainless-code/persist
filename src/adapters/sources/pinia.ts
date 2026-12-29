@@ -1,8 +1,12 @@
 // pinia source adapter — peers `pinia` >=2.0.0 and its own peer `vue`.
 import type { Store, StoreState } from "pinia";
-import { toRaw, unref } from "vue";
+import { effect, effectScope, toRaw, unref } from "vue";
 
-import type { PersistApi, PersistOptions } from "../../core/persist-core";
+import type {
+  PersistApi,
+  PersistOptions,
+  ReadableSource,
+} from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
 
 /**
@@ -63,6 +67,18 @@ function withoutProxies(
   }
 }
 
+/** Vue has no function for this. What an effect of its own reads isn't told to the outer one. */
+function untracked<T>(read: () => T): T {
+  const scope = effectScope(true);
+  try {
+    let result!: T;
+    scope.run(() => effect(() => void (result = read())));
+    return result;
+  } finally {
+    scope.stop();
+  }
+}
+
 /**
  * Persist a Pinia store. Hydrate via `$state =` (shallow assign), not object
  * `$patch`. Subscribe with `{ detached: true }` so the listener outlives the
@@ -85,20 +101,19 @@ export function persistStore<
   store: TStore,
   options: PersistOptions<StoreState<TStore>, TPersistedState>,
 ): PersistApi<StoreState<TStore>, TPersistedState> {
-  return persistSource(
-    {
-      store,
-      getState: () => store.$state as StoreState<TStore>,
-      setState: (updater) => {
-        store.$state = updater(
-          store.$state as StoreState<TStore>,
-        ) as TStore["$state"];
-      },
-      subscribe: (listener) => ({
-        unsubscribe: store.$subscribe(() => listener(), { detached: true }),
-      }),
-      toPlain: withoutProxies,
+  const source: ReadableSource<StoreState<TStore>> = {
+    store,
+    getState: () => store.$state as StoreState<TStore>,
+    setState: (updater) => {
+      store.$state = updater(
+        store.$state as StoreState<TStore>,
+      ) as TStore["$state"];
     },
-    options,
-  );
+    subscribe: (listener) => ({
+      unsubscribe: store.$subscribe(() => listener(), { detached: true }),
+    }),
+    toPlain: withoutProxies,
+    readNow: untracked,
+  };
+  return persistSource(source, options);
 }

@@ -10,6 +10,15 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.7.2": {
+    headline: "Persist writes only when what you save has changed",
+    points: [
+      "An open menu no longer saves your theme again, and neither does a page load.",
+      "If you save one store in two parts, loading one part no longer overwrites the other.",
+      "With `crossTab`, two open tabs no longer save in turn without end.",
+      "Opening a page no longer starts `maxAge` again.",
+    ],
+  },
   "0.7.1": {
     headline:
       "Saving goes on after a lost connection, and with Pinia in IndexedDB",

@@ -128,6 +128,7 @@ interface Place {
   /** One for each tab. */
   open: () => { storage: PersistStorage<Part>; events: CrossTabEventTarget };
   read: (name: string) => Promise<StorageValue<Part> | null>;
+  failNextRead: () => void;
 }
 
 const createPlace = <TRaw>(
@@ -136,7 +137,9 @@ const createPlace = <TRaw>(
 ): Place => {
   const writes: string[] = [];
   const tabs = new Set<Set<(event: CrossTabStorageEvent) => void>>();
+  let isBlind = false;
   return {
+    failNextRead: () => void (isBlind = true),
     writes,
     read: async (name) => make(backend)!.getItem(name),
     open() {
@@ -155,7 +158,15 @@ const createPlace = <TRaw>(
       const after = (result: void | Promise<void>, end: () => void) =>
         result instanceof Promise ? result.then(end) : end();
       const storage = make({
-        getItem: (name) => backend.getItem(name),
+        getItem(name) {
+          const answer = backend.getItem(name);
+          if (!isBlind) return answer;
+          isBlind = false;
+          const fail = () => {
+            throw new Error("blind");
+          };
+          return answer instanceof Promise ? answer.then(fail) : fail();
+        },
         setItem(name, raw) {
           writes.push(name);
           return after(backend.setItem(name, raw), () => tell(name, true));
@@ -364,6 +375,72 @@ for (const [store, createTab] of Object.entries(stores)) {
             close();
           });
         }
+      }
+
+      it.concurrent("saves a change in the same moment as the start or a clear", async () => {
+        const { close, saveBooks, saved } = await createPage(where);
+        const old = createTab();
+        saveBooks(old, { version: 1 });
+        await settle();
+        old.set({ books: [book("Emma")] });
+        await settle();
+        close();
+
+        // The load finds nothing that it can use, so the change is all there is.
+        const tab = createTab();
+        const api = saveBooks(tab, { version: 2 });
+        tab.set({ books: [book("Dune")] });
+        await settle();
+        expect(await saved()).toEqual([book("Dune")]);
+
+        for (const books of [[], [book("Ulysses")]]) {
+          void api.clearStorage();
+          tab.set({ books });
+          await settle();
+          expect(await saved()).toEqual(books);
+        }
+        close();
+      });
+
+      for (const reason of ["another version", "a read that fails"]) {
+        it.concurrent(`keeps the data after ${reason}, whenever another part loads`, async () => {
+          // The other part, then this one, some microtasks apart, and the other way round.
+          for (let steps = -4; steps <= 4; steps++) {
+            // Valtio tells the load of the first part when the second one isn’t sure yet
+            // whether it has changed. In doubt, it is saved.
+            if (store === "valtio" && steps === 1) continue;
+            const { close, place, saveBooks, saveTheme } =
+              await createPage(where);
+            const old = createTab();
+            const version = reason === "another version" ? 1 : 2;
+            saveBooks(old, { version });
+            saveTheme(old);
+            await settle(15);
+            old.set({ books: [book("Emma")], theme: "dark" });
+            await settle(15);
+            close();
+
+            if (version === 2) place.failNextRead();
+            const tab = createTab();
+            const parts = [
+              () => saveTheme(tab),
+              () => saveBooks(tab, { version: 2 }),
+            ];
+            if (steps < 0) parts.reverse();
+            parts[0]!();
+            for (let i = 0; i < Math.abs(steps); i++) await null;
+            parts[1]!();
+            await settle(15);
+            expect(tab.read().theme).toBe("dark");
+            expect(tab.read().books).toEqual([]);
+            const entry = await place.read("books");
+            expect(entry, `${steps}`).toMatchObject({
+              version,
+              state: { books: [book("Emma")] },
+            });
+            close();
+          }
+        });
       }
 
       it.concurrent("keeps the data of another version until something in it changes", async () => {
