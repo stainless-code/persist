@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: composition
   library: "@stainless-code/persist"
-  library_version: "0.4.2"
+  library_version: "0.5.0"
   framework: "@react-native-async-storage/async-storage"
 requires:
   - persist
