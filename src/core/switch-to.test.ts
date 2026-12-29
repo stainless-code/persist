@@ -916,6 +916,44 @@ describe("`switchTo` after a clear", () => {
     expect(memory.getItem("two")).toBeNull();
   });
 
+  it("keeps a change after `clearStorage` that is found at the end of a load", async () => {
+    const all = await open({ source: openLater() });
+    const stop = all.api.onHydrate(() => {
+      stop();
+      void all.api.clearStorage();
+      // Told only after the load, as the storage answers at once.
+      queueMicrotask(() =>
+        all.source.setState((state) => ({ ...state, theme: "after" })),
+      );
+    });
+    const loaded = all.api.rehydrate();
+    void loaded;
+    for (let i = 0; i < 8 && !saved("a"); i++) await Promise.resolve();
+    await all.api.switchTo("b", emptyOf(all));
+    await settle();
+    expect(saved("a")?.theme).toBe("after");
+  });
+
+  it("saves nothing of a store that only follows the load of another one", async () => {
+    save("b", { notes: [], theme: "of b" });
+    const one = await open();
+    const two = await open({ name: "two" });
+    two.type("by a");
+    one.source.subscribe(() =>
+      two.source.setState((all) => ({
+        ...all,
+        theme: one.source.getState().theme,
+      })),
+    );
+    void two.api.clearStorage();
+    one.api.setOptions({ name: "b" });
+    await one.api.rehydrate();
+    expect(two.source.getState().theme).toBe("of b");
+    await two.api.switchTo("two b", emptyOf(two));
+    await settle();
+    expect(memory.getItem("two")).toBeNull();
+  });
+
   it("leaves a name alone that only came after the clear", async () => {
     save("b", { notes: ["by b"] });
     for (const isLoaded of [false, true]) {

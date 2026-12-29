@@ -1619,6 +1619,26 @@ describe("a change of something that isn’t saved", () => {
     expect(saved("a")?.notes).toEqual(["typed"]);
   });
 
+  it("says `saving` until the save is through that a load began with", async () => {
+    const { backend, fail } = createLog(20);
+    const { api, touch, type } = await openMenu({
+      backend,
+      retryWrite: tryAgain,
+    });
+    await api.flush();
+    fail(1);
+    type("typed");
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    await settle();
+    touch();
+    expect(api.getSaveStatus()).toBe("saving");
+    await api.flush();
+    expect(api.getSaveStatus()).toBe("saved");
+    expect(saved("a")?.notes).toEqual(["typed"]);
+  });
+
   it("saves the state again while a removal is still on its way", async () => {
     for (const isBack of [false, true]) {
       const { api, source, touch, type } = await openMenu({
