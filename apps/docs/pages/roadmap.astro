@@ -12,7 +12,7 @@ const { config } = data;
 const repository = "https://github.com/stainless-code/persist";
 const title = "Persist roadmap: what works, what comes next";
 const description =
-  "What Persist can save today, and an idea you can ask for: a look at what is saved right now.";
+  "What Persist can do today, from stores and tabs to form drafts and a panel for your devtools. And how to ask for what is missing.";
 const states = (Object.keys(STATES) as State[]).filter((state) =>
   parts.some((part) => part.state === state),
 );
@@ -21,7 +21,9 @@ const lead = [
   ...(states.includes("made")
     ? ["Where the holes light up one by one, someone is at work."]
     : []),
-  "Pencil lines are ideas, and you can say which one should become steel.",
+  states.includes("idea")
+    ? "Pencil lines are ideas, and you can say which one should become steel."
+    : "What comes next isn’t drawn yet, and you can say what it should be.",
 ].join(" ");
 const linkOf = ({ page, work, question }: Part) =>
   page
@@ -30,7 +32,9 @@ const linkOf = ({ page, work, question }: Part) =>
       ? `${repository}/pull/${work}`
       : `${repository}/discussions/new?category=ideas&title=${encodeURIComponent(question)}`;
 /** The text beside the drawing, unless the address asks for another one. */
-const first = parts.find(({ state }) => state !== "today")!.id;
+const first = (
+  parts.find(({ state }) => state !== "today") ?? parts.at(-1)!
+).id;
 const never = [
   {
     name: "A store",

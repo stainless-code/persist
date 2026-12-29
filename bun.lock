@@ -120,6 +120,29 @@
         "@types/three": "0.187.0",
       },
     },
+    "packages/devtools": {
+      "name": "@stainless-code/persist-devtools",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@angular/core": "22.1.0",
+        "preact": "10.29.4",
+        "svelte": "5.56.4",
+        "tsdown": "0.22.3",
+        "vue": "3.5.43",
+      },
+      "peerDependencies": {
+        "@angular/core": ">=21.0.0",
+        "@stainless-code/persist": ">=0.7.0",
+        "svelte": ">=5.0.0",
+        "vue": ">=3.3.0",
+      },
+      "optionalPeers": [
+        "@angular/core",
+        "@stainless-code/persist",
+        "svelte",
+        "vue",
+      ],
+    },
   },
   "overrides": {
     "@hono/node-server": "2.0.11",
@@ -1048,6 +1071,8 @@
     "@size-limit/preset-small-lib": ["@size-limit/preset-small-lib@12.1.0", "", { "dependencies": { "@size-limit/esbuild": "12.1.0", "@size-limit/file": "12.1.0", "size-limit": "12.1.0" } }, "sha512-TVVQ/iuHbaGtHJrjur5s4XKYEyGk0nIwUAqhuzhKPbTyV9nYOH/laDelQ4vg3cGmm8sayRx998wxEdnwM/Yewg=="],
 
     "@stainless-code/codemap": ["@stainless-code/codemap@0.17.0", "", { "dependencies": { "@modelcontextprotocol/sdk": "1.32.2", "better-sqlite3": "13.0.3", "chokidar": "5.0.0", "lightningcss": "1.33.0", "oxc-parser": "0.155.0", "oxc-resolver": "11.24.2", "package-manager-detector": "1.9.0", "tinyglobby": "0.2.17", "zod": "4.6.7" }, "bin": { "codemap": "dist/index.mjs" } }, "sha512-EeLUPscvEHc/eqdaFvIRpR7QMcJsip5gLlC9a4X4+we95Py43qQ7YlMU+7bVkGo1LFr9OYKOkgdUYzb/eabSAQ=="],
+
+    "@stainless-code/persist-devtools": ["@stainless-code/persist-devtools@workspace:packages/devtools"],
 
     "@stainless-code/persist-docs": ["@stainless-code/persist-docs@workspace:apps/docs"],
 

@@ -57,6 +57,7 @@ const persist = persistSource(
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
 - **`migrate`** — called once with `(state, fromVersion)`; multi-step chains → `createMigrationChain`.
 - **Teardown** — `persist.destroy()` for non-singleton lifetimes.
+- **Debugging** — `@stainless-code/persist-devtools` adds a TanStack Devtools panel that shows what a reload would bring back, and pretends a full or blocked storage. Stores show up by themselves in development; never register them.
 
 ## `PersistApi` (keep the reference)
 

@@ -64,6 +64,17 @@ No barrel — importing a subpath is the dependency opt-in. Each subpath entry o
 
 A per-entry self-check test pins the invariant: every adapter's relative imports resolve into `core/` (no cross-adapter coupling). `dist/` mirrors `src/` (`dist/<seam>/<name>.mjs` via tsdown's record-form `entry` keyed by `<seam>/<name>`) — src folder → tsdown key → dist path → subpath, all 1:1.
 
+## The devtools package
+
+`packages/devtools` is `@stainless-code/persist-devtools`, a panel for TanStack Devtools with its own version and changelog. The full package split ([plan](./plans/multi-package-split.md)) can come later: this one is new, so nothing moves.
+
+- **One package, small entries.** The shells of React, Preact, Solid and plain JavaScript take the same function, so they share the `.` entry. `./vue`, `./svelte` and `./angular` wrap it in what their shell wants. `./svelte` ships a `.svelte` file that the app compiles.
+- **How stores show up.** `persistSource` adds each store to an `InspectHub` on `globalThis` (`Symbol.for("@stainless-code/persist/inspect/1")`) and tells it what happened. That is ambient state, which the tenets rule out, so it is fenced in: only where `NODE_ENV` is `development` and a `document` exists, never on a server, and it changes nothing about saving. The alternative, passing every store to the panel, is what people forget. Who loads first doesn't matter, nor does a second copy of Persist in the bundle.
+- **The hub is a contract between two packages.** Its types are `@internal` and not in the published typings. When its shape changes, raise the number in the key, and the `peerDependencies` range of the panel.
+- **The panel writes only when asked.** It reads through the storage of the store, async ones too, and only while it is open. While it reads, `looking` in the hub is above zero, and `createStorage` leaves an entry it can't decode alone, also with `clearCorruptOnFailure`. "What if the storage is full" swaps the storage with `setOptions` and swaps it back.
+- **Nothing in production.** `draw.ts` asks for the panel with `import()` inside the condition; `production.test.ts` bundles both packages to prove it.
+- **Preact is bundled**, so the panel depends on no UI library of the app or of TanStack. Everything is in a shadow root.
+
 ## Hydration lifecycle
 
 `persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes on every `setState` (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
@@ -94,12 +105,12 @@ What the core deliberately does **not** do — the seams exist for these, but no
 - **Cross-tab `onCrossTabRemove` is the only removal primitive** — no symmetric "another tab wrote" callback distinct from `rehydrate()`.
 - **No telemetry / observability beyond `onError`** — no write-success / hydrate-success / retry-attempt events.
 - **`partialize` runs on every `setState`** — no memoization hook for expensive projections (consumer's responsibility).
-- **No built-in devtools / time-travel** — `setOptions` + `rehydrate` are the only runtime knobs.
+- **No time-travel** — the devtools show the state of now and what is saved, not a history of states.
 
 ## Publishing & API docs
 
 - **Public docs** — canonical site is [`apps/docs`](../apps/docs) (`@stainless-code/persist-docs`, Blume), base `/persist`, live at [https://stainless-code.com/persist](https://stainless-code.com/persist). Root scripts: `docs:dev` / `docs:api` / `docs:validate` / `docs:check` / `docs:build` / `docs:audit` / `docs:preview`. CI runs that pipeline; merge of a `docs`-labeled PR (or release / `workflow_dispatch`) deploys via FTP ([`.github/workflows/deploy-docs.yml`](../.github/workflows/deploy-docs.yml)). Brand assets live under `apps/docs/public/`; accent overrides in `apps/docs/theme.css`. Maintainer Tier-B (`docs/architecture.md`, glossary, plans) stays in this folder.
-- **Public surface** — every export from an entry point is the public API and carries JSDoc that reads well in hovers and published typings. `@default` / `@example` tags survive into the shipped `.d.mts` (tsdown dts preserves JSDoc). No `@internal` tags are currently warranted — every export is part of the public surface; `stripInternal: true` is set in `tsconfig.json` as a forward-looking guard so any future `@internal`-marked member is dropped from the dts.
+- **Public surface** — every export from an entry point is the public API and carries JSDoc that reads well in hovers and published typings. `@default` / `@example` tags survive into the shipped `.d.mts` (tsdown dts preserves JSDoc). Only the types of the `InspectHub` are `@internal`; `stripInternal: true` in `tsconfig.json` drops them from the dts.
 - **`PersistStorage.raw`** — stays **public** (semi-public seam): set by `createStorage` and identity-compared by cross-tab rehydrate; hand-rolled `PersistStorage` implementations may omit it. Typed `unknown` deliberately (only identity matters; typing it `StateStorage<TRaw>` would cascade the wire-type generic for no benefit).
 - **Internal aliases** — non-exported helper types (e.g. the listener alias) are kept out of public signatures: `PersistApi.onHydrate` / `onFinishHydration` inline `(state: TState) => void` so the shipped dts never leaks an unexported type name into a hover. The internal alias is reserved for the implementation's listener Sets.
 - **API reference** — `bun run docs:api` runs [TypeDoc](https://typedoc.org) (`typedoc.json`) with the markdown + frontmatter plugins into MDX under `apps/docs/content/reference/api` (generated, gitignored except hand-authored `index.mdx` + `meta.ts`). `apps/docs/scripts/rewrite-api-links.ts` cleans prior output and rewrites links/anchors for the docs site routes. `treatWarningsAsErrors` + `validation.invalidLink` gate unresolved `{@link}` targets; all current `{@link}` resolve within the core entry (no cross-entry links).
@@ -108,10 +119,10 @@ What the core deliberately does **not** do — the seams exist for these, but no
 
 Two runners, split by what they need:
 
-| Runner                                    | Scope                          | Pattern            | Why                                                                                                                                    |
-| ----------------------------------------- | ------------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun:test`                                | `src/**/*.test.ts`             | `bun test ./src`   | No DOM — fast unit tests for the core, codecs, backends, transport, source + framework adapters, and hydration SSR/snapshot contracts. |
-| `vitest` + jsdom + @testing-library/react | `tests-dom/**/*.test.{ts,tsx}` | `bun run test:dom` | The React `useHydrated` rerender + unmount-detach path needs a DOM + a client renderer (`useSyncExternalStore` reactivity).            |
+| Runner                                    | Scope                        | Pattern            | Why                                                                                                                                    |
+| ----------------------------------------- | ---------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun:test`                                | `src/**/*.test.ts`           | `bun test ./src`   | No DOM — fast unit tests for the core, codecs, backends, transport, source + framework adapters, and hydration SSR/snapshot contracts. |
+| `vitest` + jsdom + @testing-library/react | `{,packages/*/}tests-dom/**` | `bun run test:dom` | The React `useHydrated` rerender + unmount-detach path needs a DOM + a client renderer (`useSyncExternalStore` reactivity).            |
 
 The split is structural — `tests-dom/` is a top-level directory outside `bun test ./src`'s scan, so the two runners never pick up the same file. `check` runs both in parallel; CI runs them as separate jobs (`Test`, `Test (DOM)`) gated by the single `CI complete` job. The bun suite's `src/adapters/frameworks/react.test.ts` header documents which contracts it pins and which it deliberately leaves to the vitest suite.
 

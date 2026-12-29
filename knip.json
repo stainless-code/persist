@@ -8,6 +8,10 @@
         "src/**/*.test.ts",
         "tests-dom/*.test.tsx"
       ]
+    },
+    "packages/devtools": {
+      "entry": ["src/**/*.test.ts", "tests-dom/**/*.test.ts"],
+      "ignoreDependencies": ["@stainless-code/persist"]
     }
   },
   "ignore": [".codemap/**"],

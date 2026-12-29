@@ -1,0 +1,179 @@
+---
+title: See what is saved
+seo:
+  title: See what your store saves, in TanStack Devtools
+description: A panel for TanStack Devtools that answers one question first. Will it survive a reload? And what does your app do when the storage is full?
+sidebar:
+  label: See what is saved
+search:
+  boost: 2
+  keywords: ["devtools", "inspect", "debug", "TanStack Devtools", "persistDevtools", "panel", "quota", "storage full"]
+related:
+  - /guides/full-storage
+  - /help
+---
+
+A date that comes back as text, a change that was never written: you notice it after a reload, when it is too late. The panel shows it before.
+
+<ThemePicture
+  alt="The Persist panel. It asks: will it survive a reload? No, the cart isn't saved, because the storage is full. The count in the app is 3, the saved one is 2."
+  light="/inspect-light.webp"
+  dark="/inspect-dark.webp"
+  width={1184}
+  height={432}
+/>
+
+## Add it to your devtools
+
+It is a plugin for [TanStack Devtools](https://tanstack.com/devtools). You need Persist 0.7 or newer.
+
+<Tabs>
+<Tab title="React">
+
+```package-install
+npm install -D {{pkg}}-devtools @tanstack/react-devtools
+```
+
+```tsx
+import { persistDevtools } from "{{pkg}}-devtools";
+import { TanStackDevtools } from "@tanstack/react-devtools";
+
+const plugins = [persistDevtools()];
+
+export function App() {
+  return (
+    <>
+      <YourApp />
+      {process.env.NODE_ENV === "development" && (
+        <TanStackDevtools plugins={plugins} />
+      )}
+    </>
+  );
+}
+```
+
+For Preact and Solid, take `@tanstack/preact-devtools` or `@tanstack/solid-devtools`. The rest is the same.
+
+</Tab>
+<Tab title="Vue">
+
+```package-install
+npm install -D {{pkg}}-devtools @tanstack/vue-devtools
+```
+
+```vue
+<script setup>
+import { persistDevtools } from "{{pkg}}-devtools/vue";
+import { TanStackDevtools } from "@tanstack/vue-devtools";
+
+const isDev = import.meta.env.DEV;
+const plugins = [persistDevtools()];
+</script>
+
+<template>
+  <YourApp />
+  <TanStackDevtools v-if="isDev" :plugins="plugins" />
+</template>
+```
+
+</Tab>
+<Tab title="Svelte">
+
+```package-install
+npm install -D {{pkg}}-devtools @tanstack/svelte-devtools
+```
+
+```svelte
+<script>
+  import { persistDevtools } from "{{pkg}}-devtools/svelte";
+  import { TanStackDevtools } from "@tanstack/svelte-devtools";
+
+  const plugins = [persistDevtools()];
+</script>
+
+<YourApp />
+{#if import.meta.env.DEV}
+  <TanStackDevtools {plugins} />
+{/if}
+```
+
+</Tab>
+<Tab title="Angular">
+
+```package-install
+npm install -D {{pkg}}-devtools @tanstack/angular-devtools
+```
+
+```ts
+import { Component, isDevMode } from "@angular/core";
+import { persistDevtools } from "{{pkg}}-devtools/angular";
+import { TanStackDevtools } from "@tanstack/angular-devtools";
+
+@Component({
+  selector: "app-root",
+  imports: [TanStackDevtools],
+  template: `
+    @if (isDev) {
+      <tanstack-devtools [plugins]="plugins" />
+    }
+  `,
+})
+export class App {
+  isDev = isDevMode();
+  plugins = [persistDevtools()];
+}
+```
+
+You need Angular 21 or newer.
+
+</Tab>
+<Tab title="No framework">
+
+```package-install
+npm install -D {{pkg}}-devtools @tanstack/devtools
+```
+
+```ts
+import { persistDevtools } from "{{pkg}}-devtools";
+import { TanStackDevtoolsCore } from "@tanstack/devtools";
+
+const element = document.createElement("div");
+document.body.append(element);
+
+new TanStackDevtoolsCore({ plugins: [persistDevtools()] }).mount(element);
+```
+
+</Tab>
+</Tabs>
+
+That is all. Every store shows up by itself, also one that comes later, and it leaves with `destroy()`.
+
+## Read the answer
+
+| Answer | What it means |
+| --- | --- |
+| **Yes.** | After a reload, people see exactly what they see now. |
+| **In a moment.** | A change waits for [`throttleMs`](/guides/save-less-often) or for the storage. |
+| **Almost.** | Something comes back, but not as it was. A date as text, for example: [keep it as a date](/guides/set-map-date). |
+| **No.** | At least one store isn't saved. Below its name, you see why. |
+
+Each value of your app stands beside the one a reload would bring back: what is saved, merged into your defaults, as a real load does it. Where they differ, the line is marked. What `partialize` leaves out is marked too, but it doesn't count: you wanted that.
+
+The holes in a ring are made from the saved values. Other values, other holes.
+
+## Try a full or blocked storage
+
+A storage gets full, and some browsers block it. That is hard to try by hand, so the panel does it for you. Switch to **is full** and use your app: does it tell people that something isn't saved? Do your [`onError` and `retryWrite`](/guides/full-storage) do what you expect?
+
+Persist can't write then, and what is saved stays as it was. As with a storage that is really full, deleting still works. Back on **works**, or after a reload, all is as always: on **works**, each store that is still there saves what it couldn't save meanwhile. To try an app that starts with a blocked storage, block it in the settings of your browser.
+
+## Change, go back, delete
+
+- **Click a value** to change it in your app.
+- **Go back to saved** puts the saved values back into your app. What isn't saved stays as it is.
+- **Delete** removes the entry from the storage, and your app keeps its state. For a few seconds you can undo it, unless your app has saved again.
+- **Copy for your agent** copies what the panel knows as text: each store, what differs, and the last events. The values that differ are in it, so look at it before you send it to somebody.
+
+## Only in development
+
+The panel and everything Persist tells it are there only while `process.env.NODE_ENV` is `"development"`. A production bundle has nothing of it. Your bundler sets this by itself. Without a bundler, the panel stays empty.

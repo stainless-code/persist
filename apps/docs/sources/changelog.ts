@@ -34,6 +34,10 @@ export const forReaders = (body: string, owner: string): string =>
           : `- ${text} (${pull})`,
     );
 
+/** A release of another package from this repo, such as the devtools. */
+const isOther = (tag: string): boolean =>
+  /^@stainless-code\/(?!persist@)/u.test(tag);
+
 /** GitHub releases as pages, called by their version and not by the name of the package. */
 export function changelogSource(
   options: GithubReleasesSourceOptions,
@@ -51,10 +55,11 @@ export function changelogSource(
       const result = await releases.load();
       return {
         ...result,
-        entries: result.entries.map((entry) => {
+        entries: result.entries.flatMap((entry) => {
           const { changelog } = entry.data as {
             changelog: { version: string };
           };
+          if (isOther(changelog.version)) return [];
           const version = changelog.version.replace(/^.*@|^v/, "");
           const { before = [], headline } = NOTES[version] ?? {};
           const text = [

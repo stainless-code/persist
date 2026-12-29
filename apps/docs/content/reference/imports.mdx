@@ -45,4 +45,6 @@ Each store, storage and framework has its own import. Your app contains only wha
 | `{{pkg}}/frameworks/svelte` | `hydratedRune` | `svelte` (>=5.7) |
 | `{{pkg}}/frameworks/svelte-store` | `hydratedStore` | `svelte` (>=3) |
 
+The panel for [TanStack Devtools](/guides/inspect) is a package of its own, `{{pkg}}-devtools`. Its import for React, Preact, Solid and no framework is the package itself, and `/vue`, `/svelte` and `/angular` for the others. Each has one function, `persistDevtools`.
+
 Every function with its types is in the [API reference](/reference/api).

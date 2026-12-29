@@ -1,0 +1,53 @@
+---
+/** A picture in two versions, one for each theme of the site. */
+import { withBase } from "blume/components/islands/base-path.ts";
+
+interface Props {
+  alt: string;
+  light: string;
+  dark: string;
+  width: number;
+  height: number;
+}
+
+const { alt, dark, height, light, width } = Astro.props;
+---
+
+<img
+  class="picture on-light"
+  src={withBase(light)}
+  {alt}
+  {width}
+  {height}
+  loading="lazy"
+  decoding="async"
+/>
+<img
+  class="picture on-dark"
+  src={withBase(dark)}
+  {alt}
+  {width}
+  {height}
+  loading="lazy"
+  decoding="async"
+/>
+
+<style>
+  .picture {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin-block: 1.5rem;
+    border: 1px solid var(--blume-border);
+    border-radius: 0.75rem;
+  }
+
+  .on-dark,
+  :global(:root[data-theme="dark"]) .on-light {
+    display: none;
+  }
+
+  :global(:root[data-theme="dark"]) .on-dark {
+    display: block;
+  }
+</style>

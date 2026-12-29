@@ -90,7 +90,8 @@ jobs:
       - name: Verify live site serves this release
         run: |
           SITE="https://stainless-code.com/persist"
-          TAGS="$(git tag --points-at HEAD)"
+          # The changelog has the releases of Persist itself, not of the devtools.
+          TAGS="$(git tag --points-at HEAD --list '@stainless-code/persist@*')"
           if [ -z "$TAGS" ]; then
             curl -sSfL -o /dev/null "$SITE/"
           else

@@ -42,5 +42,6 @@ const { hydrated } = useHydrated(prefsHydration);
 | [Guides](https://stainless-code.com/persist/guides)                          | Hydration, IndexedDB + React, migrations, FAQ   |
 | [Recipes](https://stainless-code.com/persist/recipes)                        | Encrypt, options, wrapping stores, cross-tab    |
 | [Concepts](https://stainless-code.com/persist/concepts)                      | Three seams, storage/codec choice, entry points |
+| [Devtools](https://stainless-code.com/persist/guides/inspect)                | A panel for TanStack Devtools: what is saved    |
 | [Reference](https://stainless-code.com/persist/reference/api)                | Generated API (TypeDoc)                         |
 | [Changelog](https://stainless-code.com/persist/changelog)                    | GitHub Releases                                 |
