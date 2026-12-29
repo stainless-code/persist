@@ -12,3 +12,5 @@ Persist writes only when what you save has changed. Until now, every change of t
 What was deleted by hand, or couldn't be saved, is still written with the next change of anything. So a change of something that you don't save calls `getItem` of [a storage of your own](https://stainless-code.com/persist/storage/your-own) now, and `setItem` only when there is a reason, such as `maxAge`.
 
 The comparison takes a moment for very large data: loading a list of 20,000 items from IndexedDB takes about 5 to 7 milliseconds longer.
+
+[A store of your own](https://stainless-code.com/persist/stores/your-own) can tell Persist two more things: `store`, if you save it in two parts, and `untracked`, if reading it inside an effect makes that effect run again.

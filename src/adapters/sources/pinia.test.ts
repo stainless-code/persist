@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
 import { createPinia, defineStore, setActivePinia } from "pinia";
-import { effectScope, reactive, ref, toRaw } from "vue";
+import { effectScope, reactive, ref, toRaw, watchEffect } from "vue";
 
 import {
   createJSONStorage,
@@ -399,6 +399,36 @@ describe("what an app had before it could use IndexedDB", () => {
       todos: [{ id: 1 }, { id: 3 }],
     });
   });
+});
+
+/** What an app does with it: attach once a user is there, clear when nobody is. */
+describe("in a Vue effect", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  for (const call of ["persistStore", "clearStorage"] as const) {
+    it(`\`${call}\` doesn’t make it run again with each change`, async () => {
+      setActivePinia(createPinia());
+      const memory = new MemoryStorage();
+      const store = defineStore("app", { state: () => ({ count: 0 }) })();
+      const options = { name: "app", storage: createJSONStorage(() => memory) };
+      const saved = call === "clearStorage" && persistStore(store, options);
+      await settle();
+      let runs = 0;
+      const stop = watchEffect(() => {
+        if (++runs > 9) return; // Or it would never end.
+        if (saved) void saved.clearStorage();
+        else persistStore(store, options);
+      });
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        store.count++;
+        await settle();
+      }
+      expect(runs).toBe(1);
+      expect(memory.getItem("app")).toContain('"count":3');
+      stop();
+    });
+  }
 });
 
 describe("pinia dependency isolation", () => {

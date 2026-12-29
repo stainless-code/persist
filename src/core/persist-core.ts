@@ -485,6 +485,13 @@ export interface PersistableSource<TState> {
    * @default this source itself
    */
   store?: object;
+  /**
+   * Run `read` so that an effect around it doesn't hear of what it reads. You need it if
+   * reading your store inside an effect makes that run again, as with Vue, MobX or
+   * signals. Without it, an effect that attaches Persist or clears its storage would do
+   * that again with each change.
+   */
+  untracked?: <T>(read: () => T) => T;
 }
 
 /**
@@ -1047,6 +1054,10 @@ function joinInspectHub(store: InspectedStore): Inspection {
   };
 }
 
+/** For what is read at once, when the app attaches a store or clears its storage. */
+const untracked = <T>(source: PersistableSource<any>, read: () => T): T =>
+  source.untracked ? source.untracked(read) : read();
+
 /**
  * Show a store to the devtools. Only in development and only in a browser: a server
  * would collect the stores of every request. A bundler drops all of it for production.
@@ -1064,7 +1075,7 @@ function inspect(
       return joinInspectHub({
         source,
         api,
-        initial: copyPlain(source.getState()),
+        initial: untracked(source, () => copyPlain(source.getState())),
         getStorage: () => undefined,
         isOutdated: () => false,
         save() {},
@@ -1840,7 +1851,9 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** At the start and after `clearStorage`, nobody has changed anything that isn't saved. */
   const knowStart = (at: number) => {
-    const form = formOfState(getPersistedSlice, { at, form: null });
+    const form = untracked(source, () =>
+      formOfState(getPersistedSlice, { at, form: null }),
+    );
     known = form === undefined ? form : { at, form };
   };
 
