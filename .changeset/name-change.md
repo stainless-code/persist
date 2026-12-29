@@ -1,14 +1,17 @@
 ---
-"@stainless-code/persist": patch
+"@stainless-code/persist": minor
 ---
 
-Another name with `setOptions({ name })` mixes up nothing any more:
+**If you empty your store and then change its name, turn that around.** Change the name first, and only then the state. Or use the new `switchTo(name, reset)`, which does both. A change that still waits is saved under the old name now. So with `throttleMs`, a store that was emptied before would be saved over the entry of the last user.
 
-- A save that waits or is tried again is saved under the old name. Before, it was saved under the new one, and the old one never got it.
-- A load ends with the options it began with. Before, the `maxAge` or `migrate` of the new name could delete or change the entry of the old one.
+Another name or storage with `setOptions` mixes up nothing any more:
+
+- A save that waits or is tried again is saved where it was made. Before, it went to the new name or storage, and the old one never got it.
+- A load ends where it began, with the options it began with. Before, a new `maxAge` or `migrate` could delete or change the old entry, or the old load an entry in the new storage.
+- A save that has its state already keeps its `version`. Before, `retryWrite` could mark old data as new.
+- Going back to a name whose last save isn't through yet brings that state back, also with a storage that answers slowly.
 - A change that waited for a load isn't lost when `onFinishHydration` sets another name or loads again.
-- Going back to a name whose last save isn't through yet brings that state back.
-- `clearStorage()` deletes the entry it was called for, also when a listener sets another name.
-- A tab that stopped because a newer version of your app has saved stays stopped. Before, it could save its old data over newer data of the next name.
+- `clearStorage()` and `clearAll()` delete the entry they were called for, also when the name changes right after.
+- A tab that stopped because a newer version of your app has saved stays stopped, until its `version` changes. Before, another name or storage was enough, and it could save its old data over newer data.
 
-[What happens when the name changes](https://stainless-code.com/persist/concepts/load-and-save#change-options-later)
+[What happens when the name changes](https://stainless-code.com/persist/concepts/load-and-save#another-name-or-storage)

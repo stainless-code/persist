@@ -266,7 +266,7 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * has it open after you released a new {@link version}, and another tab has saved with
    * that one. From then on, this tab saves nothing, so that it can't overwrite the newer
    * data, and the save status is `failed`. Ask people to reload the page. Another
-   * `name` doesn't change that, only another `version` does.
+   * `name` or {@link storage} doesn't change that, only another `version` does.
    *
    * Saving never waits for that. So with a storage that answers later, a change in the
    * moment before the answer, or a write already on its way, can still win.
@@ -314,7 +314,8 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * rejects (async backend), the callback receives the slice that failed,
    * the error, and `errorCount` (1 on the first invocation, incrementing per
    * retry). Return a smaller state to re-attempt — the storage envelope is
-   * rebuilt fresh per attempt (new `timestamp`, current `version`/`buster`)
+   * rebuilt fresh per attempt (new `timestamp`, the `version` and `buster` that the save
+   * began with)
    * — or `undefined` to give up, which reports the LAST error to `onError`
    * (phase `"write"`) exactly once. This callback IS the termination policy:
    * the loop is uncapped, so a callback that always returns a state spins
@@ -409,9 +410,13 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * `crossTabEventTarget` — are NOT re-wired here: passing them after creation
    * updates `getOptions()` but attaches no listener / registration.
    *
-   * Another `name` keeps the state, as for a guest who logs in and keeps the cart. Call
-   * `rehydrate()` after it. What still waits is saved under the old name, and a load or
-   * a save that is on its way ends there, with the options it began with.
+   * Another `name` or `storage` is another place, and keeps the state, as for a guest who
+   * logs in and keeps the cart. Call `rehydrate()` after it. What still waits is saved in
+   * the old place, and a load or a save that is on its way ends there. So never empty the
+   * store before you change the name: that is a change, and it would be saved there.
+   *
+   * A load, and a save that has its state already, keep the options they began with. A
+   * change that only waits is saved with the options of that moment.
    */
   setOptions: (
     options: Partial<PersistOptions<TState, TPersistedState>>,
@@ -1987,6 +1992,8 @@ export function persistSource<TState, TPersistedState = TState>(
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase, of);
+      // `onError` may have started another load.
+      if (currentVersion !== hydrationVersion) return;
       // A throw AFTER settleHydration (a throwing finish listener or
       // post-rehydration callback) is report-only: `hasHydratedFlag` is this
       // invocation's settled-sentinel (the version guard above excludes a

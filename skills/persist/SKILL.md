@@ -57,7 +57,7 @@ const persist = persistSource(
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
 - **`migrate`** — called once with `(state, fromVersion)`; multi-step chains → `createMigrationChain`.
 - **An old tab** — a running tab that meets data with a higher `version` stops saving and calls `onOutdated` once (without it: `onError`, phase `write`). Show a "please reload" there; don't write to the storage yourself. An app that starts with newer data (a rollback) goes on saving.
-- **Another `name`** — `setOptions({ name })`, then `await rehydrate()`. The state stays. For another user, load the page anew; never reset the store before the name changes, or the empty state is saved over the last user's entry. A waiting save, a retry and a running load end under the old name, with the options they began with. A tab that stopped as an old one stays stopped until `version` changes.
+- **Another `name`** — `setOptions({ name })`, then `await rehydrate()`. The state stays. For another user, load the page anew; never reset the store before the name changes, or the empty state is saved over the last user's entry. Another `storage` works the same: the same name in two storages is two entries. A waiting save, a retry and a running load end in the old place. A load and a save that has its state keep the options they began with. A tab that stopped as an old one stays stopped until `version` changes.
 - **Teardown** — `persist.destroy()` for non-singleton lifetimes.
 - **Debugging** — `@stainless-code/persist-devtools` adds a TanStack Devtools panel that shows what a reload would bring back, and pretends a full or blocked storage. Stores show up by themselves in development; never register them.
 

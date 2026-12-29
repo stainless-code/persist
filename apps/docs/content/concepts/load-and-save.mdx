@@ -49,10 +49,18 @@ Set it. Without `onError`, you see the error in the console during development, 
 
 `saved.setOptions({ … })` replaces options while the app runs. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start.
 
-With another `name`, the state stays, and `await saved.rehydrate()` loads what is saved under the new one. Whatever is on its way ends where it began:
+What has begun keeps the options it began with. That is a load, and a save that has its state already, also when `retryWrite` tries it again. A change that only waits, for `throttleMs` or for a load, is saved with the options of that moment.
 
-- A change that waits for `throttleMs` is saved under the old name at once. `retryWrite` goes on for the old name too.
-- A load ends with the options it began with. So a new `maxAge` or `migrate` doesn't touch the old entry.
-- If you go back to a name whose last save still isn't through, the next load starts from that save.
+### Another name or storage
 
-Something typed while a name loads for the first time stays in the state, but isn't saved under that name if you change it before the load is over. Persist doesn't know the rest of the entry yet, and would replace it.
+The state stays, and `await saved.rehydrate()` loads what is saved in the new place. Whatever is on its way ends in the old one:
+
+- A change that waits for `throttleMs` is saved there at once. `retryWrite` goes on there too.
+- A load ends there. So a new `maxAge` or `migrate` doesn't touch the old entry.
+- If you go back while the last save there still isn't through, the next load starts from that save.
+
+Two storages can hold the same name. For Persist, those are two entries.
+
+**Change the name first, and only then the state.** If you empty the store before, the empty state is saved over the old entry.
+
+Something typed during the first load of a name stays in the state, but isn't saved under that name if you change it before the load is over. Persist doesn't know the rest of the entry yet, and would replace it.

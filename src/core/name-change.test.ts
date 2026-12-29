@@ -1120,6 +1120,31 @@ describe("what was saved on leaving", () => {
   });
 });
 
+it("waits for the load that `onError` of a failed one starts, before it saves", async () => {
+  save("b", { notes: ["by b"] });
+  const { backend } = createSlow();
+  const { api, source, type } = await open({
+    backend: {
+      ...backend,
+      getItem: (name) =>
+        name === "a"
+          ? Promise.reject(new Error("gone"))
+          : backend.getItem(name),
+    },
+    onError: () => {
+      api.setOptions({ name: "b" });
+      void api.rehydrate();
+    },
+    skipHydration: true,
+  });
+  await api.rehydrate();
+  expect(api.hasHydrated()).toBe(false);
+  type("too early");
+  await api.flush();
+  expect(source.getState()).toEqual({ notes: ["by b"] });
+  expect(saved("b")).toEqual({ notes: ["by b"] });
+});
+
 describe("a save that goes on under a name that was left", () => {
   const leave = async (options: Parameters<typeof open>[0] = {}) => {
     const state = { isFull: true };
