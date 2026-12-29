@@ -173,6 +173,23 @@ describe("a merge of the app's own", () => {
     expect(toJS(state)).toEqual({ pair: { a: { n: 1 }, b: { n: 1 } } });
   });
 
+  it("may make a list longer in place", async () => {
+    const memory = new MemoryStorage();
+    memory.setItem("long", JSON.stringify({ state: { n: 3 }, version: 0 }));
+    const state = observable({ list: [] as number[] });
+    const persist = persistObservable(state, {
+      name: "long",
+      storage: createJSONStorage<{ n: number }>(() => memory)!,
+      partialize: ({ list }) => ({ n: list.length }),
+      merge: (saved, current) => {
+        current.list.length = (saved as { n: number }).n;
+        return current;
+      },
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(state.list).toHaveLength(3);
+  });
+
   it("may change what it gets in place", async () => {
     const state = await load((saved, current) => {
       Object.assign(current.user, (saved as State).user);
@@ -182,7 +199,79 @@ describe("a merge of the app's own", () => {
   });
 });
 
-it("loads a value that only looks the same as the one there", async () => {
+it("loads the order of keys, which a user may have changed", async () => {
+  const load = async (
+    merge?: (saved: unknown, current: State) => State,
+  ): Promise<string[]> => {
+    const memory = new MemoryStorage();
+    const columns = { date: true, name: true };
+    memory.setItem("order", JSON.stringify({ state: { columns }, version: 0 }));
+    const state = observable<State>({ columns: { name: true, date: true } });
+    const persist = persistObservable(state, {
+      name: "order",
+      storage: createJSONStorage<State>(() => memory)!,
+      ...(merge && { merge }),
+    });
+    await waitForHydration(persist.hasHydrated);
+    return Object.keys(state.columns);
+  };
+  interface State {
+    columns: Record<string, boolean>;
+  }
+  expect(await load()).toEqual(["date", "name"]);
+  const inPlace = await load((saved, current) => {
+    delete current.columns.name;
+    delete current.columns.date;
+    Object.assign(current.columns, (saved as State).columns);
+    return current;
+  });
+  expect(inPlace).toEqual(["date", "name"]);
+});
+
+describe("two fields that share one object", () => {
+  interface Tab {
+    id: number;
+  }
+  interface State {
+    tabs: Tab[];
+    active: Tab;
+  }
+
+  it.each([
+    ["share it after a load", undefined],
+    [
+      "share it after a merge that changes its input",
+      (saved: unknown, current: State) => Object.assign(current, saved),
+    ],
+  ])("%s", async (_, merge) => {
+    const first = { id: 1 };
+    const saved = { id: 1 };
+    const state = observable<State>(
+      { tabs: [first], active: first },
+      { tabs: observable.ref, active: observable.ref },
+    );
+    const persist = persistObservable(state, {
+      name: "tabs",
+      storage: createStorage<State, StorageValue<State>>(
+        () => ({
+          getItem: () => ({
+            state: { tabs: [saved, { id: 2 }], active: saved },
+            version: 0,
+          }),
+          setItem: () => {},
+          removeItem: () => {},
+        }),
+        identityCodec<State>(),
+      )!,
+      ...(merge && { merge }),
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(state.tabs).toHaveLength(2);
+    expect(state.active).toBe(state.tabs[0]!);
+  });
+});
+
+describe("a value that only looks the same as the one there", () => {
   class Secret {
     #text: string;
     constructor(text: string) {
@@ -192,33 +281,44 @@ it("loads a value that only looks the same as the one there", async () => {
       return this.#text;
     }
   }
-  interface State {
-    secret: Secret;
-    file: Blob;
-    byId: Map<string, Secret>;
-  }
-  const make = (text: string): State => ({
+  const make = (text: string) => ({
     secret: new Secret(text),
-    file: new Blob([text]),
+    box: { file: new Blob([text]), secret: new Secret(text) },
     byId: new Map([["one", new Secret(text)]]),
   });
-  const saved = make("saved");
-  const state = observable<State>(make("start"));
-  const persist = persistObservable(state, {
-    name: "alike",
-    storage: createStorage<State, StorageValue<State>>(
-      () => ({
-        getItem: () => ({ state: saved, version: 0 }),
-        setItem: () => {},
-        removeItem: () => {},
-      }),
-      identityCodec<State>(),
-    )!,
+  type State = ReturnType<typeof make>;
+
+  it.each([
+    ["is loaded", undefined],
+    [
+      "is loaded by a merge that changes its input",
+      (saved: unknown, current: State) => {
+        const { secret, box, byId } = saved as State;
+        Object.assign(current.box, box);
+        current.byId.set("one", byId.get("one")!);
+        return Object.assign(current, { secret });
+      },
+    ],
+  ])("%s", async (_, merge) => {
+    const state = observable<State>(make("start"));
+    const persist = persistObservable(state, {
+      name: "alike",
+      storage: createStorage<State, StorageValue<State>>(
+        () => ({
+          getItem: () => ({ state: make("saved"), version: 0 }),
+          setItem: () => {},
+          removeItem: () => {},
+        }),
+        identityCodec<State>(),
+      )!,
+      ...(merge && { merge }),
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(state.secret.read()).toBe("saved");
+    expect(state.box.secret.read()).toBe("saved");
+    expect(await state.box.file.text()).toBe("saved");
+    expect(state.byId.get("one")!.read()).toBe("saved");
   });
-  await waitForHydration(persist.hasHydrated);
-  expect(state.secret.read()).toBe("saved");
-  expect(await state.file.text()).toBe("saved");
-  expect(state.byId.get("one")!.read()).toBe("saved");
 });
 
 it("loads in an action, so that strict mode doesn't complain", async () => {

@@ -23,12 +23,14 @@ function isUntouched(a: unknown, b: unknown, seen = new Map()): boolean {
     );
   }
   if (kind !== Object.prototype && kind !== Array.prototype) return false;
-  const [mine, others] = [a, b] as Record<string, unknown>[];
-  const keys = Object.keys(mine!);
+  // Entries keep the order of the keys, which can matter, and a list its length.
+  const [mine, others] = [Object.entries(a), Object.entries(b)];
   return (
-    keys.length === Object.keys(others!).length &&
-    keys.every(
-      (key) => key in others! && isUntouched(mine![key], others![key], seen),
+    (a as unknown[]).length === (b as unknown[]).length &&
+    mine.length === others.length &&
+    mine.every(
+      ([key, value], i) =>
+        key === others[i]![0] && isUntouched(value, others[i]![1], seen),
     )
   );
 }
@@ -52,19 +54,27 @@ export function persistObservable<
   observable: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
+  // The fields of the copy that a merge got, as they were then.
+  let given = {} as TState;
   return persistSource(
     {
-      getState: () => toJS(observable),
+      getState: () => {
+        const copy = toJS(observable);
+        given = { ...copy };
+        return copy;
+      },
       setState: (updater) => {
         // runInAction — Object.assign on an observable throws under
         // `configure({ enforceActions: "always" })` outside an action.
         runInAction(() => {
           const next = updater(toJS(observable));
-          // `next` holds copies. A field that wasn't loaded stays the object it is,
-          // such as a store that this one refers to.
+          // A field that the merge gave back as it was stays the object it is, such
+          // as a store that this one refers to.
           const now = toJS(observable);
           for (const key of Object.keys(next) as (keyof TState)[]) {
-            if (!isUntouched(next[key], now[key])) observable[key] = next[key];
+            const isBack =
+              next[key] === given[key] && isUntouched(next[key], now[key]);
+            if (!isBack) observable[key] = next[key];
           }
         });
       },
