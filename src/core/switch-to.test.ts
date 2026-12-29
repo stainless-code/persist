@@ -666,7 +666,7 @@ describe("switchTo", () => {
       },
     });
     all.type("by a");
-    await all.api.switchTo("b", emptyOf(all));
+    expect(all.api.switchTo("b", emptyOf(all))).rejects.toThrow("`destroy`");
     await settle(20);
     expect(saved("a")).toEqual({ theme: "dark", notes: ["by a"] });
   });
@@ -680,6 +680,44 @@ describe("switchTo", () => {
     all.type("by b");
     expect(saved("b")).toEqual({ theme: "dark", notes: ["by b"] });
     expect(saved("a")).toBeUndefined();
+  });
+
+  it("rejects when `destroy` comes while the next user is loaded", async () => {
+    save("b", { notes: ["by b"] });
+    const all = await open({ backend: slowReads(5) });
+    await all.api.flush();
+    const switched = all.api.switchTo("b", emptyOf(all));
+    await settle(2);
+    all.api.destroy();
+    expect(switched).rejects.toThrow("`destroy`");
+    await settle(20);
+    expect(all.source.getState()).toEqual({ notes: [] });
+  });
+
+  it("brings nobody back into the part of one that has switched", async () => {
+    // As with one that somebody has forgotten to destroy.
+    for (const backend of [memory, slowReads(3, 3)]) {
+      const old = await open({ backend });
+      const all = await open({ backend, source: old.source });
+      await all.api.flush();
+      all.type("by a");
+      await Promise.all([old.api.flush(), all.api.flush()]);
+      await all.api.switchTo("b", emptyOf(all));
+      await settle(40);
+      expect(all.source.getState()).toEqual({ notes: [] });
+      expect(all.api.hasHydrated()).toBe(true);
+      expect(old.api.hasHydrated()).toBe(false);
+      expect(old.api.getSaveStatus()).toBe("failed");
+      expect(await old.api.flush()).toBe(false);
+      expect(old.errors.join()).toContain("same part of the store");
+      all.type("by b");
+      await all.api.flush();
+      expect(saved("a")).toEqual({ notes: ["by a"] });
+      expect(saved("b")).toEqual({ notes: ["by b"] });
+      old.api.destroy();
+      all.api.destroy();
+      memory.clear();
+    }
   });
 
   it("does nothing after `destroy`, and stops when that comes in between", async () => {

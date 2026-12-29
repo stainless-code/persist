@@ -22,6 +22,8 @@ export interface FormSnapshot<TValues> {
 }
 
 export interface FormSource<TValues> {
+  /** The form itself, as two drafts of it are two sources. */
+  store: object;
   /** Whether it still tells how a send ended when the form was reset meanwhile. */
   tellsAfterReset: boolean;
   read: () => FormSnapshot<TValues>;
@@ -377,6 +379,7 @@ export function persistFormSource<
 
   const api = persistSource<Draft>(
     {
+      store: form.store,
       getState: () => draft,
       setState: (updater) => {
         const loaded = updater(draft);

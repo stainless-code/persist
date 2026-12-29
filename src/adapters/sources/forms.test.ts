@@ -391,7 +391,8 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
   });
 
   it("is completed first when the last user wrote before it was loaded", async () => {
-    const { form, memory, saved } = await setup();
+    const { draft: first, form, memory, saved } = await setup();
+    first.destroy();
     memory.setItem("slow", '{"state":{"letter":"Dear"},"version":0}');
     memory.setItem("b", '{"state":{"letter":"by b"},"version":0}');
     const draft = form.persist({

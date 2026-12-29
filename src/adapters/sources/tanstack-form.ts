@@ -93,6 +93,7 @@ export function persistForm<TValues, TField extends keyof TValues & string>(
   };
   return persistFormSource<TValues, TField>(
     {
+      store: form,
       read,
       tellsAfterReset: true,
       write: (values) => {

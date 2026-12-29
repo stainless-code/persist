@@ -1170,7 +1170,7 @@ const runReset = (reset: () => unknown): void => {
 /** @internal */
 export const destroyedError = () =>
   new Error(
-    "[persistStore] `switchTo` was called after `destroy`, or `destroy` came in between. The store wasn't emptied.",
+    "[persistStore] `switchTo` was called after `destroy`, or `destroy` came in between. The state of the next user isn't there.",
   );
 
 /**
@@ -1178,6 +1178,67 @@ export const destroyedError = () =>
  * store changes in answer to that isn't a change by the user.
  */
 let ownChanges = 0;
+
+/** A `reset`, or a load of a switch. Or somebody is back whom a `reset` had emptied. */
+interface Move {
+  by: Neighbour;
+  kind: "reset" | "load" | "return";
+  store: object;
+}
+/**
+ * One instance, as the switch of another sees it. It saves what waits, before stores are
+ * changed. What it returns has to be called after that, and tells whether `move` has to give
+ * way. See docs/architecture.md.
+ */
+type Neighbour = (move: Move) => (() => boolean | void) | undefined;
+const neighbours = new Set<{ deref: () => Neighbour | undefined }>();
+/** Those that have switched already, until one of them switches again. */
+let round = new WeakSet<Neighbour>();
+/** The calls of `switchTo` that are under way. */
+let switches = 0;
+/** What changes stores right now, and a moment longer. */
+const moves = new Set<Move>();
+const isMovedBy = (mine: Neighbour, kind?: Move["kind"]): boolean => {
+  for (const move of moves)
+    if (move.by !== mine && (!kind || move.kind === kind)) return true;
+  return false;
+};
+/** They load again what a `reset` has emptied. The first ones now, the others after all. */
+const returning = new Set<Promise<void>>();
+const waitingToReturn = new Set<() => Promise<void>>();
+
+/** Until each store has told its change, also one that follows another one. */
+const moment = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+/** Returns whether it has to give way. */
+const makeMove = (move: Move, change: () => void): boolean => {
+  const ends: ReturnType<Neighbour>[] = [];
+  for (const ref of neighbours) {
+    const other = ref.deref();
+    if (!other) neighbours.delete(ref);
+    else if (other !== move.by) ends.push(other(move));
+  }
+  moves.add(move);
+  try {
+    change();
+  } finally {
+    void moment().then(() => moves.delete(move));
+  }
+  // Each of them has to look.
+  return ends.filter((end) => end?.()).length > 0;
+};
+
+const returnLater = (): void => {
+  // The app may call `switchTo` for the next one right after this.
+  setTimeout(() => {
+    if (switches > 0) return;
+    const all = [...waitingToReturn];
+    waitingToReturn.clear();
+    for (const comeBack of all) void comeBack();
+  }, 0);
+};
 
 function createNoopApi<TState, TPersistedState>(
   source: PersistableSource<TState>,
@@ -2123,13 +2184,16 @@ export function persistSource<TState, TPersistedState = TState>(
     // Nor is the load of another part of this store, or what the store tells only later. It
     // must not save what this tab has, since another tab may have saved something newer.
     const { known } = place;
+    const isMoved = moves.size > 0 && isMovedBy(neighbour);
     if (
       known &&
       (known === late ||
+        isMoved ||
         (loading.has(store) && !known.isUnsaved && isSure(known.form))) &&
       formOfState(known) === known.form
     )
       return;
+    if (isMoved) return beMoved();
     changeCount++;
     if (!isRealChange()) return;
     if (!hasHydratedFlag) {
@@ -2339,6 +2403,7 @@ export function persistSource<TState, TPersistedState = TState>(
     failure?: { error: unknown },
   ) => {
     hasHydratedFlag = at.isLoaded = true;
+    arriving = undefined;
     endLoading();
     if (lookAgain) lookForNewer();
     if (failure) {
@@ -2530,7 +2595,21 @@ export function persistSource<TState, TPersistedState = TState>(
       // The report of a change from before may come only now.
       if (at === place && hasUntold() && isRealChange()) writeAfterLoad = true;
       const loaded = live ? readKnown(live, of) : undefined;
-      changeStore(() => applyResolvedState(resolved.state, at.options));
+      const apply = () =>
+        changeStore(() => applyResolvedState(resolved.state, at.options));
+      if (!arriving) apply();
+      else if (makeMove({ by: neighbour, kind: arriving, store }, apply)) {
+        stop(place);
+        endLoading();
+        setSaveStatus("failed");
+        reportError(
+          new Error(
+            `[persistStore] '${name}' isn't saved any more: it has the same part of the store as another one, which was switched.`,
+          ),
+          "hydrate",
+        );
+        return;
+      }
       // The app may have gone to another place, and taken this state along.
       if (at !== place) rememberState(0, true);
       else if (resolved.migrated) at.known = undefined;
@@ -2605,6 +2684,11 @@ export function persistSource<TState, TPersistedState = TState>(
       : place;
   /** `switchTo` was called, and goes in a moment. */
   let isDeparting = false;
+  /** The load under way belongs to a switch. */
+  let arriving: Exclude<Move["kind"], "reset"> | undefined;
+  let lastReset: (() => unknown) | undefined;
+  /** Another one had emptied it, and a load has brought it back. Whether it is still that. */
+  let isBroughtBack: (() => boolean) | undefined;
   /** For the devtools only. */
   let emptyState: TState | undefined;
 
@@ -2651,50 +2735,135 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
-  /** The first moment of a switch. From here on, no change is for the old name. */
-  const depart = () => {
-    if (needsReset) return;
+  /**
+   * Saves what waits. What was typed before the first load is over needs that load, too. So
+   * for that, it returns what to do if the state is about to go.
+   */
+  const saveWaiting = (isLast: boolean): (() => void) | undefined => {
     const at = place;
     const of = options;
-    try {
-      if (
-        isFresh ||
-        (isAllCleared && openClears > 0) ||
-        (isCleared && !hasUntold())
-      ) {
-        // It was saved since, and must go again.
-        if (clearedCount !== at.saveCount) {
-          Promise.resolve(clear(at)).catch((error) =>
-            reportError(error, "write", of),
-          );
-        }
-      } else if (isOutdated) {
-        // This tab saves nothing.
-      } else if (hasHydratedFlag || at.isLoaded) {
-        leavePlace(at.hasFailed);
-      } else if (isLoading && (writeAfterLoad || hasUntold())) {
-        const state = source.getState();
-        const finishing = finishLoad(
-          at,
-          of,
-          source.toPlain ? source.toPlain(state) : state,
-        )
+    if (
+      isFresh ||
+      (isAllCleared && openClears > 0) ||
+      (isCleared && !hasUntold())
+    ) {
+      // It was saved since, and must go again.
+      if (clearedCount !== at.saveCount) {
+        Promise.resolve(clear(at)).catch((error) =>
+          reportError(error, "write", of),
+        );
+      }
+    } else if (isOutdated) {
+      // This tab saves nothing.
+    } else if (hasHydratedFlag || at.isLoaded) {
+      leavePlace(isLast && at.hasFailed);
+    } else if (isLoading && (writeAfterLoad || hasUntold())) {
+      const state = source.getState();
+      const typed = source.toPlain ? source.toPlain(state) : state;
+      return () => {
+        const finishing = finishLoad(at, of, typed)
           .catch(throwLater)
           .finally(() => {
             if (at.finishing === finishing) at.finishing = undefined;
             forgetPlaces();
           });
         at.finishing = finishing;
-      }
-    } catch (error) {
-      // `onError` or `partialize` may throw. The next user must come all the same.
-      throwLater(error);
+      };
     }
+    return undefined;
+  };
+
+  /** From here on, the state isn't the one of this place. */
+  const stop = (at: Place) => {
     writeAfterLoad = hasHydratedFlag = false;
+    arriving = undefined;
     cancelPendingWrite();
     hydrationVersion++;
     lastPlace = at;
     isLoading = needsReset = true;
+  };
+
+  /** The first moment of a switch. From here on, no change is for the old name. */
+  const depart = () => {
+    if (needsReset) return;
+    const at = place;
+    try {
+      saveWaiting(true)?.();
+    } catch (error) {
+      // `onError` or `partialize` may throw. The next user must come all the same.
+      throwLater(error);
+    }
+    stop(at);
+  };
+
+  /** Tells whether the state is still the same as now. */
+  const watch = () => {
+    const last = { at: NOTHING.at, form: formOfState(NOTHING) };
+    return () =>
+      formOfState({ ...last, form: last.form ?? null }) === last.form;
+  };
+
+  /** See `saveWaiting`. As long as another one resets. */
+  let finishTyped: (() => void) | undefined;
+  const neighbour: Neighbour = ({ kind, store: from }) => {
+    if (needsReset || isDestroyed) return;
+    const isReset = kind === "reset";
+    let finish: typeof finishTyped;
+    try {
+      finish = saveWaiting(isReset);
+    } catch (error) {
+      throwLater(error);
+    }
+    if (isReset) finishTyped = finish;
+    const isSame = watch();
+    return () => {
+      if (needsReset || isSame()) return;
+      if (kind !== "return" || from !== store || !round.has(neighbour))
+        return beMoved();
+      // That was the state of somebody else.
+      stop(place);
+      api.switchTo(options.name, lastReset!).catch(() => {});
+      return true;
+    };
+  };
+
+  /** A switch of another one has changed the state here. That is no change of the app. */
+  const beMoved = () => {
+    // If a load is about to come on top, or it follows what was loaded, it can stay.
+    if (!isMovedBy(neighbour, "reset") || !(place.isLoaded || finishTyped)) {
+      rememberState(isCleared ? nextTime() : NOTHING.at);
+      return;
+    }
+    finishTyped?.();
+    finishTyped = undefined;
+    stop(place);
+    isBroughtBack = undefined;
+    const turn = switchCount;
+    const isAhead = round.has(neighbour);
+    const comeBack = async (): Promise<void> => {
+      if (isDestroyed || !needsReset || turn !== switchCount) return;
+      needsReset = false;
+      place.isBack = true;
+      place.isLoaded = false;
+      arriving = isAhead ? "load" : "return";
+      rememberState(NOTHING.at);
+      const isSame = watch();
+      await hydrate();
+      while (isLoading) await loadEnd();
+      if (!isAhead && !isSame()) isBroughtBack = watch();
+      await moment();
+    };
+    if (isAhead) {
+      const back = moment()
+        .then(comeBack)
+        .finally(() => returning.delete(back));
+      returning.add(back);
+      return;
+    }
+    waitingToReturn.add(comeBack);
+    // Whoever draws the state has to know that it isn't there.
+    for (const cb of hydrationListeners) cb(source.getState());
+    if (switches === 0) returnLater();
   };
 
   const goTo = async (
@@ -2715,7 +2884,15 @@ export function persistSource<TState, TPersistedState = TState>(
     const before = source.getState();
     internalSetState = true;
     try {
-      changeStore(() => runReset(reset));
+      makeMove({ by: neighbour, kind: "reset", store }, () =>
+        changeStore(() => {
+          runReset(reset);
+          if (isBroughtBack?.())
+            throw new Error(
+              `[persistStore] \`reset\` left the state of the last user in the store. '${name}' isn't loaded.`,
+            );
+        }),
+      );
     } catch (error) {
       if (!isOver()) {
         endLoading();
@@ -2730,6 +2907,7 @@ export function persistSource<TState, TPersistedState = TState>(
     }
     if (isOver()) return;
     needsReset = isCleared = isAllCleared = isFresh = false;
+    isBroughtBack = undefined;
     rememberState(NOTHING.at);
     if (inspection) {
       const state = source.getState();
@@ -2746,9 +2924,16 @@ export function persistSource<TState, TPersistedState = TState>(
       if (!isOutdated) setSaveStatus("saved");
     }
     if (isOver()) return;
+    lastReset = reset;
+    arriving = "load";
     await hydrate();
     // Another load may have taken over.
     while (isLoading) await loadEnd();
+    if (isDestroyed) throw destroyedError();
+    // What the app changes after this is a change again. And whatever this `reset` has
+    // emptied of the next user is there.
+    await moment();
+    while (returning.size > 0) await Promise.all(returning);
   };
 
   // Register the clear callback only when a `registry` is wired. The closure
@@ -2861,18 +3046,25 @@ export function persistSource<TState, TPersistedState = TState>(
     async switchTo(name, reset) {
       if (isDestroyed) throw destroyedError();
       const mine = ++switchCount;
-      const going = goTo(name, reset, mine);
-      // Unless a listener has gone on to yet another name by now.
-      if (mine === switchCount) latestSwitch = going;
-      else going.catch(() => {});
-      let last: Promise<void> | undefined;
-      while (last !== latestSwitch) {
-        last = latestSwitch;
-        try {
-          await last;
-        } catch (error) {
-          if (last === latestSwitch) throw error;
+      if (round.has(neighbour)) round = new WeakSet();
+      round.add(neighbour);
+      switches++;
+      try {
+        const going = goTo(name, reset, mine);
+        // Unless a listener has gone on to yet another name by now.
+        if (mine === switchCount) latestSwitch = going;
+        else going.catch(() => {});
+        let last: Promise<void> | undefined;
+        while (last !== latestSwitch) {
+          last = latestSwitch;
+          try {
+            await last;
+          } catch (error) {
+            if (last === latestSwitch) throw error;
+          }
         }
+      } finally {
+        if (--switches === 0 && waitingToReturn.size > 0) returnLater();
       }
     },
     async flush() {
@@ -2922,6 +3114,7 @@ export function persistSource<TState, TPersistedState = TState>(
     getOptions: () => options,
     destroy() {
       isDestroyed = true;
+      neighbours.delete(asNeighbour);
       inspection?.leave();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
@@ -2963,6 +3156,12 @@ export function persistSource<TState, TPersistedState = TState>(
     },
   });
 
+  // Weakly, so that a store that nobody destroys can still go away.
+  const asNeighbour =
+    typeof WeakRef === "undefined"
+      ? { deref: () => neighbour }
+      : new WeakRef(neighbour);
+  neighbours.add(asNeighbour);
   if (inspection) emptyState = source.getState();
   // Nobody has changed anything yet, so there is nothing to save.
   rememberState(NOTHING.at);

@@ -69,6 +69,7 @@ export function persistForm<
   });
   return persistFormSource<TValues, TField>(
     {
+      store: form,
       read,
       tellsAfterReset: false,
       write: (values) => form.reset({ ...now(), ...values }, KEEP),
