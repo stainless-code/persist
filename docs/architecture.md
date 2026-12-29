@@ -89,22 +89,22 @@ A store says only _that_ something has changed. So the core remembers what the s
 | The same, and the store is telling of a load, or of something from before a clear or another name | Nothing. That is no change of the app.                  |
 | The same otherwise                                                                                | One look at the storage (`look`), and usually no write. |
 
-**The form** is the text that the codec has made. The slice is encoded with the time of the known entry, and the same characters mean that a write would store the same. A codec that makes no text, as for IndexedDB, has a flat list of everything in the entry instead. `listAll` makes it, and gives back the old list itself when nothing in it is different, so `===` is the whole comparison for both. An object that nobody can look into, such as one of a class, comes with `UNSURE` in the list, and then "nobody can say". Otherwise references are never asked: a store may change its objects in place, and Zustand saves a `push` inside `set` too.
+**The form** is the text that the codec has made. The slice is encoded with the time of the known entry, and the same characters mean that a write would store the same. A codec that makes no text, as for IndexedDB, has a flat list of everything in the entry instead. `listAll` makes it, and gives back the old list itself when nothing in it is different, so `===` is the whole comparison for both. An object that nobody can look into, such as one of a class, or a list with gaps, comes with `UNSURE` in the list, and then "nobody can say". A wrapper such as the Standard Schema wraps passes on how the storage encodes, and the text of what it has read (`passText`). Otherwise references are never asked: a store may change its objects in place, and Zustand saves a `push` inside `set` too.
 
 **`known` changes** in these places only:
 
-- At the start and after `clearStorage()`, it is the state of that moment, with a time older than any. So defaults alone are never news, and a change after that is.
-- A write sets it. If the write fails, `isUnsaved` says so, and the next notification writes.
+- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is.
+- A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives. `isUnsaved` says so.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
 - A migration makes it `undefined`: nobody can say.
 - In a new place, it is the state of that moment too, but `isUnsaved`: the next notification writes.
 
-**Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loads` counts the loads that are being told, for all stores together, and until the next task, because Valtio tells later. A slice that is different is written even then.
+**Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
 
 **Stores that tell later.** Valtio and Vue tell a change a microtask after it. No store has to say that it is one of them:
 
 - `hasUntold` compares the slice with `known` when nobody has told of a change: before another name or user, before a load goes into the store, and in `flush()`. Something different is a change that would be lost.
-- `late` is `known` for one microtask after a clear or another name. A notification that finds the same slice then is the report of a change from before. It must not bring back what was cleared, or save it under the next name. The same goes for the `reset` of `switchTo`.
+- `late` is `known` for one microtask after a clear, or after another name if a change was still untold. A notification that finds the same slice then is the report of a change from before. It must not bring back what was cleared, or save it under the next name. The same goes for the `reset` of `switchTo`.
 - `typed` is the state at the start of the first load, if that is not the one of `known`. Changes from before that aren't saved, so they aren't untold either.
 
 **The look** (`isMissing`) is for what no store tells:
@@ -113,9 +113,9 @@ A store says only _that_ something has changed. So the core remembers what the s
 - It is newer: another tab has saved. There is no news here to replace it with, so it stays.
 - It is the known one: write only if `merge`, a codec or a schema has changed what was loaded, or if a hundredth of `maxAge` has passed. The second one keeps the promise that each change starts the time again. A hundredth means a write every 1.7 hours at most for seven days, and an entry lives for 99 % of `maxAge` or more after the last change.
 
-The look asks at the moment of the change, never later: an app that closes a menu and then deletes everything at logout doesn't want its data back. An async storage may answer later. If there was a write, a load or a `clearStorage()` in the meantime, the answer doesn't count. Each write of a tab gets a later time than its last one, so the time alone says which entry is there.
+The look asks at the moment of the change, never later: an app that closes a menu and then deletes everything at logout doesn't want its data back. An async storage may answer later. If there was a write, a load or a `clearStorage()` in the meantime, the answer doesn't count. If it leads to a write, the storage is asked once more right before, since another tab may have saved while the first answer was on its way. A storage without locks leaves a gap of one call after that. `destroy()` doesn't stop a look, but after it nobody tells of a change any more. So a look only writes while the state is still the one it looked for. Each write of a tab gets a later time than its last one, so the time alone says which entry is there.
 
-`passText` is for wrappers that read an entry and hand on another object, as the Standard Schema wraps do: it says which text it came from.
+**A change that couldn't be saved is still news.** If its write has failed, and another tab saves something newer, the next notification writes the change all the same, also one from the load of another part. "Newer wins" is only for a tab that has nothing new to say. Otherwise a full storage would lose a change that the person can see on the screen.
 
 ## Sync vs async
 

@@ -21,7 +21,7 @@ persistStore(store, {
 });
 ```
 
-Each change starts the time again, also one of a field that you [leave out](/guides/save-a-part). Opening your app alone doesn't. Persist looks at the time when it loads, and removes the entry if it is older. Nothing happens to it while nobody opens your app.
+Each change starts the time again. For a field that you [leave out](/guides/save-a-part), that happens once a hundredth of the time has passed, here after 1.7 hours. Opening your app alone doesn't start it again. Persist looks at the time when it loads, and removes the entry if it is older. Nothing happens to it while nobody opens your app.
 
 ## Start over for everyone
 

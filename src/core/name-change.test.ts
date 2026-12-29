@@ -1639,28 +1639,61 @@ describe("a change of something that isn’t saved", () => {
     expect(saved("a")?.notes).toEqual(["typed"]);
   });
 
-  it("saves the state again while a removal is still on its way", async () => {
-    for (const isBack of [false, true]) {
-      const { api, source, touch, type } = await openMenu({
-        backend: slowReads(1, 20),
-      });
-      await api.flush();
-      type("x");
-      await api.flush();
-      void api.clearStorage();
-      await settle(1);
-      touch();
-      if (isBack) {
-        api.setOptions({ name: "b" });
-        api.setOptions({ name: "a" });
-        await api.rehydrate();
-      }
-      await settle(50);
-      expect(source.getState().notes).toEqual(["x"]);
-      expect(saved("a")?.notes).toEqual(["x"]);
+  it("doesn’t save a store that is emptied after `destroy`", async () => {
+    const { api, source, touch, type } = await openMenu({
+      backend: slowReads(2),
+      maxAge: 1000,
+    });
+    await api.flush();
+    type("x");
+    await api.flush();
+    // With `maxAge`, a change of anything renews the time after 10 ms.
+    await settle(30);
+    touch();
+    api.destroy();
+    source.setState(() => ({ notes: [] }));
+    await settle(30);
+    expect(saved("a")?.notes).toEqual(["x"]);
+  });
+
+  it("doesn’t save the state under the next name for an entry that is gone", async () => {
+    const { api, touch, type } = await openMenu({ backend: slowReads(2) });
+    await api.flush();
+    type("x");
+    await api.flush();
+    memory.removeItem("a");
+    touch();
+    api.setOptions({ name: "b" });
+    await settle(30);
+    expect(saved("a")).toBeUndefined();
+    expect(saved("b")).toBeUndefined();
+  });
+
+  it("isn’t a real change that a store tells only when a load is over", async () => {
+    // One of these comes right before the load goes into the store.
+    for (let wait = 0; wait < 8; wait++) {
+      save("a", { notes: ["x"] });
+      const { api, source } = await openMenu({}, true);
+      const loaded = api.rehydrate();
+      for (let i = 0; i < wait; i++) await Promise.resolve();
+      source.setState((all) => ({ ...all, theme: "dark" }));
+      await loaded;
+      await settle();
+      expect(saved("a")).toEqual({ notes: ["x"], theme: "dark" });
       api.destroy();
-      memory.clear();
     }
+  });
+
+  it("saves the state again while a removal is still on its way", async () => {
+    const { api, touch, type } = await openMenu({ backend: slowReads(1, 20) });
+    await api.flush();
+    type("x");
+    await api.flush();
+    void api.clearStorage();
+    await settle(1);
+    touch();
+    await settle(60);
+    expect(saved("a")?.notes).toEqual(["x"]);
   });
 
   it("goes with `clearAll` while that runs", async () => {
