@@ -302,7 +302,7 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
           : "The storage hasn’t answered yet.",
       };
     }
-    if (problem?.what === "outdated") {
+    if (store.isOutdated()) {
       return {
         state: "failed",
         short: "An old tab",
@@ -497,7 +497,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       if (mode !== "works") throw refusal(mode);
     };
     const pretended: PersistStorage<unknown> = {
-      raw: storage.raw,
+      // So that the core sees the same place behind it, also without a `raw`.
+      raw: storage.raw ?? storage,
       getItem(name) {
         if (mode === "blocked") {
           if (!wasLoaded) unloaded.add(store);

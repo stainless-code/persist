@@ -9,6 +9,7 @@ import type {
   StorageValue,
 } from "../../core/persist-core";
 import {
+  answerToLook,
   createStorage,
   jsonCodec,
   PersistDecodeRethrowError,
@@ -123,7 +124,13 @@ export function standardSchemaCodec<Output>(
     },
     decode: (raw) => {
       const envelope = JSON.parse(raw) as StorageValue<Output>;
-      return { ...envelope, state: validateSync(schema, envelope.state) };
+      try {
+        return { ...envelope, state: validateSync(schema, envelope.state) };
+      } catch (error) {
+        // A tab of an older app asks for it: see `answerToLook` in the core.
+        const { version } = envelope;
+        throw Object.assign(error as Error, { storedVersion: version });
+      }
     },
   };
 }
@@ -159,6 +166,8 @@ export function withStandardSchema<S>(
       // Wrong lane (async ~standard on sync wrap) is a programmer error — never
       // treat as corrupt / clearCorrupt (would delete valid keys).
       if (isAsyncValidateSyncLaneError(error)) throw error;
+      const answer = answerToLook(value.version);
+      if (answer !== undefined) return answer;
       if (options?.clearCorruptOnFailure) {
         // Best-effort cleanup; async removeItem must not leak unhandled rejection.
         try {
@@ -221,6 +230,8 @@ export function withStandardSchemaAsync<S>(
         const state = await validateAsync(schema, value.state);
         return { ...value, state };
       } catch {
+        const answer = answerToLook(value.version);
+        if (answer !== undefined) return answer;
         if (options?.clearCorruptOnFailure) {
           try {
             await storage.removeItem(name);

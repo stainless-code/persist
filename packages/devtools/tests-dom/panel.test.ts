@@ -577,6 +577,11 @@ it("says that this tab is older than what another one has saved", async () => {
     (node) => node.textContent === "Go back to saved",
   );
   expect((back as HTMLButtonElement).disabled).toBe(true);
+  press("Delete");
+  await see(() => expect(all(".toast")).toHaveLength(1));
+  expect(text(".row")).toEqual(["cartAn old tab"]);
+  all(".toast button")[0]!.click();
+  await settle();
   press("is full");
   source.setState(() => ({ a: 3 }));
   press("works");

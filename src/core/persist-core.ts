@@ -251,6 +251,8 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * that one. From then on, this tab saves nothing, so that it can't overwrite the newer
    * data, and the save status is `failed`. Ask people to reload the page.
    *
+   * A write that is already on its way to a slow storage can't be called back.
+   *
    * It is about a tab that was running already. An app that *starts* with newer data, as
    * after a rollback, goes through {@link migrate} and saves as always. Without this
    * callback, {@link onError} is told (phase `"write"`).
@@ -343,6 +345,8 @@ export interface InspectedStore {
   save: () => void;
   /** The last thing that went wrong, if nothing went well since. */
   problem?: InspectEvent;
+  /** Whether another tab has saved with a newer version. */
+  isOutdated: () => boolean;
   /** How often it was saved, to tell whether that happened since. */
   saves: number;
 }
@@ -680,7 +684,11 @@ export function createStorage<S, TRaw = string>(
     } catch (error) {
       // Wrong-lane / programmer decode errors must surface — not clearCorrupt.
       if (error instanceof PersistDecodeRethrowError) throw error;
-      if (options?.clearCorruptOnFailure && !isOnlyLooking()) {
+      const answer = answerToLook(
+        (error as { storedVersion?: unknown } | null)?.storedVersion,
+      );
+      if (answer !== undefined) return answer;
+      if (options?.clearCorruptOnFailure) {
         // Best-effort cleanup; an async backend's rejected removeItem must not
         // become an unhandled rejection outside every containment path.
         try {
@@ -776,7 +784,7 @@ const inspectWorld = () =>
   globalThis as { [key: symbol]: InspectHub | undefined };
 
 /** Whether the devtools are reading, and not the app. See {@link inspect}. */
-function isOnlyLooking(): boolean {
+function areDevtoolsLooking(): boolean {
   try {
     if (process.env.NODE_ENV === "development") {
       return Boolean(inspectWorld()[INSPECT_KEY()]?.looking);
@@ -785,6 +793,57 @@ function isOnlyLooking(): boolean {
     // A page without a bundler has no `process`. It has no devtools either.
   }
   return false;
+}
+
+/** How many looks for newer data are on their way. */
+let looks = 0;
+
+/**
+ * For a storage that can't read an entry: what to answer when somebody only looks.
+ * `undefined` means that the app loads, so the entry may be cleaned up. A look must not
+ * delete, but it wants the version: a newer app may have saved in another shape.
+ * @internal
+ */
+export function answerToLook(
+  version?: unknown,
+): StorageValue<never> | null | undefined {
+  if (looks > 0 && typeof version === "number") {
+    return { state: undefined as never, version };
+  }
+  return looks > 0 || areDevtoolsLooking() ? null : undefined;
+}
+
+type Hear = (event: Event) => void;
+
+/** On its own, so that nothing in its scope keeps `hear`. */
+function weakListener(
+  target: Pick<EventTarget, "removeEventListener">,
+  type: string,
+  ref: { deref: () => Hear | undefined },
+): Hear {
+  return function listener(event) {
+    const hear = ref.deref();
+    if (hear) hear(event);
+    else target.removeEventListener?.(type, listener);
+  };
+}
+
+/**
+ * Listen without keeping the store: one that nobody destroys can still go away. So the
+ * store has to keep what is returned, with `hear` in it.
+ */
+function listenWeakly(
+  target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
+  type: string,
+  hear: Hear,
+): { hear: Hear; stop: () => void } | undefined {
+  if (typeof target?.addEventListener !== "function") return undefined;
+  const listener =
+    typeof WeakRef === "undefined"
+      ? hear
+      : weakListener(target, type, new WeakRef(hear));
+  target.addEventListener(type, listener);
+  return { hear, stop: () => target.removeEventListener?.(type, listener) };
 }
 
 interface Inspection {
@@ -869,7 +928,7 @@ function joinInspectHub(store: InspectedStore): Inspection {
 function inspect(
   source: PersistableSource<any>,
   api: PersistApi<any, any>,
-  rest?: Pick<InspectedStore, "getStorage" | "save">,
+  rest?: Pick<InspectedStore, "getStorage" | "isOutdated" | "save">,
 ): Inspection | undefined {
   try {
     if (
@@ -881,6 +940,7 @@ function inspect(
         api,
         initial: copyPlain(source.getState()),
         getStorage: () => undefined,
+        isOutdated: () => false,
         save() {},
         saves: 0,
         ...rest,
@@ -994,6 +1054,12 @@ export function persistSource<TState, TPersistedState = TState>(
   /** What was there at the start. An app may start with newer data, and keep saving. */
   let acceptedVersion = -Infinity;
   let isOutdated = false;
+  /** Another tab has saved, and nobody has looked at it yet. */
+  let mayBeNewer = false;
+  let lookOnItsWay: Promise<void> | undefined;
+  /** A change that waits for the answer of a look. */
+  let writeAfterLook = false;
+  let lastLook = -Infinity;
   // True while persist-core is driving `source.setState` itself (the hydrate
   // merge) so the subscribe gate can distinguish that notification from a user
   // `setState` during the hydrate window (see `writeAfterLoad`).
@@ -1140,12 +1206,12 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** Contract on the `onOutdated` option JSDoc. */
   const becomeOutdated = () => {
+    setSaveStatus("failed");
     if (isOutdated) return;
     isOutdated = true;
     cancelPendingWrite();
     writeGeneration++;
     latestWrite = writeOnItsWay = undefined;
-    setSaveStatus("failed");
     const error = new Error(
       `[persistStore] '${options.name}' was saved by a newer version of the app. This tab saves nothing until it is reloaded.`,
     );
@@ -1161,15 +1227,65 @@ export function persistSource<TState, TPersistedState = TState>(
     inspection?.tell("outdated", error);
   };
 
-  const lookForNewer = async () => {
-    const { name } = options;
-    if (!hasLoaded || !hasHydratedFlag || isOutdated) return;
+  /** What is saved, for a look: see {@link answerToLook}. */
+  const peek = () => {
+    looks++;
+    let isLater = false;
     try {
-      const stored = await storage!.getItem(name);
-      if (name === options.name && isNewer(stored)) becomeOutdated();
+      const stored = storage!.getItem(options.name);
+      if (!(stored instanceof Promise)) return stored;
+      isLater = true;
+      return stored.finally(() => looks--);
+    } finally {
+      if (!isLater) looks--;
+    }
+  };
+
+  const lookForNewer = () => {
+    mayBeNewer = true;
+    // Before the first load is done, there is nothing to compare with. It looks itself.
+    if (isOutdated || !hasLoaded || !hasHydratedFlag) return;
+    mayBeNewer = false;
+    lastLook = Date.now();
+    const { name } = options;
+    const version = hydrationVersion;
+    const judge = (stored: StorageValue<TPersistedState> | null) => {
+      // Not after `destroy`, another load, or a change of the name.
+      if (version !== hydrationVersion || name !== options.name) return;
+      if (isNewer(stored)) becomeOutdated();
+    };
+    let found: ReturnType<typeof peek>;
+    try {
+      found = peek();
     } catch {
       // Only a look. The next load or write reports what is wrong with the storage.
+      return;
     }
+    if (!(found instanceof Promise)) {
+      judge(found);
+      return;
+    }
+    const look: Promise<void> = found
+      .then(judge, () => {})
+      .then(() => {
+        if (lookOnItsWay !== look) return;
+        lookOnItsWay = undefined;
+        if (!writeAfterLook) return;
+        writeAfterLook = false;
+        writeChecked();
+      });
+    lookOnItsWay = look;
+  };
+
+  /** Write, unless another tab was faster with something newer. */
+  const writeChecked = () => {
+    if (mayBeNewer) lookForNewer();
+    if (lookOnItsWay && !isOutdated) {
+      writeAfterLook = true;
+      setSaveStatus("saving");
+      return;
+    }
+    writeSafe();
   };
 
   // Contain write throws/rejections: a sync `setItem` quota throw or an async
@@ -1186,7 +1302,13 @@ export function persistSource<TState, TPersistedState = TState>(
       return false;
     }
     const current = (latestWrite = {});
+    const { name } = options;
     const end = (isSaved: boolean): boolean => {
+      if (isSaved && name === options.name) {
+        // It has our version now, so whatever is newer from here on is from another tab.
+        hasLoaded = true;
+        acceptedVersion = -Infinity;
+      }
       if (current === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
@@ -1240,12 +1362,12 @@ export function persistSource<TState, TPersistedState = TState>(
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
     if (options.throttleMs === undefined || isOutdated) {
-      writeSafe();
+      writeChecked();
       return;
     }
     if (options.skipPersist?.(getPersistedSlice())) {
       cancelPendingWrite();
-      writeSafe(); // takes writeToStorage's removeItem branch
+      writeChecked(); // takes writeToStorage's removeItem branch
       return;
     }
     // Every coalesced setState supersedes older in-flight work NOW, not at
@@ -1264,7 +1386,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // not when it was scheduled). The pending state is safely dropped:
       // hydrate is about to overwrite in-memory state anyway.
       if (!hasHydratedFlag) return;
-      writeSafe();
+      writeChecked();
     }, options.throttleMs);
   };
 
@@ -1332,31 +1454,33 @@ export function persistSource<TState, TPersistedState = TState>(
   }
 
   // Another tab may have saved with a newer version of the app. `localStorage` tells the
-  // other tabs. For the rest, look when someone comes back to this one: people use one
-  // tab at a time, so that is before they change something here.
-  const stopLooking: (() => void)[] = [];
-  const lookOn = (
-    target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
-    type: string,
-    listener: (event: Event) => void,
-  ) => {
-    if (typeof target.addEventListener !== "function") return;
-    target.addEventListener(type, listener);
-    stopLooking.push(() => target.removeEventListener(type, listener));
+  // other tabs, and a hidden one looks at it before it writes. For the other storages,
+  // look when someone comes back: people use one tab at a time.
+  const isHidden = () =>
+    typeof document !== "undefined" && document?.visibilityState === "hidden";
+  const hearStorage = (event: Event) => {
+    if ((event as StorageEvent).key !== options.name) return;
+    mayBeNewer = true;
+    if (!isHidden()) lookForNewer();
   };
-  if (typeof window !== "undefined") {
-    if (!options.crossTab) {
-      lookOn(window, "storage", (event) => {
-        if ((event as StorageEvent).key === options.name) void lookForNewer();
-      });
-    }
-    lookOn(window, "focus", () => void lookForNewer());
-  }
-  if (typeof document !== "undefined") {
-    lookOn(document, "visibilitychange", () => {
-      if (document.visibilityState === "visible") void lookForNewer();
-    });
-  }
+  const comeBack = () => {
+    // A tab that is shown again gets the focus too. Once is enough for both.
+    const isTwice = Date.now() - lastLook < 100 && !mayBeNewer;
+    if (!isHidden() && !isTwice) lookForNewer();
+  };
+  const listening = [
+    ...(typeof window === "undefined"
+      ? []
+      : [
+          options.crossTab
+            ? undefined
+            : listenWeakly(window, "storage", hearStorage),
+          listenWeakly(window, "focus", comeBack),
+        ]),
+    typeof document === "undefined"
+      ? undefined
+      : listenWeakly(document, "visibilitychange", comeBack),
+  ];
 
   // Expiry runs BEFORE version/migrate — expired data is never migrated.
   // Both maxAge and buster misses collapse to "no stored state", so hydrate
@@ -1416,7 +1540,9 @@ export function persistSource<TState, TPersistedState = TState>(
     stored: StorageValue<TPersistedState> | null | undefined,
   ): { expired: boolean; live: StorageValue<TPersistedState> | null } => {
     const expired = stored != null && isStoredExpired(stored);
-    return { expired, live: stored != null && !expired ? stored : null };
+    // Without a state, it is the answer to a look that was on its way at the same time.
+    const isUsable = stored != null && stored.state !== undefined && !expired;
+    return { expired, live: isUsable ? stored : null };
   };
 
   // Merge step: land the resolved state into the source via the configured
@@ -1475,7 +1601,9 @@ export function persistSource<TState, TPersistedState = TState>(
     // flush must not race the storage read), but REMEMBER it: the state it
     // captured is still current post-merge, and a rehydrate that finds nothing
     // usable would silently strand it until the next setState.
-    if (throttleTimer !== undefined) writeAfterLoad = true;
+    if (throttleTimer !== undefined || writeAfterLook) writeAfterLoad = true;
+    writeAfterLook = false;
+    lookOnItsWay = undefined;
     cancelPendingWrite();
     // Supersede any in-flight retryWrite loop for the same reason: its
     // captured pre-hydration state must not commit AFTER this hydrate merges
@@ -1498,16 +1626,21 @@ export function persistSource<TState, TPersistedState = TState>(
     try {
       postRehydrationCallback = beginHydration();
 
-      const stored = await storage!.getItem(options.name);
+      const { name } = options;
+      mayBeNewer = false;
+      // A tab that has loaded before looks first: `maxAge`, `buster` and the clean-up of
+      // a codec would delete the newer data.
+      const seen = hasLoaded ? await peek() : undefined;
       if (currentVersion !== hydrationVersion) return;
-
-      // Before anything touches it: `maxAge` and `buster` would delete the newer data.
-      if (hasLoaded && isNewer(stored)) {
+      if (isNewer(seen)) {
         becomeOutdated();
         settleHydration(postRehydrationCallback);
         return;
       }
-      if (!hasLoaded) {
+      const stored =
+        seen?.state !== undefined ? seen : await storage!.getItem(name);
+      if (currentVersion !== hydrationVersion) return;
+      if (!hasLoaded && name === options.name) {
         hasLoaded = true;
         acceptedVersion = stored?.version ?? -Infinity;
       }
@@ -1525,6 +1658,18 @@ export function persistSource<TState, TPersistedState = TState>(
       errorPhase = "hydrate";
 
       if (currentVersion !== hydrationVersion) return;
+
+      // `migrate` may take its time, and the result is written back.
+      if (mayBeNewer && hasLoaded) {
+        mayBeNewer = false;
+        const again = await peek();
+        if (currentVersion !== hydrationVersion) return;
+        if (isNewer(again)) {
+          becomeOutdated();
+          settleHydration(postRehydrationCallback);
+          return;
+        }
+      }
 
       applyResolvedState(resolved.state);
 
@@ -1576,8 +1721,14 @@ export function persistSource<TState, TPersistedState = TState>(
     setOptions(newOptions) {
       // Skip explicit `undefined` entries so `{ merge: undefined }` can't
       // clobber the default — only real values win.
-      if (newOptions.name !== undefined && newOptions.name !== options.name) {
-        hasLoaded = isOutdated = false;
+      const next = newOptions.storage;
+      const isOther = (key: "name" | "version") =>
+        newOptions[key] !== undefined && newOptions[key] !== options[key];
+      // The devtools put a storage of their own in front of the same `raw`.
+      const isOtherPlace =
+        next !== undefined && (next.raw ?? next) !== (storage?.raw ?? storage);
+      if (isOther("name") || isOther("version") || isOtherPlace) {
+        hasLoaded = isOutdated = mayBeNewer = false;
         acceptedVersion = -Infinity;
       }
       options = mergeDefined(options, newOptions);
@@ -1593,7 +1744,11 @@ export function persistSource<TState, TPersistedState = TState>(
         }
         if (throttleTimer !== undefined) {
           cancelPendingWrite();
-          writeSafe();
+          writeChecked();
+        }
+        if (writeAfterLook) {
+          await lookOnItsWay;
+          continue;
         }
         if (saveStatus !== "saving" || !writeOnItsWay)
           return hasHydratedFlag && saveStatus === "saved";
@@ -1610,6 +1765,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
+      writeAfterLook = false;
       writeGeneration++;
       latestWrite = undefined;
       writeOnItsWay = undefined;
@@ -1637,7 +1793,7 @@ export function persistSource<TState, TPersistedState = TState>(
       inspection?.leave();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
-      for (const stop of stopLooking) stop();
+      for (const listener of listening) listener?.stop();
       if (crossTabListener && crossTabTarget) {
         crossTabTarget.removeEventListener("storage", crossTabListener);
       }
@@ -1646,6 +1802,10 @@ export function persistSource<TState, TPersistedState = TState>(
       // not enter the retryWrite loop — the generation bump below would
       // abandon it silently and a teardown-flush failure would never reach
       // `onError`; the direct attempt reports it.
+      if (writeAfterLook) {
+        writeAfterLook = false;
+        writeSafe();
+      }
       writePendingAtTeardown();
       // Cancel any in-flight hydrate via the existing race guard — otherwise a
       // pending async getItem/migrate would still setState, flip the flag, and
@@ -1660,6 +1820,7 @@ export function persistSource<TState, TPersistedState = TState>(
 
   inspection = inspect(source, api, {
     getStorage: () => storage,
+    isOutdated: () => isOutdated,
     save() {
       if (hasHydratedFlag) writeSafe();
     },

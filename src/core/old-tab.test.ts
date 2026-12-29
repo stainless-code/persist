@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
+import {
+  createStandardSchemaStorage,
+  createStandardSchemaStorageAsync,
+  standardSchemaCodec,
+} from "../adapters/codecs/standard-schema";
+import type { StandardSchemaV1 } from "../adapters/codecs/standard-schema";
 import { MemoryStorage } from "../testing/memory-storage";
 import { createMockSource } from "../testing/mock-source";
 import { waitForHydration } from "../testing/wait-for-hydration";
@@ -12,6 +18,7 @@ import {
 import type {
   CrossTabStorageEvent,
   PersistOptions,
+  PersistStorage,
   StateStorage,
 } from "./persist-core";
 
@@ -31,7 +38,7 @@ class Page extends EventTarget {
   }
 }
 
-const world = globalThis as { window?: unknown };
+const world = globalThis as { window?: unknown; document?: unknown };
 const before = world.window;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
@@ -77,6 +84,7 @@ describe("a tab that is older than what is saved", () => {
   });
   afterEach(() => {
     world.window = before;
+    delete world.document;
   });
 
   it("stops saving, and says so once", async () => {
@@ -239,5 +247,205 @@ describe("a tab that is older than what is saved", () => {
     expect(listening).toBeGreaterThan(0);
     api.destroy();
     expect(listening).toBe(0);
+  });
+
+  const slow = (time: number): StateStorage => ({
+    getItem: async (name) => {
+      const value = memory.getItem(name);
+      await new Promise((resolve) => setTimeout(resolve, time));
+      return value;
+    },
+    setItem: async (name, value) => memory.setItem(name, value),
+    removeItem: async (name) => memory.removeItem(name),
+  });
+  const wait = (time: number) =>
+    new Promise((resolve) => setTimeout(resolve, time));
+
+  /** A schema of version 1: it knows nothing of the shape that version 2 saves. */
+  const schema: StandardSchemaV1<unknown, Notes> = {
+    "~standard": {
+      version: 1,
+      vendor: "test",
+      validate: (value) =>
+        Array.isArray((value as Partial<Notes>)?.notes)
+          ? { value: value as Notes }
+          : { issues: [{ message: "no notes" }] },
+    },
+  };
+  const clean = { clearCorruptOnFailure: true };
+  const readers: Record<string, () => PersistStorage<Notes> | undefined> = {
+    "a codec with a schema": () =>
+      createStorage(() => memory, standardSchemaCodec(schema), clean),
+    "a storage with a schema": () =>
+      createStandardSchemaStorage(() => memory, schema, clean),
+    "an async storage with a schema": () =>
+      createStandardSchemaStorageAsync(() => memory, schema, clean),
+  };
+  for (const [reader, make] of Object.entries(readers)) {
+    for (const crossTab of [false, true]) {
+      it(`meets a shape it can’t read, with ${reader}${crossTab ? " and `crossTab`" : ""}`, async () => {
+        const { heard, source } = await open({
+          storage: make(),
+          crossTab,
+          onError: () => {},
+        });
+        source.setState(() => ({ notes: ["x"] }));
+        await settle();
+        saveNewer();
+        tell();
+        await settle();
+        expect(saved().state).toEqual({ pages: ["a", "b", "c"] });
+        expect(heard).toEqual(["outdated"]);
+        source.setState(() => ({ notes: ["y"] }));
+        await settle();
+        expect(saved().version).toBe(2);
+      });
+    }
+  }
+
+  it("never deletes what it can’t read at all while it looks", async () => {
+    const { source } = await open({
+      storage: createStorage<Notes>(() => memory, jsonCodec(), clean),
+    });
+    source.setState(() => ({ notes: ["x"] }));
+    memory.setItem("notes", "compressed");
+    tell();
+    page.look();
+    await settle();
+    expect(memory.getItem("notes")).toBe("compressed");
+  });
+
+  it("holds a change back while a slow storage still answers", async () => {
+    const { api, heard, source } = await open(
+      { skipHydration: true },
+      slow(20),
+    );
+    await api.rehydrate();
+    source.setState(() => ({ notes: ["x"] }));
+    await api.flush();
+    page.look();
+    source.setState(() => ({ notes: ["y"] }));
+    expect(api.getSaveStatus()).toBe("saving");
+    expect(await api.flush()).toBe(true);
+    expect(saved().state).toEqual({ notes: ["y"] });
+
+    await wait(110);
+    saveNewer();
+    page.look();
+    source.setState(() => ({ notes: ["z"] }));
+    expect(await api.flush()).toBe(false);
+    expect(saved().version).toBe(2);
+    expect(heard).toEqual(["outdated"]);
+  });
+
+  it("looks before the next write, and not before, while nobody sees it", async () => {
+    const { heard, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    world.document = { visibilityState: "hidden" };
+    let reads = 0;
+    const { getItem } = memory;
+    memory.getItem = (name) => {
+      reads++;
+      return getItem.call(memory, name);
+    };
+    saveNewer();
+    page.hear({ key: "notes", newValue: "", storageArea: memory });
+    await settle();
+    expect(reads).toBe(0);
+    source.setState(() => ({ notes: ["y"] }));
+    memory.getItem = getItem;
+    expect(saved().version).toBe(2);
+    expect(heard).toEqual(["outdated"]);
+  });
+
+  it("hears of a newer tab while its own `migrate` still runs", async () => {
+    memory.setItem("notes", '{"state":{"notes":["x"]},"version":0}');
+    const { heard } = await open({
+      skipHydration: true,
+      migrate: async (state) => {
+        saveNewer();
+        tell();
+        await wait(20);
+        return state as Notes;
+      },
+    }).then(async (tab) => {
+      await tab.api.rehydrate();
+      return tab;
+    });
+    expect(saved().version).toBe(2);
+    expect(heard).toEqual(["outdated"]);
+  });
+
+  it("starts anew with another storage, and says nothing after `destroy`", async () => {
+    const { api, heard, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    const other = new MemoryStorage();
+    other.setItem("notes", '{"state":{"notes":["bob"]},"version":2}');
+    api.setOptions({
+      storage: createStorage<Notes>(() => other, jsonCodec()),
+      migrate: (state) => state as Notes,
+    });
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["bob"] });
+    expect(heard).toEqual([]);
+
+    const late = await open({ skipHydration: true }, slow(20));
+    await late.api.rehydrate();
+    late.source.setState(() => ({ notes: ["y"] }));
+    await late.api.flush();
+    saveNewer();
+    page.look();
+    late.api.destroy();
+    await wait(40);
+    expect(late.heard).toEqual([]);
+  });
+
+  it("meets a newer version again after it has saved over one", async () => {
+    saveNewer();
+    const { heard, source } = await open({
+      migrate: (state) => state as Notes,
+    });
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    tell();
+    await settle();
+    expect(heard).toEqual(["outdated"]);
+    expect(saved().version).toBe(2);
+  });
+
+  it("doesn’t keep a store that nobody holds, and keeps one that is held", async () => {
+    const refs: WeakRef<object>[] = [];
+    for (let index = 0; index < 100; index++) {
+      const { source } = await open({ name: `page:${index}` });
+      refs.push(new WeakRef(source));
+    }
+    const { heard, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    for (let round = 0; round < 3; round++) {
+      await wait(10);
+      Bun.gc(true);
+    }
+    expect(refs.filter((ref) => ref.deref()).length).toBeLessThan(50);
+    saveNewer();
+    tell();
+    expect(heard).toEqual(["outdated"]);
+    expect(source.getState()).toEqual({ notes: ["x"] });
+  });
+
+  it("takes a world with only half of a browser in it", () => {
+    for (const half of [null, {}, { addEventListener() {} }]) {
+      world.window = half;
+      world.document = half;
+      const { api } = (() => {
+        const source = createMockSource<Notes>({ notes: [] });
+        return {
+          api: persistSource(source, {
+            name: "half",
+            storage: createStorage<Notes>(() => memory, jsonCodec()),
+          }),
+        };
+      })();
+      expect(() => api.destroy()).not.toThrow();
+    }
   });
 });
