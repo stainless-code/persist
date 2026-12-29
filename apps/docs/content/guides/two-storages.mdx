@@ -108,21 +108,21 @@ if (!hasSettings || !hasBooks) return <p>Loading…</p>;
 
 [The other frameworks](/frameworks) do the same with their own function.
 
-## Each change writes both parts
+## Each part is saved by itself
 
-Persist hears that the store has changed, not which field. So a new theme writes the books again too, and a part that finishes loading writes the other one. You should know what follows from that:
+A new theme writes only the settings, and a new book only the books. That needs Persist 0.7.2 or newer. Before, each change wrote both parts.
 
-- **A big part costs time with every change.** Give it [`throttleMs`](/guides/save-less-often), and it is written at most that often.
-- **[`maxAge`](/guides/old-data) starts again for both parts,** with each change and with each visit.
-- **If you raise `version` in one part, add [`migrate`](/guides/change-the-shape).** Without it, the old data isn't loaded, and the other part can cause a write that replaces it with your defaults.
+- **A part with `maxAge`** starts [its time](/guides/old-data) again with a change in the other part, too. Both belong to one store.
+- **If you raise `version` in one part, add [`migrate`](/guides/change-the-shape).** Without it, the old data isn't loaded. It stays in the storage until something in this part changes, and then your new state replaces it.
+- **A big part** is compared when the store changes. If you notice that, give it [`throttleMs`](/guides/save-less-often).
 
 ## Several tabs
 
-With the filter in sessionStorage, set [`crossTab`](/guides/several-tabs) for the settings. The other tabs load the new theme, and each one keeps its own filter.
+Set [`crossTab`](/guides/several-tabs) for each part that the tabs share. With the filter in sessionStorage, that is only the settings: the other tabs load the new theme, and each one keeps its own filter.
 
-**If tabs share both parts, leave `crossTab` off for both.** That is the case with the books in IndexedDB, or with two parts in localStorage. A tab that loads the new settings also writes the books it knows, and a book that you just added in the first tab is lost.
+The books are in IndexedDB, which doesn't tell other tabs about a change. [A few lines](/guides/several-tabs#indexeddb) do. Then a book that you add in one tab is in the other one too, and a new theme leaves the books alone.
 
-Without `crossTab`, the last change still wins for both parts: a new theme in an old tab also writes the old books. If people use your app in several tabs, make it two stores instead. Then each one can follow the other tabs by itself.
+Without `crossTab`, a tab that has been open for a while saves the books it knows when you add one there. The last change wins, as with any store.
 
 ## Clear it
 
