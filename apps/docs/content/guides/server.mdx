@@ -9,11 +9,14 @@ search:
   boost: 2
   keywords: ["cookie", "ssr", "server", "next.js", "flash", "fouc", "dark mode", "hydration mismatch"]
 related:
+  - /guides/theme-without-flash
   - /storage/your-own
   - /frameworks/react
 ---
 
 A server can't see localStorage. So it draws your default theme, and the page changes color when the browser takes over. A cookie travels with each request, so the server knows the theme from the start.
+
+Is your page built in advance, without a server? Then [a small script in the head](/guides/theme-without-flash) does it.
 
 Your framework already reads and sends cookies. Persist only needs to be handed the function.
 

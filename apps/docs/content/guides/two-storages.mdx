@@ -1,0 +1,131 @@
+---
+title: Save one store in two storages
+seo:
+  title: One store in localStorage and IndexedDB
+description: Keep the settings for good and a filter only for this tab, or put a big list into IndexedDB. The store stays one, and is saved in two parts.
+sidebar:
+  label: Two storages
+search:
+  boost: 1
+  keywords: ["two storages", "multiple storages", "split", "partialize", "localStorage and sessionStorage", "localStorage and IndexedDB", "slices"]
+related:
+  - /guides/save-a-part
+  - /storage
+---
+
+Your store holds the settings of your app and the filter of a list. The settings should stay for good. The filter should be gone when the tab is closed.
+
+Call `persistStore` twice with the same store, and give each call its own part:
+
+```ts ts2js
+// app-store.ts
+import { create } from "zustand";
+import { createJSONStorage, createSessionStorage } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+type AppState = { theme: "light" | "dark"; filter: string };
+export const useApp = create<AppState>(() => ({ theme: "light", filter: "" }));
+
+export const settings = persistStore(useApp, {
+  name: "app:settings",
+  storage: createJSONStorage(() => localStorage),
+  partialize: (state) => ({ theme: state.theme }),
+});
+export const filter = persistStore(useApp, {
+  name: "app:filter",
+  storage: createSessionStorage(),
+  partialize: (state) => ({ filter: state.filter }),
+});
+```
+
+After a reload, both parts are back before the first paint. Each one brings only its own fields, so it doesn't reset the other.
+
+- **Give each part a `name` of its own.**
+- **Put each field into one part only.** If it is in both, the part that loads last wins.
+- **With `persistAtom`, add a `merge`.** An atom is replaced as a whole, so the second part would delete the first, in the storage too:
+
+```ts
+merge: (saved, current) => ({ ...current, ...(saved as Partial<AppState>) }),
+```
+
+## A big list in IndexedDB
+
+The settings stay in localStorage, and the list goes where there is more room:
+
+```ts ts2js
+// library.ts
+import { create } from "zustand";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+type Library = { theme: "light" | "dark"; books: string[] };
+
+export const useLibrary = create<Library>(() => ({ theme: "light", books: [] }));
+
+const settings = persistStore(useLibrary, {
+  name: "library:settings",
+  storage: createJSONStorage(() => localStorage),
+  partialize: ({ theme }) => ({ theme }),
+});
+
+const books = persistStore(useLibrary, {
+  name: "library:books",
+  storage: createIdbStorage(),
+  partialize: (state) => ({ books: state.books }),
+});
+
+export const settingsReady = toHydrationSignal(settings);
+export const booksReady = toHydrationSignal(books);
+```
+
+The settings are there before the first paint, and the books come in later. If someone changes a setting in between, the books don't undo it.
+
+## Know when both are in
+
+Each part has a signal of its own. Wait only for the books where you show books:
+
+```tsx
+// Books.tsx
+import { useHydrated } from "{{pkg}}/frameworks/react";
+import { booksReady, useLibrary } from "./library";
+
+export function Books() {
+  const { hydrated } = useHydrated(booksReady);
+  const books = useLibrary((library) => library.books);
+  if (!hydrated) return <p>Loading…</p>;
+  return <p>{books.length} books</p>;
+}
+```
+
+If something needs both, ask both:
+
+```tsx
+const { hydrated: hasSettings } = useHydrated(settingsReady);
+const { hydrated: hasBooks } = useHydrated(booksReady);
+if (!hasSettings || !hasBooks) return <p>Loading…</p>;
+```
+
+[The other frameworks](/frameworks) do the same with their own function.
+
+## Each change writes both parts
+
+Persist hears that the store has changed, not which field. So a new theme writes the books again too, and a part that finishes loading writes the other one. You should know what follows from that:
+
+- **A big part costs time with every change.** Give it [`throttleMs`](/guides/save-less-often), and it is written at most that often.
+- **[`maxAge`](/guides/old-data) starts again for both parts,** with each change and with each visit.
+- **If you raise `version` in one part, add [`migrate`](/guides/change-the-shape).** Without it, the old data isn't loaded, and the other part can cause a write that replaces it with your defaults.
+
+## Several tabs
+
+With the filter in sessionStorage, set [`crossTab`](/guides/several-tabs) for the settings. The other tabs load the new theme, and each one keeps its own filter.
+
+**If tabs share both parts, leave `crossTab` off for both.** That is the case with the books in IndexedDB, or with two parts in localStorage. A tab that loads the new settings also writes the books it knows, and a book that you just added in the first tab is lost.
+
+Without `crossTab`, the last change still wins for both parts: a new theme in an old tab also writes the old books. If people use your app in several tabs, make it two stores instead. Then each one can follow the other tabs by itself.
+
+## Clear it
+
+`settings.clearStorage()` removes only the settings from the storage. The state is still in memory, so the next change of any field writes them again.
+
+To remove both, put them into [one registry](/guides/several-users#clear-everything-at-logout) and call `clearAll`.
