@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import {
   autorun,
@@ -363,34 +363,50 @@ it("stops watching when it is destroyed", async () => {
 });
 
 /** What an app does with it: attach once a user is there, clear when nobody is. */
-describe("in an `autorun`", () => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
-
-  for (const call of ["persistObservable", "clearStorage"] as const) {
-    it(`\`${call}\` doesn’t make it run again with each change`, async () => {
-      const memory = new MemoryStorage();
-      const store = observable({ count: 0 });
-      const options = { name: "app", storage: createJSONStorage(() => memory) };
-      const saved =
-        call === "clearStorage" && persistObservable(store, options);
-      await settle();
-      let runs = 0;
-      const stop = autorun(() => {
-        if (++runs > 9) return; // Or it would never end.
-        if (saved) void saved.clearStorage();
-        else persistObservable(store, options);
-      });
-      await settle();
-      for (let i = 0; i < 3; i++) {
-        runInAction(() => store.count++);
-        await settle();
-      }
-      expect(runs).toBe(1);
-      expect(memory.getItem("app")).toContain('"count":3');
-      stop();
+describe.each(["production", "development"])(
+  "in an `autorun`, in %s",
+  (mode) => {
+    const world = globalThis as { document?: unknown };
+    const { NODE_ENV } = process.env;
+    beforeEach(() => {
+      process.env.NODE_ENV = mode;
+      world.document = {};
     });
-  }
-});
+    afterEach(() => {
+      process.env.NODE_ENV = NODE_ENV;
+      delete world.document;
+    });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    for (const call of ["persistObservable", "clearStorage"] as const) {
+      it(`\`${call}\` doesn’t make it run again with each change`, async () => {
+        const memory = new MemoryStorage();
+        const store = observable({ count: 0 });
+        const options = {
+          name: "app",
+          storage: createJSONStorage(() => memory),
+        };
+        const saved =
+          call === "clearStorage" && persistObservable(store, options);
+        await settle();
+        let runs = 0;
+        const stop = autorun(() => {
+          if (++runs > 9) return; // Or it would never end.
+          if (saved) void saved.clearStorage();
+          else persistObservable(store, options);
+        });
+        await settle();
+        for (let i = 0; i < 3; i++) {
+          runInAction(() => store.count++);
+          await settle();
+        }
+        expect(runs).toBe(1);
+        expect(memory.getItem("app")).toContain('"count":3');
+        stop();
+      });
+    }
+  },
+);
 
 describe("mobx dependency isolation", () => {
   itImportsOnlyFromCore(new URL("./mobx.ts", import.meta.url));

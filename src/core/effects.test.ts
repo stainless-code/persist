@@ -116,11 +116,16 @@ for (const [library, create] of Object.entries(libraries)) {
         return { memory, options, ...create() };
       };
 
-      // In development, the devtools read the start of each store that is attached.
-      const isAttaching = (name: string) =>
-        name.startsWith("attach") && mode === "development";
+      it("attaches once without a storage", async () => {
+        const { source, run, add } = setUp();
+        const runs = await countRuns({ source, run, add }, () => {
+          const storage = undefined;
+          persistSource(source, { name: "app", storage, onError() {} });
+        });
+        expect(runs).toBe(1);
+      });
 
-      it.skipIf(isAttaching("attach"))("attaches once", async () => {
+      it("attaches once", async () => {
         const { memory, options, ...rest } = setUp();
         const runs = await countRuns(rest, () => {
           persistSource(rest.source, options);
@@ -130,7 +135,7 @@ for (const [library, create] of Object.entries(libraries)) {
       });
 
       for (const [name, call] of Object.entries(calls)) {
-        it.skipIf(isAttaching(name))(`calls \`${name}\` once`, async () => {
+        it(`calls \`${name}\` once`, async () => {
           const { memory, options, ...rest } = setUp();
           const api = persistSource(rest.source, options);
           await settle();

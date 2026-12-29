@@ -361,8 +361,11 @@ type PersistListener<S> = (state: S) => void;
 export interface InspectedStore {
   source: PersistableSource<any>;
   api: PersistApi<any, any>;
-  /** The state before anything was loaded. */
-  initial: unknown;
+  /**
+   * The state before anything was loaded. `undefined` when nobody can say, because it
+   * changed in the same moment as the store was attached.
+   */
+  initial?: unknown;
   /** The storage in use, or `undefined` when the browser has none. */
   getStorage: () => PersistStorage<any> | undefined;
   /** Write the state of now, also when the last write failed. */
@@ -919,6 +922,8 @@ function listenWeakly(
 
 interface Inspection {
   tell: (what: string, error?: unknown) => void;
+  /** Something was told before the start was sure. */
+  forgetStart: () => void;
   leave: () => void;
 }
 
@@ -1013,6 +1018,16 @@ function listAll(value: unknown, old: unknown[] = []): unknown[] {
 }
 
 function joinInspectHub(store: InspectedStore): Inspection {
+  // Later, and in two steps, for the same reasons as `knowStart`.
+  let isSure = true;
+  let start: unknown;
+  void Promise.resolve()
+    .then(() => void (start = copyPlain(store.source.getState())))
+    .then(() => {
+      if (isSure) store.initial = start;
+    })
+    .catch(() => {});
+
   const hub = (inspectWorld()[INSPECT_KEY()] ??= {
     stores: new Set(),
     log: [],
@@ -1040,6 +1055,9 @@ function joinInspectHub(store: InspectedStore): Inspection {
       if (what === "saved") store.saves++;
       changed();
     },
+    forgetStart() {
+      isSure = false;
+    },
     leave() {
       hub.stores.delete(entry);
       changed();
@@ -1064,7 +1082,6 @@ function inspect(
       return joinInspectHub({
         source,
         api,
-        initial: copyPlain(source.getState()),
         getStorage: () => undefined,
         isOutdated: () => false,
         save() {},
@@ -1676,7 +1693,10 @@ export function persistSource<TState, TPersistedState = TState>(
         : starting)
     )
       return;
-    if (starting) known = starting = undefined;
+    if (starting) {
+      known = starting = undefined;
+      inspection?.forgetStart();
+    }
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.

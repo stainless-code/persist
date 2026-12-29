@@ -253,7 +253,10 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     return undefined;
   };
 
-  /** The state after a reload: what is saved, merged into the state of the start. */
+  /**
+   * The state after a reload: what is saved, merged into the state of the start. If nobody
+   * knows that one, into the state of now, so that only what is saved counts.
+   */
   const afterReload = (
     store: InspectedStore,
     saved: StorageValue<unknown> | undefined,
@@ -265,7 +268,9 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     }
     // Copies: `merge` is a function of the app, and may change what it gets.
     const merged = attempt(() => ({
-      state: merge ? merge(copyOf(saved.state), start) : saved.state,
+      state: merge
+        ? merge(copyOf(saved.state), start ?? copyOf(store.source.getState()))
+        : saved.state,
     }));
     return merged ? merged.state : copyOf(store.initial);
   };

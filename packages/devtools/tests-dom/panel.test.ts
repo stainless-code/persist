@@ -133,6 +133,29 @@ it("deletes, and brings back", async () => {
   expect(localStorage.getItem("cart")).toBe(before);
 });
 
+it("knows what comes back when the start isn’t known", async () => {
+  const { source } = save(
+    { count: 1, isOpen: false },
+    {
+      name: "cart",
+      partialize: ({ count }) => ({ count }) as never,
+      // It needs a state to merge into.
+      merge: (saved, now) => ({
+        isOpen: now.isOpen,
+        ...(saved as { count: number }),
+      }),
+    },
+  );
+  // In the same moment, so nobody can say what was there before.
+  source.setState(() => ({ count: 2, isOpen: true }));
+  draw();
+  await see(() => expect(answer()).toBe("Yes."));
+  source.setState((all) => ({ ...all, isOpen: false }));
+  await settle(100);
+  expect(answer()).toBe("Yes.");
+  expect(text(".leaf.off")).toEqual([]);
+});
+
 it("tells what is wrong with what is saved", async () => {
   localStorage.setItem("broken", "{{{");
   localStorage.setItem("old", '{"state":{"a":2},"version":1}');
