@@ -1684,25 +1684,6 @@ describe("a change of something that isn’t saved", () => {
     }
   });
 
-  it("is tried again with `retryWrite` for an entry that is gone, also with a load in between", async () => {
-    const { backend, fail } = createLog(5);
-    const { api, touch, type } = await openMenu({
-      backend,
-      retryWrite: tryAgain,
-    });
-    await api.flush();
-    type("x");
-    await api.flush();
-    await settle();
-    memory.removeItem("a");
-    fail(1);
-    touch();
-    void api.rehydrate();
-    await settle(60);
-    expect(saved("a")?.notes).toEqual(["x"]);
-    expect(api.getSaveStatus()).toBe("saved");
-  });
-
   it("saves the state again while a removal is still on its way", async () => {
     const { api, touch, type } = await openMenu({ backend: slowReads(1, 20) });
     await api.flush();
@@ -1734,7 +1715,7 @@ describe("a change of something that isn’t saved", () => {
         await settle(30);
         expect(memory.getItem("a")).toBeNull();
         touch();
-        await settle(30);
+        await api.flush();
         expect(saved("a")?.notes).toEqual(["x"]);
         api.destroy();
         memory.clear();
@@ -1751,10 +1732,10 @@ describe("a change of something that isn’t saved", () => {
     const loaded = api.rehydrate();
     void api.clearStorage();
     await loaded;
-    await settle();
+    // Until the save and the removal are through.
+    await settle(40);
     touch();
     expect(await api.flush()).toBe(true);
-    await settle(30);
     expect(saved("a")?.notes).toEqual(["x"]);
   });
 

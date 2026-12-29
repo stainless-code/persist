@@ -1502,6 +1502,45 @@ describe("a look that takes its time", () => {
     expect(store.get().theme).toBe(parse(disk).state.theme);
   });
 
+  it("leaves an older entry alone that a load is about to bring", async () => {
+    const disk = createDisk();
+    const store = createSource();
+    const backend = disk.slow();
+    const api = await open(store, { storage: text(backend), maxAge: 1000 });
+    store.set({ theme: "dark" });
+    await api.flush();
+    await settle(20);
+    store.touch();
+    const old = { timestamp: Date.now() - 500 };
+    void backend.setItem("app", save({ theme: "red" }, old));
+    await api.rehydrate();
+    await settle(30);
+    expect(store.get().theme).toBe("red");
+    expect(parse(disk).state.theme).toBe("red");
+  });
+
+  it("never writes what the store is after `destroy`, when that was `undefined`", async () => {
+    const disk = createDisk();
+    const store = createSource({ theme: "dark" });
+    const api = persistSource(store.source, {
+      name: "app",
+      storage: createStorage<unknown>(() => disk.slow(), jsonCodec()),
+      partialize: ({ theme }: State): unknown => theme,
+      merge: (theme, now) => ({ ...now, theme }),
+      maxAge: 1000,
+    });
+    apis.push(api);
+    await settle(10);
+    store.set({ theme: undefined });
+    await api.flush();
+    await settle(20);
+    store.touch();
+    api.destroy();
+    store.set({ theme: "red" });
+    await settle(30);
+    expect(parse(disk).state).toBeUndefined();
+  });
+
   it("tries only once after `destroy`", async () => {
     let tries = 0;
     const { api, disk, touch } = await deleted({
