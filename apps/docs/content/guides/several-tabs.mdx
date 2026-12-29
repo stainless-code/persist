@@ -46,6 +46,10 @@ You need the same lines when you [encrypt or compress](/guides/encrypt) localSto
 
 If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
 
+## When another tab has a newer version
+
+An old tab doesn't overwrite what a newer version of your app has saved. [Ask people to reload it](/guides/change-the-shape#a-tab-that-is-still-open).
+
 ## When another tab clears it
 
 A tab that finds nothing in the storage keeps what it has. If a removed entry should reset the others too, say how:

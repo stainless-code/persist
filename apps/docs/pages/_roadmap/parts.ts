@@ -91,4 +91,25 @@ export const parts: Part[] = [
     text: "A panel for TanStack Devtools shows what a reload would bring back. And it lets you try what your app does when the storage is full.",
     page: "/guides/inspect",
   },
+  {
+    id: "old-tabs",
+    name: "Old tabs",
+    state: "made",
+    question: "What if an old tab is still open?",
+    text: "It can’t overwrite what a newer version of your app has saved. It stops, and you can ask for a reload.",
+  },
+  {
+    id: "wake-up",
+    name: "Wake up",
+    state: "idea",
+    question: "What if the browser lost its IndexedDB?",
+    text: "After a long sleep, a browser can close the connection without a word. Persist opens it again, and nothing is lost.",
+  },
+  {
+    id: "next-user",
+    name: "Users",
+    state: "idea",
+    question: "What if someone else logs in?",
+    text: "They start with their own state, and never with what the last one left. Without loading the page anew.",
+  },
 ];

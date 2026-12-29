@@ -57,6 +57,7 @@ related:
 | `crossTab` | Loads [the changes of other tabs](/guides/several-tabs) | `false` |
 | `crossTabEventTarget` | Where the news from other tabs comes from | `window` |
 | `onCrossTabRemove` | Is called when another tab [removes the entry](/guides/several-tabs#when-another-tab-clears-it) | Keep the state |
+| `onOutdated` | Is called once when another tab has saved with [a newer `version`](/guides/change-the-shape#a-tab-that-is-still-open). This tab saves nothing from then on | `onError` hears about it |
 | `registry` | [Clears several stores](/guides/several-users#clear-everything-at-logout) with one call | Off |
 
 ## merge

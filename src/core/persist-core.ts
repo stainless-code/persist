@@ -246,6 +246,17 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    */
   onCrossTabRemove?: () => void;
   /**
+   * Called once when this tab turns out to be older than what is saved: someone still
+   * has it open after you released a new {@link version}, and another tab has saved with
+   * that one. From then on, this tab saves nothing, so that it can't overwrite the newer
+   * data, and the save status is `failed`. Ask people to reload the page.
+   *
+   * It is about a tab that was running already. An app that *starts* with newer data, as
+   * after a rollback, goes through {@link migrate} and saves as always. Without this
+   * callback, {@link onError} is told (phase `"write"`).
+   */
+  onOutdated?: () => void;
+  /**
    * Max age in ms. On hydrate, a payload older than this (by its `timestamp`
    * stamp — a payload without one counts as expired) is treated as absent
    * and the key removed, so the store keeps its current/initial state.
@@ -978,6 +989,11 @@ export function persistSource<TState, TPersistedState = TState>(
     loadWaiters.clear();
   };
   let hydrationVersion = 0;
+  /** Whether this name was read before: from then on, newer data is from another tab. */
+  let hasLoaded = false;
+  /** What was there at the start. An app may start with newer data, and keep saving. */
+  let acceptedVersion = -Infinity;
+  let isOutdated = false;
   // True while persist-core is driving `source.setState` itself (the hydrate
   // merge) so the subscribe gate can distinguish that notification from a user
   // `setState` during the hydrate window (see `writeAfterLoad`).
@@ -1118,6 +1134,44 @@ export function persistSource<TState, TPersistedState = TState>(
   let latestWrite: object | undefined;
   let writeOnItsWay: Promise<boolean> | undefined;
 
+  const isNewer = (stored: StorageValue<TPersistedState> | null | undefined) =>
+    typeof stored?.version === "number" &&
+    stored.version > Math.max(options.version ?? 0, acceptedVersion);
+
+  /** Contract on the `onOutdated` option JSDoc. */
+  const becomeOutdated = () => {
+    if (isOutdated) return;
+    isOutdated = true;
+    cancelPendingWrite();
+    writeGeneration++;
+    latestWrite = writeOnItsWay = undefined;
+    setSaveStatus("failed");
+    const error = new Error(
+      `[persistStore] '${options.name}' was saved by a newer version of the app. This tab saves nothing until it is reloaded.`,
+    );
+    if (options.onOutdated) {
+      try {
+        options.onOutdated();
+      } catch (thrown) {
+        reportError(thrown, "write");
+      }
+    } else {
+      reportError(error, "write");
+    }
+    inspection?.tell("outdated", error);
+  };
+
+  const lookForNewer = async () => {
+    const { name } = options;
+    if (!hasLoaded || !hasHydratedFlag || isOutdated) return;
+    try {
+      const stored = await storage!.getItem(name);
+      if (name === options.name && isNewer(stored)) becomeOutdated();
+    } catch {
+      // Only a look. The next load or write reports what is wrong with the storage.
+    }
+  };
+
   // Contain write throws/rejections: a sync `setItem` quota throw or an async
   // `setItem` rejection must never propagate through the effect flush into the
   // caller's `setState` (nor a throwing `retryWrite` out of the retry loop).
@@ -1127,6 +1181,10 @@ export function persistSource<TState, TPersistedState = TState>(
   const writeSafe = (
     write: () => boolean | Promise<boolean> = writeToStorage,
   ): boolean | Promise<boolean> => {
+    if (isOutdated) {
+      setSaveStatus("failed");
+      return false;
+    }
     const current = (latestWrite = {});
     const end = (isSaved: boolean): boolean => {
       if (current === latestWrite) {
@@ -1181,7 +1239,7 @@ export function persistSource<TState, TPersistedState = TState>(
   // reset-to-default must drop the key now) and cancel any pending write (the
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
-    if (options.throttleMs === undefined) {
+    if (options.throttleMs === undefined || isOutdated) {
       writeSafe();
       return;
     }
@@ -1271,6 +1329,33 @@ export function persistSource<TState, TPersistedState = TState>(
       target.addEventListener("storage", crossTabListener);
       crossTabTarget = target;
     }
+  }
+
+  // Another tab may have saved with a newer version of the app. `localStorage` tells the
+  // other tabs. For the rest, look when someone comes back to this one: people use one
+  // tab at a time, so that is before they change something here.
+  const stopLooking: (() => void)[] = [];
+  const lookOn = (
+    target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
+    type: string,
+    listener: (event: Event) => void,
+  ) => {
+    if (typeof target.addEventListener !== "function") return;
+    target.addEventListener(type, listener);
+    stopLooking.push(() => target.removeEventListener(type, listener));
+  };
+  if (typeof window !== "undefined") {
+    if (!options.crossTab) {
+      lookOn(window, "storage", (event) => {
+        if ((event as StorageEvent).key === options.name) void lookForNewer();
+      });
+    }
+    lookOn(window, "focus", () => void lookForNewer());
+  }
+  if (typeof document !== "undefined") {
+    lookOn(document, "visibilitychange", () => {
+      if (document.visibilityState === "visible") void lookForNewer();
+    });
   }
 
   // Expiry runs BEFORE version/migrate — expired data is never migrated.
@@ -1416,6 +1501,17 @@ export function persistSource<TState, TPersistedState = TState>(
       const stored = await storage!.getItem(options.name);
       if (currentVersion !== hydrationVersion) return;
 
+      // Before anything touches it: `maxAge` and `buster` would delete the newer data.
+      if (hasLoaded && isNewer(stored)) {
+        becomeOutdated();
+        settleHydration(postRehydrationCallback);
+        return;
+      }
+      if (!hasLoaded) {
+        hasLoaded = true;
+        acceptedVersion = stored?.version ?? -Infinity;
+      }
+
       const { expired, live } = partitionExpired(stored);
       if (expired) {
         await storage!.removeItem(options.name);
@@ -1480,6 +1576,10 @@ export function persistSource<TState, TPersistedState = TState>(
     setOptions(newOptions) {
       // Skip explicit `undefined` entries so `{ merge: undefined }` can't
       // clobber the default — only real values win.
+      if (newOptions.name !== undefined && newOptions.name !== options.name) {
+        hasLoaded = isOutdated = false;
+        acceptedVersion = -Infinity;
+      }
       options = mergeDefined(options, newOptions);
       if (newOptions.storage) {
         storage = newOptions.storage;
@@ -1537,6 +1637,7 @@ export function persistSource<TState, TPersistedState = TState>(
       inspection?.leave();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
+      for (const stop of stopLooking) stop();
       if (crossTabListener && crossTabTarget) {
         crossTabTarget.removeEventListener("storage", crossTabListener);
       }

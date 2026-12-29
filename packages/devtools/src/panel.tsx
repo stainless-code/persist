@@ -255,7 +255,7 @@ const Store = ({
         <button
           type="button"
           class="key"
-          disabled={!saved}
+          disabled={!saved || store.problem?.what === "outdated"}
           title="Your app gets the saved values again"
           onClick={() => void store.api.rehydrate()}
         >

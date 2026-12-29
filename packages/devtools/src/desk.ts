@@ -302,6 +302,13 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
           : "The storage hasn’t answered yet.",
       };
     }
+    if (problem?.what === "outdated") {
+      return {
+        state: "failed",
+        short: "An old tab",
+        long: "Another tab has saved with a newer version of your app. So this one saves nothing until it is reloaded, and doesn’t overwrite the newer data.",
+      };
+    }
     if (isBroken) {
       return failed(
         "Can’t be read",
@@ -626,6 +633,7 @@ export const say = ({ error, times, what }: InspectEvent): string => {
     restored: "brought back",
     "not-restored": "couldn’t be brought back, the storage said no",
     "other-tab": "changed in another tab",
+    outdated: "is older than what another tab has saved, so it saves nothing",
     "pretend-works": "works again",
     "pretend-full": "pretends to be full",
     "pretend-blocked": "pretends to be blocked",

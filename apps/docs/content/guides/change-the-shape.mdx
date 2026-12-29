@@ -45,6 +45,24 @@ A new `name` is a new entry. Persist finds nothing there, and the old one stays 
 - **At the top of your state:** no. A field that isn't in the saved data keeps its default.
 - **Inside an object:** yes. The saved object replaces the whole one in your store, so a field that you added inside is missing. Add a step, or combine them in [`merge`](/reference/options#merge).
 
+## A tab that is still open
+
+You release version 2 while someone has version 1 open in another tab. A change there must not overwrite what they saved with the new one. So a tab that meets data from a newer version stops saving. Its state stays, and you can ask for a reload:
+
+```ts
+persistStore(store, {
+  // …
+  version: 2,
+  onOutdated: () => showBanner("There is a new version. Please reload."),
+});
+```
+
+Without `onOutdated`, `onError` hears about it once. Either way, `getSaveStatus()` says `failed`.
+
+- **When it notices:** with localStorage, as soon as the other tab saves. With every other storage, when someone comes back to the tab, or at once with [`crossTab`](/guides/several-tabs).
+- **If you go back to an older version of your app,** it goes on saving. Only a tab that was open already stops, never one that starts with newer data.
+- **From when on:** a tab knows this once it runs a version of Persist that has it. Older ones can't be told.
+
 ## If you forget it
 
 When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it.
