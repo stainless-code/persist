@@ -93,7 +93,7 @@ const saved = persistStore(store, options);
 | `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |
 | `saved.onFinishHydration(listener)` | Calls you when loading is over, also when it failed. Returns a function to stop |
 | `saved.clearStorage()` | Removes the entry. The state stays in memory |
-| `saved.setOptions(options)` | Changes options. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
+| `saved.setOptions(options)` | [Changes options](/concepts/load-and-save#change-options-later). The state stays, also with another `name`. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
 | `saved.destroy()` | Stops listening, and writes what was still waiting |
 

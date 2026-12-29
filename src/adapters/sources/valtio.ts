@@ -68,11 +68,17 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
   proxyObject: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
+  /** Valtio tells a change a moment later. This is the state it told of last. */
+  let told: unknown = snapshot(proxyObject);
+  /** The state after a load, which nobody has to save. */
+  let own: unknown;
   return persistSource(
     {
       getState: () => snapshot(proxyObject) as TState,
       setState: (updater) => {
         const before = snapshot(proxyObject) as TState;
+        // A change by the user that is still to be told. It must not get lost in this one.
+        const hasNews = before !== told;
         const next = updater(before);
         const revive = withLiveParts(before, proxyObject);
         const live = proxyObject as Parts;
@@ -82,9 +88,13 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
             live[key] = revive(value);
           }
         }
+        if (!hasNews) told = own = snapshot(proxyObject);
       },
       subscribe: (listener) => {
-        const unsub = subscribe(proxyObject, () => listener());
+        const unsub = subscribe(proxyObject, () => {
+          told = snapshot(proxyObject);
+          if (told !== own) listener();
+        });
         return { unsubscribe: unsub };
       },
     },

@@ -265,7 +265,8 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * Called once when this tab turns out to be older than what is saved: someone still
    * has it open after you released a new {@link version}, and another tab has saved with
    * that one. From then on, this tab saves nothing, so that it can't overwrite the newer
-   * data, and the save status is `failed`. Ask people to reload the page.
+   * data, and the save status is `failed`. Ask people to reload the page. Another
+   * `name` doesn't change that, only another `version` does.
    *
    * Saving never waits for that. So with a storage that answers later, a change in the
    * moment before the answer, or a write already on its way, can still win.
@@ -407,6 +408,10 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * options wired at create time — `registry`, `crossTab`,
    * `crossTabEventTarget` — are NOT re-wired here: passing them after creation
    * updates `getOptions()` but attaches no listener / registration.
+   *
+   * Another `name` keeps the state, as for a guest who logs in and keeps the cart. Call
+   * `rehydrate()` after it. What still waits is saved under the old name, and a load or
+   * a save that is on its way ends there, with the options it began with.
    */
   setOptions: (
     options: Partial<PersistOptions<TState, TPersistedState>>,
@@ -469,7 +474,8 @@ export interface PersistableSource<TState> {
   /**
    * Turn what is about to be written, the result of `partialize`, into plain data.
    * You need it if your store wraps its values in proxies, because IndexedDB
-   * can't save those.
+   * can't save those. And if it changes lists in place, return a copy: a save that is
+   * tried again later must not contain what was added for another `name`.
    */
   toPlain?: <T>(slice: T) => T;
 }
@@ -864,7 +870,8 @@ function listenWeakly(
 }
 
 interface Inspection {
-  tell: (what: string, error?: unknown) => void;
+  /** Without a name, it is about the one of now. */
+  tell: (what: string, error?: unknown, name?: string) => void;
   leave: () => void;
 }
 
@@ -917,8 +924,9 @@ function joinInspectHub(store: InspectedStore): Inspection {
   hub.stores.add(entry);
   changed();
   return {
-    tell(what, error) {
-      const { name } = store.api.getOptions();
+    tell(what, error, about) {
+      const { name: now } = store.api.getOptions();
+      const name = about ?? now;
       const last = hub.log.at(-1);
       if (last && last.name === name && last.what === what && !error) {
         last.times++;
@@ -927,7 +935,7 @@ function joinInspectHub(store: InspectedStore): Inspection {
         hub.log.push({ at: Date.now(), name, what, error, times: 1 });
         if (hub.log.length > INSPECT_LOG_LENGTH) hub.log.shift();
       }
-      store.problem = error ? hub.log.at(-1) : undefined;
+      if (name === now) store.problem = error ? hub.log.at(-1) : undefined;
       if (what === "saved") store.saves++;
       changed();
     },
@@ -1029,15 +1037,13 @@ export function persistSource<TState, TPersistedState = TState>(
   const reportError = (
     error: unknown,
     phase: "write" | "hydrate" | "migrate" | "crossTab",
+    { name, onError } = options,
   ) => {
-    inspection?.tell(phase, error);
-    if (options.onError) {
-      options.onError(error, { name: options.name, phase });
+    inspection?.tell(phase, error, name);
+    if (onError) {
+      onError(error, { name, phase });
     } else if (process.env.NODE_ENV !== "production") {
-      console.error(
-        `[persistStore] ${phase} error for '${options.name}':`,
-        error,
-      );
+      console.error(`[persistStore] ${phase} error for '${name}':`, error);
     }
   };
 
@@ -1062,6 +1068,7 @@ export function persistSource<TState, TPersistedState = TState>(
   const loadWaiters = new Set<() => void>();
   const endLoading = () => {
     isLoading = false;
+    forgetPlaces();
     for (const done of loadWaiters) done();
     loadWaiters.clear();
   };
@@ -1089,40 +1096,98 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
+
+  /**
+   * A name, and what belongs to it. A load or a save keeps the place it began with, so it
+   * ends there when the app sets another name meanwhile. Under the same name, options may
+   * change while something waits.
+   */
+  interface Place {
+    options: PersistOptions<TState, TPersistedState>;
+    storage: PersistStorage<TPersistedState>;
+    /** Whether a load came to its end, so that the state in memory is all there is. */
+    isLoaded: boolean;
+    /** See `writeToStorage`. */
+    writeGeneration: number;
+    /** The latest save, as long as it is on its way, and what it saves. */
+    writing?: Promise<boolean>;
+    writeId?: object;
+    unsaved?: StorageValue<TPersistedState>;
+    /** The app came back to it while that was on its way. A load has to start from it. */
+    isBack?: boolean;
+  }
+  const createPlace = (): Place => ({
+    options,
+    storage: storage!,
+    isLoaded: false,
+    writeGeneration: 0,
+  });
+  let place = createPlace();
+  /** Those that the app has left while a load or a save was on its way. */
+  const leftPlaces = new Map<string, Place>();
+  const forgetPlaces = () => {
+    for (const [name, { writing }] of leftPlaces) {
+      if (!writing && !isLoading) leftPlaces.delete(name);
+    }
+  };
+  /** Goes up each time the app goes to another name. */
+  let leaveCount = 0;
+  let isLeaving = false;
+
+  /** Another name comes. What waits is saved for the old one first. */
+  const leavePlace = () => {
+    isLeaving = true;
+    if (throttleTimer !== undefined || (writeAfterLoad && place.isLoaded)) {
+      cancelPendingWrite();
+      writeSafe();
+    } else if (writeAfterLoad && saveStatus === "saving") {
+      // Before a name was loaded, there may be more under it than what is in memory, and a
+      // save would replace that. So such a change stays in the state only.
+      setSaveStatus("failed");
+    }
+    isLeaving = writeAfterLoad = false;
+    leaveCount++;
+    leftPlaces.set(options.name, place);
+  };
+
   const hydrationListeners = new Set<PersistListener<TState>>();
   const finishHydrationListeners = new Set<PersistListener<TState>>();
 
   // The partialized slice for the CURRENT source state — shared by
   // `writeToStorage` and the throttle's immediate-removal check.
-  const getPersistedSlice = (): TPersistedState => {
+  const getPersistedSlice = (at = place): TPersistedState => {
     const partialize =
-      options.partialize ?? ((s: TState) => s as unknown as TPersistedState);
+      at.options.partialize ?? ((s: TState) => s as unknown as TPersistedState);
     return partialize(source.getState());
   };
 
-  // Write-generation counter (sibling of `hydrationVersion`): every top-level
+  // Write-generation counter (sibling of `hydrationVersion`), one for each place: every
+  // top-level
   // write event — setItem, skipPersist removal — starts a new generation, and
   // `destroy()` bumps it too. An in-flight `retryWrite` loop captured an older
   // generation and abandons SILENTLY on mismatch: a stale shrunk state must
   // never clobber fresher state (or resurrect a removed key).
-  let writeGeneration = 0;
 
   // Envelope built fresh per attempt (retry included): always stamp
   // `timestamp` (cheap, backward compatible) so `maxAge` expiry has a basis;
   // `buster` only when configured — both read at attempt time.
   const buildEnvelope = (
     state: TPersistedState,
+    { buster, version }: PersistOptions<TState, TPersistedState>,
   ): StorageValue<TPersistedState> => ({
     state,
-    version: options.version,
+    version,
     timestamp: Date.now(),
-    ...(options.buster !== undefined ? { buster: options.buster } : {}),
+    ...(buster !== undefined ? { buster } : {}),
   });
 
-  const attemptWrite = (state: TPersistedState) =>
-    storage!.setItem(
-      options.name,
-      buildEnvelope(source.toPlain ? source.toPlain(state) : state),
+  const attemptWrite = (at: Place, state: TPersistedState) =>
+    at.storage.setItem(
+      at.options.name,
+      (at.unsaved = buildEnvelope(
+        source.toPlain ? source.toPlain(state) : state,
+        at.options,
+      )),
     );
 
   // The `retryWrite` loop, entered only after a first failure with the
@@ -1130,6 +1195,7 @@ export function persistSource<TState, TPersistedState = TState>(
   // checks before every callback invocation and before committing its result
   // keep a superseded loop from writing.
   const retryLoop = async (
+    at: Place,
     state: TPersistedState,
     firstError: unknown,
     generation: number,
@@ -1138,11 +1204,11 @@ export function persistSource<TState, TPersistedState = TState>(
     let error = firstError;
     let errorCount = 0;
     while (true) {
-      if (generation !== writeGeneration) return false; // superseded — abandon silently
+      if (generation !== at.writeGeneration) return false; // superseded — abandon silently
       // Read at loop time so setOptions can swap it; gone mid-loop = give up.
-      const retryWrite = options.retryWrite;
+      const retryWrite = at.options.retryWrite;
       if (!retryWrite) {
-        reportError(error, "write");
+        reportError(error, "write", at.options);
         return false;
       }
       errorCount++;
@@ -1150,14 +1216,14 @@ export function persistSource<TState, TPersistedState = TState>(
       // Re-check after the (possibly async) callback: a newer write may have
       // landed while the shrunk state was computed — committing it would
       // clobber that fresher state.
-      if (generation !== writeGeneration) return false;
+      if (generation !== at.writeGeneration) return false;
       if (next === undefined) {
-        reportError(error, "write"); // give up: LAST error, exactly once
+        reportError(error, "write", at.options); // give up: LAST error, exactly once
         return false;
       }
       current = next;
       try {
-        await attemptWrite(current);
+        await attemptWrite(at, current);
         return true;
       } catch (nextError) {
         error = nextError;
@@ -1172,39 +1238,41 @@ export function persistSource<TState, TPersistedState = TState>(
   // with `retryWrite` configured enters the async loop machinery.
   // Returns whether the state is in the storage.
   const writeGuarded = (
+    at: Place,
     state: TPersistedState,
     generation: number,
   ): boolean | Promise<boolean> => {
     try {
-      const result = attemptWrite(state);
+      const result = attemptWrite(at, state);
       if (result instanceof Promise) {
         return result.then(
           () => true,
           (error) => {
-            if (!options.retryWrite) throw error; // → writeSafe's containment
-            return retryLoop(state, error, generation);
+            if (!at.options.retryWrite) throw error; // → writeSafe's containment
+            return retryLoop(at, at.unsaved?.state ?? state, error, generation);
           },
         );
       }
       return true;
     } catch (error) {
-      if (!options.retryWrite) throw error; // → writeSafe's containment
-      return retryLoop(state, error, generation);
+      if (!at.options.retryWrite) throw error; // → writeSafe's containment
+      return retryLoop(at, at.unsaved?.state ?? state, error, generation);
     }
   };
 
-  const writeToStorage = (): boolean | Promise<boolean> => {
-    const state = getPersistedSlice();
-    const generation = ++writeGeneration;
+  const writeToStorage = (at: Place): boolean | Promise<boolean> => {
+    const state = getPersistedSlice(at);
+    const generation = ++at.writeGeneration;
+    at.isBack = false;
     // skipPersist semantics are on the option JSDoc (evaluated against the
     // partialized slice). The removal is never retried (`retryWrite` covers
     // setItem only), but it DOES start a new generation above — a stale retry
     // loop must not resurrect a key the removal just deleted.
-    if (options.skipPersist?.(state)) {
-      const removal = storage!.removeItem(options.name);
+    if (at.options.skipPersist?.(state)) {
+      const removal = at.storage.removeItem(at.options.name);
       return removal instanceof Promise ? removal.then(() => true) : true;
     }
-    return writeGuarded(state, generation);
+    return writeGuarded(at, state, generation);
   };
 
   let saveStatus: SaveStatus = "saved";
@@ -1242,7 +1310,8 @@ export function persistSource<TState, TPersistedState = TState>(
     setSaveStatus("failed");
     if (wasOutdated) return;
     cancelPendingWrite();
-    writeGeneration++;
+    // The other names, too: all of this tab is old.
+    for (const at of [place, ...leftPlaces.values()]) at.writeGeneration++;
     latestWrite = writeOnItsWay = undefined;
     const error = new Error(
       `[persistStore] '${options.name}' was saved by a newer version of the app. This tab saves nothing until it is reloaded.`,
@@ -1304,40 +1373,60 @@ export function persistSource<TState, TPersistedState = TState>(
   // `reportError` — a failing write always leaves a signal in dev. Returns the
   // in-flight promise so the post-migrate write-back can await settlement.
   const writeSafe = (
-    write: () => boolean | Promise<boolean> = writeToStorage,
+    write: (at: Place) => boolean | Promise<boolean> = writeToStorage,
+    at = place,
   ): boolean | Promise<boolean> => {
     if (isOutdated) {
       setSaveStatus("failed");
       return false;
     }
-    const current = (latestWrite = {});
+    // A save for a name that the app has left says nothing about the latest change.
+    const isHere = at === place;
+    const current = {};
+    if (isHere) latestWrite = current;
     const start = era;
+    let writing: Promise<boolean> | undefined;
     const end = (isSaved: boolean): boolean => {
       // It has our version now, so whatever is newer from here on is from another tab.
       // `accepted` stays: a slow look that began before can still find that entry.
-      if (isSaved && start === era) hasLoaded = true;
+      if (isHere && isSaved && start === era) hasLoaded = true;
+      if (at.writing === writing) {
+        at.writing = at.unsaved = undefined;
+        at.isBack = false;
+        forgetPlaces();
+      }
+      if (!isHere && isSaved)
+        inspection?.tell("saved", undefined, at.options.name);
       if (current === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
           setSaveStatus(isSaved ? "saved" : "failed");
-        if (isSaved) inspection?.tell("saved");
+        if (isSaved) inspection?.tell("saved", undefined, at.options.name);
       }
       return isSaved;
     };
     const fail = (error: unknown): boolean => {
-      reportError(error, "write");
+      reportError(error, "write", at.options);
       return end(false);
     };
     try {
-      const result = write();
+      const result = write(at);
       if (!(result instanceof Promise)) return end(result);
-      writeOnItsWay = result.then(end, fail);
-      setSaveStatus("saving");
-      return writeOnItsWay;
+      writing = at.writing = result.then(end, fail);
+      at.writeId = current;
+      if (current === latestWrite) {
+        writeOnItsWay = writing;
+        setSaveStatus("saving");
+      }
+      return writing;
     } catch (error) {
       return fail(error);
     }
   };
+
+  /** Not what is in memory, which may be from the next name by now. */
+  const saveFor = (at: Place, state: TPersistedState) =>
+    writeSafe(() => writeGuarded(at, state, ++at.writeGeneration), at);
 
   // Trailing-only throttle for subscribe-writes (`throttleMs`). One plain
   // setTimeout handle: the first eligible setState schedules it, calls during
@@ -1357,8 +1446,8 @@ export function persistSource<TState, TPersistedState = TState>(
   const writePendingAtTeardown = () => {
     if (throttleTimer === undefined) return;
     cancelPendingWrite();
-    writeSafe(() => {
-      const result = attemptWrite(getPersistedSlice());
+    writeSafe((at) => {
+      const result = attemptWrite(at, getPersistedSlice(at));
       return result instanceof Promise ? result.then(() => true) : true;
     });
   };
@@ -1368,6 +1457,9 @@ export function persistSource<TState, TPersistedState = TState>(
   // reset-to-default must drop the key now) and cancel any pending write (the
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
+    // A listener has changed the store because its last save went well, or didn't. That
+    // must not wait for a timer that ends under the next name.
+    if (isLeaving) return;
     if (options.throttleMs === undefined || isOutdated) {
       writeSafe();
       return;
@@ -1381,7 +1473,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // flush time — the retryWrite contract ("a newer setState abandons an
     // in-flight retry loop") must hold even while the newer state sits in
     // the timer, or a stale shrunk payload could land mid-window.
-    writeGeneration++;
+    place.writeGeneration++;
     setSaveStatus("saving");
     if (throttleTimer !== undefined) return; // coalesce into the pending flush
     throttleTimer = setTimeout(() => {
@@ -1495,14 +1587,14 @@ export function persistSource<TState, TPersistedState = TState>(
   // Expiry runs BEFORE version/migrate — expired data is never migrated.
   // Both maxAge and buster misses collapse to "no stored state", so hydrate
   // keeps the current state (contracts on the `maxAge` / `buster` options).
-  const isStoredExpired = (stored: StorageValue<TPersistedState>): boolean => {
-    if (
-      options.maxAge !== undefined &&
-      Date.now() - (stored.timestamp ?? 0) > options.maxAge
-    ) {
+  const isStoredExpired = (
+    stored: StorageValue<TPersistedState>,
+    { buster, maxAge }: PersistOptions<TState, TPersistedState>,
+  ): boolean => {
+    if (maxAge !== undefined && Date.now() - (stored.timestamp ?? 0) > maxAge) {
       return true;
     }
-    return options.buster !== undefined && stored.buster !== options.buster;
+    return buster !== undefined && stored.buster !== buster;
   };
 
   // Resolve a non-expired stored payload into the state to merge, running
@@ -1510,14 +1602,12 @@ export function persistSource<TState, TPersistedState = TState>(
   // (version mismatch without a migrate fn — reported, not thrown).
   const resolveStoredState = async (
     stored: StorageValue<TPersistedState>,
+    of: PersistOptions<TState, TPersistedState>,
   ): Promise<{ state: TPersistedState | undefined; migrated: boolean }> => {
-    if (
-      typeof stored.version === "number" &&
-      stored.version !== options.version
-    ) {
-      if (options.migrate) {
+    if (typeof stored.version === "number" && stored.version !== of.version) {
+      if (of.migrate) {
         return {
-          state: await options.migrate(stored.state, stored.version),
+          state: await of.migrate(stored.state, stored.version),
           migrated: true,
         };
       }
@@ -1526,6 +1616,7 @@ export function persistSource<TState, TPersistedState = TState>(
           `[persistStore] State loaded from storage couldn't be migrated — no migrate function provided`,
         ),
         "migrate",
+        of,
       );
       return { state: undefined, migrated: false };
     }
@@ -1548,17 +1639,21 @@ export function persistSource<TState, TPersistedState = TState>(
   // getItem resolves `undefined`; both count as "no stored state".
   const partitionExpired = (
     stored: StorageValue<TPersistedState> | null | undefined,
+    of: PersistOptions<TState, TPersistedState>,
   ): { expired: boolean; live: StorageValue<TPersistedState> | null } => {
-    const expired = stored != null && isStoredExpired(stored);
+    const expired = stored != null && isStoredExpired(stored, of);
     return { expired, live: stored != null && !expired ? stored : null };
   };
 
   // Merge step: land the resolved state into the source via the configured
   // merge (default shallow spread). `undefined` = nothing usable — the source
   // keeps its current/initial state.
-  const applyResolvedState = (migratedState: TPersistedState | undefined) => {
+  const applyResolvedState = (
+    migratedState: TPersistedState | undefined,
+    of: PersistOptions<TState, TPersistedState>,
+  ) => {
     if (migratedState === undefined) return;
-    const merge = options.merge ?? shallowSpreadMerge;
+    const merge = of.merge ?? shallowSpreadMerge;
     // Mark this as persist-core's own setState so the subscribe gate doesn't
     // record it as a user write to re-schedule (the merge is not a write event).
     internalSetState = true;
@@ -1576,12 +1671,13 @@ export function persistSource<TState, TPersistedState = TState>(
   // can't double-settle: the caller checks `hasHydratedFlag` and treats a
   // post-settle throw as report-only (listeners never run twice).
   const settleHydration = (
+    at: Place,
     postRehydrationCallback:
       | ((state?: TState, error?: unknown) => void)
       | undefined,
     failure?: { error: unknown },
   ) => {
-    hasHydratedFlag = true;
+    hasHydratedFlag = at.isLoaded = true;
     endLoading();
     if (lookAgain) lookForNewer();
     if (failure) {
@@ -1629,12 +1725,22 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  /** The change that waited for the load, unless a listener of its end took it along. */
+  const scheduleWaitingWrite = () => {
+    // Such a listener may also have started another load. Then it waits for that one.
+    if (!writeAfterLoad || !hasHydratedFlag) return;
+    writeAfterLoad = false;
+    scheduleWrite();
+  };
+
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
 
     const currentVersion = ++hydrationVersion;
+    // A change from before the first load. After one, it is a change that still waits for
+    // the listeners of its end, and one of them has called this.
+    if (!isLoading && !hasHydratedFlag) writeAfterLoad = false;
     hasHydratedFlag = isWritingBack = false;
-    if (!isLoading) writeAfterLoad = false;
     isLoading = true;
     // A pending throttled write predates this hydrate — cancel it (a stale
     // flush must not race the storage read), but REMEMBER it: the state it
@@ -1646,8 +1752,10 @@ export function persistSource<TState, TPersistedState = TState>(
     // captured pre-hydration state must not commit AFTER this hydrate merges
     // fresher storage state (the loop abandons silently at its next
     // generation check). The migrate write-back and the re-scheduled pending
-    // write below capture fresh generations of their own.
-    writeGeneration++;
+    // write below capture fresh generations of their own. A save from before the app came
+    // back to this name goes on: this load starts from what it saves.
+    if (!place.isBack) place.writeGeneration++;
+    let at = place;
 
     // Assigned inside the try: a throwing `onHydrate` listener or
     // `onRehydrateStorage` factory must land in the catch below (reported +
@@ -1663,10 +1771,14 @@ export function persistSource<TState, TPersistedState = TState>(
     try {
       postRehydrationCallback = beginHydration();
 
-      const { name } = options;
+      // One of these listeners may have set another name.
+      at = place;
+      const { name } = at.options;
       const start = era;
+      const leaves = leaveCount;
       // A save that ends meanwhile doesn't count: this may read what was there before it.
-      const isReload = hasLoaded;
+      // And a tab that is too old for one name is too old for all of them.
+      const isReload = hasLoaded || isOutdated;
       lookAgain = isAskingStart;
       // A tab that has loaded before looks first: `maxAge`, `buster` and the clean-up of
       // a codec would delete the newer data.
@@ -1676,27 +1788,34 @@ export function persistSource<TState, TPersistedState = TState>(
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(first)) {
         becomeOutdated();
-        settleHydration(postRehydrationCallback);
+        settleHydration(at, postRehydrationCallback);
         return;
       }
-      const stored = await storage!.getItem(name);
+      const stored = await at.storage.getItem(name);
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
-        settleHydration(postRehydrationCallback);
+        settleHydration(at, postRehydrationCallback);
         return;
       }
       if (!isReload && start === era) rememberStart(stored);
 
-      const { expired, live } = partitionExpired(stored);
-      if (expired) {
-        await storage!.removeItem(options.name);
+      const unsaved = at.isBack ? at.unsaved : undefined;
+      const { expired, live } = unsaved
+        ? {
+            expired: false,
+            // Not the same lists, which the store may change in place.
+            live: source.toPlain ? source.toPlain(unsaved) : unsaved,
+          }
+        : partitionExpired(stored, at.options);
+      if (expired && !isOutdated) {
+        await at.storage.removeItem(name);
         if (currentVersion !== hydrationVersion) return;
       }
 
       errorPhase = "migrate";
       const resolved = live
-        ? await resolveStoredState(live)
+        ? await resolveStoredState(live, at.options)
         : { state: undefined, migrated: false };
       errorPhase = "hydrate";
 
@@ -1709,12 +1828,13 @@ export function persistSource<TState, TPersistedState = TState>(
         if (currentVersion !== hydrationVersion) return;
         if (start === era && isNewer(stamp)) {
           becomeOutdated();
-          settleHydration(postRehydrationCallback);
+          settleHydration(at, postRehydrationCallback);
           return;
         }
       }
 
-      applyResolvedState(resolved.state);
+      applyResolvedState(resolved.state, at.options);
+      at.isBack = false;
 
       if (resolved.migrated) {
         // State already hydrated + merged — a failing write-back is a "write"
@@ -1722,7 +1842,9 @@ export function persistSource<TState, TPersistedState = TState>(
         // (running the `retryWrite` loop when configured) and hydration
         // finishes normally. Not throttled — the write-back is one-shot.
         isWritingBack = true;
-        await writeSafe();
+        if (leaves === leaveCount) await writeSafe();
+        else if (resolved.state !== undefined)
+          await saveFor(at, resolved.state);
         // A later load may be writing back by now.
         if (currentVersion === hydrationVersion) isWritingBack = false;
       }
@@ -1732,15 +1854,15 @@ export function persistSource<TState, TPersistedState = TState>(
       // A version nobody can migrate says nothing here: its error is told already.
       if (resolved.state !== undefined) inspection?.tell("loaded");
       else if (!live) inspection?.tell(expired ? "expired" : "empty");
-      settleHydration(postRehydrationCallback);
+      settleHydration(at, postRehydrationCallback);
       // Re-schedule the write this hydrate cancelled on entry, OR a user
       // setState that the subscribe gate dropped during the async window: the
       // state it captured is still the current state (post-merge), and dropping
       // it would leave storage stale until the next setState.
-      if (writeAfterLoad) scheduleWrite();
+      scheduleWaitingWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
-      reportError(error, errorPhase);
+      reportError(error, errorPhase, at.options);
       // A throw AFTER settleHydration (a throwing finish listener or
       // post-rehydration callback) is report-only: `hasHydratedFlag` is this
       // invocation's settled-sentinel (the version guard above excludes a
@@ -1748,11 +1870,11 @@ export function persistSource<TState, TPersistedState = TState>(
       // listener and let a second throw escape the fire-and-forget callers.
       if (hasHydratedFlag) return;
       try {
-        settleHydration(postRehydrationCallback, { error });
+        settleHydration(at, postRehydrationCallback, { error });
       } catch (settleError) {
-        reportError(settleError, "hydrate");
+        reportError(settleError, "hydrate", at.options);
       } finally {
-        if (writeAfterLoad) scheduleWrite();
+        scheduleWaitingWrite();
       }
     }
   };
@@ -1773,14 +1895,33 @@ export function persistSource<TState, TPersistedState = TState>(
       // A wrapper around the same place, as the devtools use it, is no other one.
       const isOtherPlace =
         next !== undefined && (next.raw ?? next) !== (storage?.raw ?? storage);
-      if (isOther("name") || isOther("version") || isOtherPlace) {
-        hasLoaded = isOutdated = isAskingStart = false;
+      const isRenamed = isOther("name");
+      if (isRenamed) leavePlace();
+      // The code of a tab stays old, whatever name it gets.
+      if (isOther("version") || (isOtherPlace && !isRenamed))
+        isOutdated = false;
+      if (isRenamed || isOther("version") || isOtherPlace) {
+        hasLoaded = isAskingStart = false;
         accepted = latestQuestion = undefined;
         era++;
       }
       options = mergeDefined(options, newOptions);
       if (newOptions.storage) {
         storage = newOptions.storage;
+      }
+      if (isRenamed) {
+        forgetPlaces();
+        place = leftPlaces.get(options.name) ?? createPlace();
+        leftPlaces.delete(options.name);
+        place.isLoaded = false;
+        place.isBack = place.writing !== undefined;
+      }
+      place.options = options;
+      place.storage = storage!;
+      if (isRenamed && place.isBack) {
+        latestWrite = place.writeId;
+        writeOnItsWay = place.writing;
+        setSaveStatus("saving");
       }
     },
     async flush() {
@@ -1808,11 +1949,15 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
-      writeGeneration++;
+      place.writeGeneration++;
       latestWrite = undefined;
       writeOnItsWay = undefined;
+      place.writing = place.unsaved = undefined;
+      place.isBack = false;
+      // A listener of the status may go on to another name once this one is done.
+      const at = place;
       setSaveStatus("saved");
-      const removal = storage?.removeItem(options.name);
+      const removal = at.storage.removeItem(at.options.name);
       if (!inspection) return removal;
       const { tell } = inspection;
       if (removal instanceof Promise)
@@ -1852,7 +1997,7 @@ export function persistSource<TState, TPersistedState = TState>(
       endLoading();
       // Supersede any in-flight retryWrite loop — it abandons silently at its
       // next generation check instead of writing after teardown.
-      writeGeneration++;
+      for (const at of [place, ...leftPlaces.values()]) at.writeGeneration++;
     },
   };
 

@@ -222,13 +222,17 @@ describe("a tab that is older than what is saved", () => {
     expect(heard).toEqual([]);
   });
 
-  it("starts anew with another name", async () => {
+  it("stays stopped with another name, and starts anew with another version", async () => {
     const { api, source } = await open();
     source.setState(() => ({ notes: ["x"] }));
     saveNewer();
     tell();
     await settle();
     api.setOptions({ name: "notes:bob" });
+    source.setState(() => ({ notes: ["bob"] }));
+    expect(memory.getItem("notes:bob")).toBeNull();
+    expect(api.getSaveStatus()).toBe("failed");
+    api.setOptions({ version: 2 });
     source.setState(() => ({ notes: ["bob"] }));
     expect(memory.getItem("notes:bob")).toContain("bob");
     expect(api.getSaveStatus()).toBe("saved");

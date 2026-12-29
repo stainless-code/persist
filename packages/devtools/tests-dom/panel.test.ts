@@ -588,3 +588,56 @@ it("says that this tab is older than what another one has saved", async () => {
   await settle();
   expect(localStorage.getItem("cart")).toContain('"b":3');
 });
+
+it("follows a store to another name", async () => {
+  save({ open: true }, { name: "menu" });
+  const { source, api } = save({ count: 1 }, { name: "cart:guest" });
+  source.setState(() => ({ count: 2 }));
+  localStorage.setItem("cart:ada", '{"state":{"count":7},"version":0}');
+  draw();
+  await see(() => expect(all(".row")).toHaveLength(2));
+  press("cart:guest");
+  await see(() => expect(text(".top .name")).toEqual(["cart:guest"]));
+  api.setOptions({ name: "cart:ada" });
+  await api.rehydrate();
+  await see(() =>
+    expect(text(".row")).toEqual([
+      "menuNothing to save yet",
+      "cart:adaSurvives a reload",
+    ]),
+  );
+  expect(text(".top .name")).toEqual(["cart:ada"]);
+});
+
+it("shows a save for the last name under that name", async () => {
+  let isFull = true;
+  const { source, api } = save(
+    { count: 1 },
+    {
+      name: "cart:guest",
+      storage: createStorage(
+        () => ({
+          getItem: (name) => localStorage.getItem(name),
+          async setItem(name, value) {
+            if (isFull) throw new Error("full");
+            localStorage.setItem(name, value);
+          },
+          removeItem: (name) => localStorage.removeItem(name),
+        }),
+        jsonCodec(),
+      ),
+      retryWrite: async ({ state }) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return state;
+      },
+    },
+  );
+  await vi.waitFor(() => expect(api.hasHydrated()).toBe(true));
+  source.setState(() => ({ count: 2 }));
+  api.setOptions({ name: "cart:ada" });
+  isFull = false;
+  const { log } = (globalThis as { [key: symbol]: any })[KEY];
+  await vi.waitFor(() =>
+    expect(log.at(-1)).toMatchObject({ name: "cart:guest", what: "saved" }),
+  );
+});

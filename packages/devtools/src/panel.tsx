@@ -351,6 +351,8 @@ const Log = ({ desk }: { desk: Desk }) => {
 
 /** Kept while the panel is closed, so that it opens where it was. */
 let picked: string | undefined;
+/** The same store under another name, once the app has set one. */
+let pickedStore: WeakRef<Look["store"]> | undefined;
 
 export const Panel = ({
   desk,
@@ -371,9 +373,13 @@ export const Panel = ({
   }, [removed]);
 
   const looks = desk.looks();
-  const one = looks.find(({ id }) => id === picked) ?? looks[0];
+  const one =
+    looks.find(({ id }) => id === picked) ??
+    looks.find(({ store }) => store === pickedStore?.deref()) ??
+    looks[0];
   const pick = (look: Look) => {
     picked = look.id;
+    pickedStore = new WeakRef(look.store);
     setTurn((turn) => turn + 1);
   };
   const onKeyDown = (event: KeyboardEvent) => {
