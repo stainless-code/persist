@@ -30,14 +30,12 @@ Before you change anything about them, wait until everything is saved. The rest 
 
 ```ts ts2js
 async function saveAll() {
-  // A store may tell its last change only in a moment, as Valtio and Pinia do.
-  await new Promise((resolve) => setTimeout(resolve));
   const done = await Promise.all(saved.map((store) => store.flush()));
   return done.every(Boolean);
 }
 ```
 
-It says whether all of it is in the storage. If the stores are still loading, it waits for that, too.
+It says whether all of it is in the storage. If the stores are still loading, it waits for that, too. You need version 0.7.3 or later: before, `flush` could miss the last change of Valtio and Pinia, and a deleted entry could come back in [an encrypted or compressed storage](/guides/encrypt).
 
 ## Change the user
 
