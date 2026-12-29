@@ -56,10 +56,11 @@ From the call on, `hasHydrated()` is `false`, and nothing that changes is saved 
 `createEmpty` is a function of yours that returns the empty state. It has to make new lists each time, since Valtio and MobX change them in place.
 
 - **It has to be done when it returns.** With a promise, one user would be seen under the name of another for a moment. So TypeScript refuses it, and Persist does too.
+- **It only empties the store.** Call no other method of `saved` in it.
 - **If it throws,** `onError` hears about it and the promise of `switchTo` rejects. Then Persist loads and saves nothing until a later switch succeeds.
 - **If you switch twice in a row,** the last call wins, and both promises end when its state is there.
 
-With several stores, switch all of them:
+With several stores, switch all of them, and all in one go. Then it does no harm if one store takes something from another:
 
 ```ts ts2js
 export async function onLogin(userId: string) {
@@ -74,24 +75,24 @@ export async function onLogin(userId: string) {
 
 ## Keep a guest's cart
 
-Somebody fills a cart and logs in after that. Here the state has to stay. So change only the name, and load on top of it:
+Somebody fills a cart and logs in after that. Keep the items for a moment, switch, and add them to what the user has saved:
 
 ```ts ts2js
 export async function onGuestLogin(userId: string) {
-  savedCart.setOptions({ name: `app:cart:${userId}` });
-  await savedCart.rehydrate();
+  const { items } = cart.state;
+  await savedCart.switchTo(`app:cart:${userId}`, emptyCart);
+  cart.setState((state) => ({ ...state, items: [...state.items, ...items] }));
+  if (await savedCart.flush()) await storage.removeItem("app:cart");
 }
 ```
 
-What the user has saved goes over what the guest has, field by field. To put both carts together, say how with [`merge`](/reference/options#merge). The result is saved with the next change.
+The last line removes the guest's entry as soon as the user's is saved. Otherwise the next guest would find that cart after a logout.
 
-The guest's entry stays under the old name, with everything [up to the login](/concepts/load-and-save#another-name-or-storage).
-
-Never do this for the next user. They would see the state of the last one, and save it as their own.
+Do this only for a guest. The next user must not get the state of the last one.
 
 ## Clear everything at logout
 
-Put your stores into one registry. `clearAll` removes what each of them saved:
+Put your stores into one registry. At logout, clear it, and switch every store to a name without a user in it:
 
 ```ts ts2js
 import { createPersistRegistry } from "{{pkg}}";
@@ -102,16 +103,28 @@ const savedPrefs = persistStore(prefs, { name: "app:prefs", storage, registry })
 const savedCart = persistStore(cart, { name: "app:cart", storage, registry });
 
 export async function logout() {
-  await registry.clearAll();
   await Promise.all([
+    registry.clearAll(),
     savedPrefs.switchTo("app:prefs", emptyPrefs),
     savedCart.switchTo("app:cart", emptyCart),
   ]);
 }
 ```
 
-`clearAll` tries every store, also when one of them fails. Then it throws the first error, so catch it if the switch has to happen anyway.
+`clearAll` removes what each store has saved, also a change from right before or in between. `emptyPrefs` and `emptyCart` are [the functions that empty your stores](#the-next-user).
 
-**The state is still in memory** after `clearAll`, and the next change would save it again. That is why the example switches. A page that you load anew does the same: `location.assign("/login")`.
+- **Clear first, and don't wait in between.** `clearAll` removes the entries under the names of now. After the switch, those are other ones.
+- **Don't only clear.** The state is still in memory after `clearAll`, and the next change would save it again.
+- **Leave the user out of the new name**, and put them into the one before, [as above](#an-entry-for-each-user). If an entry can't be removed, `logout` rejects with the error. The entry is still on the device then, but the next one doesn't see it.
 
-To keep the entries for the next login, leave out `clearAll` and only switch. For one store, `saved.clearStorage()` does the same as `clearAll`.
+```ts
+try {
+  await logout();
+} catch {
+  alert("Your data couldn't be removed from this device.");
+}
+```
+
+To keep the entries for the next login, leave out `clearAll`.
+
+For one store, `saved.clearStorage()` removes the entry of now. What changes after it is saved again.

@@ -81,6 +81,12 @@ describe.each(ALL)("a logout with %s", (_, make) => {
           change({ theme: "bye" });
           return switched;
         },
+        "change, switch, clear": ({ api, change, clearAll, reset }, next) => {
+          change({ theme: "bye" });
+          const switched = api.switchTo(next, reset);
+          void clearAll();
+          return switched;
+        },
         "change, clear this one, switch": ({ api, change, reset }, next) => {
           change({ theme: "bye" });
           void api.clearStorage();

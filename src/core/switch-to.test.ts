@@ -219,6 +219,18 @@ describe("switchTo", () => {
     expect(all.source.getState()).toEqual({ notes: ["by b"] });
   });
 
+  it("writes nothing after `destroy`, also when the last save had failed", async () => {
+    let isFull = true;
+    const all = await open({ backend: full(() => isFull) });
+    await settle();
+    all.type("by a");
+    all.api.destroy();
+    isFull = false;
+    expect(all.api.switchTo("b", emptyOf(all))).rejects.toThrow("`destroy`");
+    await settle();
+    expect(saved("a")).toBeUndefined();
+  });
+
   it("tries a save that has failed once more, as the state goes", async () => {
     let isFull = true;
     const all = await open({ backend: full(() => isFull) });
@@ -856,10 +868,11 @@ describe("`switchTo` after a clear", () => {
   });
 
   it("clears the entry of the last user, also in `reset` and after it has failed", async () => {
-    for (const isFailing of [false, true]) {
+    for (const [isFailing, isAll] of [[false], [true], [true, true]]) {
+      const registry = createPersistRegistry();
       save("a", { notes: ["by a"] });
       save("b", { notes: ["by b"] });
-      const all = await open();
+      const all = await open({ registry });
       await all.api
         .switchTo("b", () => {
           if (!isFailing) void all.api.clearStorage();
@@ -867,11 +880,27 @@ describe("`switchTo` after a clear", () => {
           emptyOf(all)();
         })
         .catch(() => {});
-      if (isFailing) await all.api.clearStorage();
+      if (isAll) await registry.clearAll();
+      else if (isFailing) await all.api.clearStorage();
       expect(memory.getItem("a")).toBeNull();
       expect(saved("b")).toEqual({ notes: ["by b"] });
       memory.clear();
     }
+  });
+
+  it("saves nothing of a store that only follows the `reset` of another one", async () => {
+    const one = await open();
+    const two = await open({ name: "two" });
+    one.type("by a");
+    two.type("by a");
+    one.source.subscribe(() =>
+      two.source.setState((all) => ({ ...all, theme: "of one" })),
+    );
+    void two.api.clearStorage();
+    await one.api.switchTo("b", emptyOf(one));
+    await two.api.switchTo("two b", emptyOf(two));
+    await settle();
+    expect(memory.getItem("two")).toBeNull();
   });
 
   it("leaves a name alone that only came after the clear", async () => {

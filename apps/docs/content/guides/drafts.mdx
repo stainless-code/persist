@@ -173,7 +173,7 @@ await draft.switchTo(`application:${userId}`, () => {
 
 What the last user wrote stays under the old name. List all fields, also those that aren't saved. If the form got a record of the last user as its default values, give it other ones too: with TanStack Form in React, they come back when the form is drawn again.
 
-[More about several users](/guides/several-users#the-next-user)
+At a logout, [clear the drafts too](/guides/several-users#clear-everything-at-logout). `persistForm` takes the same `registry`.
 
 ## If your app saves by itself
 

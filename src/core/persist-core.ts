@@ -419,11 +419,10 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * `crossTabEventTarget` — are NOT re-wired here: passing them after creation
    * updates `getOptions()` but attaches no listener / registration.
    *
-   * Another `name` or `storage` is another place, and keeps the state, as for a guest who
-   * logs in and keeps the cart. Call `rehydrate()` after it. What still waits is saved in
-   * the old place, and a load or a save that is on its way ends there. So never empty the
-   * store before you change the name: that is a change, and it would be saved there. For
-   * another user, use {@link switchTo}.
+   * Another `name` or `storage` is another place, and keeps the state. Call `rehydrate()`
+   * after it. What still waits is saved in the old place, and a load or a save that is on
+   * its way ends there. So never empty the store before you change the name: that is a
+   * change, and it would be saved there. For another user, use {@link switchTo}.
    *
    * In the same place, the new options count at once: for a load that is under way, and
    * for a change that waits. A save that has its state already keeps its `version` and
@@ -448,8 +447,8 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * end with it. After `destroy()` it rejects, as `reset` isn't called any more. To keep
    * the state, use {@link setOptions}.
    *
-   * After `clearStorage()`, nothing of the last user is saved again, not even a change that
-   * comes in the same moment. Call no other method in `reset`. `clearStorage()` there
+   * After `clearStorage()` or `clearAll()`, nothing of the last user is saved again, unless
+   * something changes after it. Call no other method in `reset`. `clearStorage()` there
    * removes the entry of the last user.
    *
    * @example
@@ -546,6 +545,9 @@ export interface PersistRegistry {
   /**
    * Wipe every registered store's key. Each registered clear is attempted
    * even if one throws — the first rejection is re-thrown after all run.
+   * What changes until the promise resolves is removed too, as long as the
+   * store keeps its name. At a logout, also call {@link PersistApi.switchTo},
+   * since the state is still in memory.
    */
   clearAll: () => Promise<void>;
 }
@@ -2594,9 +2596,16 @@ export function persistSource<TState, TPersistedState = TState>(
       }
     },
     async flush() {
+      let hasWaited = false;
       while (true) {
         if (isLoading) {
           await loadEnd();
+          continue;
+        }
+        // The store tells it in a moment.
+        if (!hasWaited && hasHydratedFlag && hasUntold()) {
+          hasWaited = true;
+          await Promise.resolve();
           continue;
         }
         if (throttleTimer !== undefined) {
