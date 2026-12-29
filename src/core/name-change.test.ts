@@ -1384,6 +1384,21 @@ describe("a save that goes on under a name that was left", () => {
     expect(memory.getItem("a")).toBeNull();
   });
 
+  it("doesn’t bring back at the end of a load what `clearStorage` removed", async () => {
+    save("a", { notes: ["x"] });
+    const { api, type } = await open({ backend: slowReads(5) });
+    await api.flush();
+    void api.rehydrate();
+    type("typed");
+    void api.clearStorage();
+    await settle(30);
+    expect(memory.getItem("a")).toBeNull();
+    expect(api.getSaveStatus()).toBe("saved");
+    type("later");
+    await api.flush();
+    expect(saved("a")?.notes).toContain("later");
+  });
+
   it("still saves on leaving what was typed after that `clearStorage`", async () => {
     const { api, type } = await open({
       backend: slowReads(5),
@@ -1426,6 +1441,61 @@ describe("a save that goes on under a name that was left", () => {
       await settle();
       expect(memory.getItem("a")).toBeNull();
     }
+  });
+
+  it("is over when `clearAll` is done, also for a store that follows another one later", async () => {
+    for (const backend of [memory, slowReads(1, 10)]) {
+      const registry = createPersistRegistry();
+      const { api, source, type } = await open({ backend, registry });
+      await api.flush();
+      type("x");
+      await api.flush();
+      const cleared = registry.clearAll();
+      void Promise.resolve()
+        .then(() => {})
+        .then(() => source.setState((all) => ({ ...all, theme: "dark" })));
+      await cleared;
+      await settle(30);
+      expect(memory.getItem("a")).toBeNull();
+      type("later");
+      await api.flush();
+      expect(saved("a")?.notes).toContain("later");
+      api.destroy();
+      memory.clear();
+    }
+  });
+
+  it("comes to an end when a listener answers each `clearAll` with a change", async () => {
+    const registry = createPersistRegistry();
+    const { api, type } = await open({ registry });
+    let changes = 0;
+    api.onSaveStatus((status) => {
+      if (status === "saved") type(`${++changes}`);
+    });
+    type("x");
+    await registry.clearAll();
+    expect(changes).toBeLessThan(50);
+    api.destroy();
+  });
+
+  it("doesn’t take along what the next one saves, when `clearAll` is slow", async () => {
+    const registry = createPersistRegistry();
+    const { api, source, type } = await open({
+      backend: slowReads(1, 20),
+      registry,
+    });
+    await api.flush();
+    type("by a");
+    await api.flush();
+    const cleared = registry.clearAll();
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: [] }));
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    type("by the next one");
+    await cleared;
+    await api.flush();
+    expect(saved("a")).toEqual({ notes: ["by the next one"] });
   });
 
   it("isn’t taken for the next name by a `clearAll` right before it", async () => {

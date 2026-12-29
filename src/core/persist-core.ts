@@ -505,6 +505,8 @@ export interface PersistRegistry {
   /**
    * Wipe every registered store's key. Each registered clear is attempted
    * even if one throws — the first rejection is re-thrown after all run.
+   * What changes until the promise resolves is removed too, as long as the
+   * store keeps its name.
    */
   clearAll: () => Promise<void>;
 }
@@ -1138,9 +1140,7 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
-  /** Since `clearStorage`, until something changes. Nothing older may be saved again. */
-  let isCleared = false;
-  /** For a moment after that: what was cleared, for a store that tells a change later. */
+  /** For a moment after `clearStorage`: what was cleared, for a store that tells a change later. */
   let clearedSlice: { slice: TPersistedState } | undefined;
 
   /** What a place held when this version of the app began with it. */
@@ -1209,10 +1209,7 @@ export function persistSource<TState, TPersistedState = TState>(
     try {
       // Twice, as a listener may change the store in answer to the first save.
       for (let pass = 0; pass < 2; pass++) {
-        if (
-          throttleTimer === undefined &&
-          !(writeAfterLoad && !isCleared && at.isLoaded)
-        )
+        if (throttleTimer === undefined && !(writeAfterLoad && at.isLoaded))
           break;
         cancelPendingWrite();
         writeAfterLoad = false;
@@ -1575,7 +1572,6 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
   const rememberClear = () => {
-    isCleared = true;
     if (!source.tellsLater) return;
     try {
       const cleared = (clearedSlice = { slice: getPlainSlice() });
@@ -1677,7 +1673,6 @@ export function persistSource<TState, TPersistedState = TState>(
   // writing after unmount.
   const sourceSubscription = source.subscribe(() => {
     if (isReportOfCleared()) return;
-    if (!internalSetState) isCleared = false;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle. Skip the
@@ -2096,14 +2091,22 @@ export function persistSource<TState, TPersistedState = TState>(
     for (const at of leftPlaces) at.writeGeneration++;
     leftPlaces.clear();
     const at = place;
-    const removal = clear(at);
-    const generation = at.writeGeneration;
-    // The report of a change from before may come only now, and it was saved.
-    await Promise.resolve();
-    await Promise.all([
-      removal,
-      generation !== at.writeGeneration && clear(at),
-    ]);
+    const leaves = leaveCount;
+    let removal = clear(at);
+    let generation = at.writeGeneration;
+    // What changes until this is done goes with it: a store may tell a change from before
+    // only now, or answer one of another store. But not when somebody else is there.
+    let quiet = 0;
+    for (let i = 0; i < 20 && quiet < 5 && leaves === leaveCount; i++) {
+      quiet++;
+      await removal;
+      await Promise.resolve();
+      if (generation === at.writeGeneration || leaves !== leaveCount) continue;
+      removal = clear(at);
+      generation = at.writeGeneration;
+      quiet = 0;
+    }
+    await removal;
   });
 
   const clear = (at: Place): void | Promise<void> => {
@@ -2113,6 +2116,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
+      writeAfterLoad = false;
       rememberClear();
       latestWrite = writeOnItsWay = undefined;
     } else {
