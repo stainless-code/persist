@@ -1266,7 +1266,7 @@ interface Known {
   /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
   isOwed?: boolean;
   /** While the write is on its way. Resolves to whether it has ended well. */
-  writing?: Promise<WriteResult>;
+  writing?: Promise<boolean>;
 }
 
 const NOTHING: Pick<Known, "at" | "encode" | "form"> = { at: 0, form: null };
@@ -2327,21 +2327,6 @@ export function persistSource<TState, TPersistedState = TState>(
     else if (!writeAfterLoad) place.known = { ...loaded, form, isOwed: true };
   };
 
-  /** What was loaded is still on its way to the storage, and may never get there. */
-  const followSaving = async (
-    at: Place,
-    saving: Save,
-    entry: Save["entry"],
-  ) => {
-    const mine = at.known;
-    if (mine) mine.writing = saving.promise;
-    const isDone = await saving.promise;
-    if (!mine || at.known !== mine) return;
-    mine.writing = undefined;
-    // `retryWrite` may have made something else of it.
-    if (!isDone || saving.entry !== entry) knowUnsaved(at);
-  };
-
   // Shared finish/fail epilogue: settle the post-rehydration callback, flip
   // the flag, notify finish-hydration listeners. Failed hydrate still ends
   // hydration — flip the flag or subscribe-writes stay gated forever.
@@ -2469,9 +2454,10 @@ export function persistSource<TState, TPersistedState = TState>(
       const isStale = () =>
         leaves !== leaveCount && generation !== at.writeGeneration;
       // Before the read, which may answer with what was there until the save ended.
-      const saving =
-        at.isBack && at.save && isAlive(at.save, at) ? at.save : undefined;
-      const unsaved = saving?.entry;
+      const unsaved =
+        at.isBack && at.save && isAlive(at.save, at)
+          ? at.save.entry
+          : undefined;
       /** Whether it turned out that this tab is too old. */
       const isStopped = (stamp: SavedStamp | null | undefined) => {
         if (start !== at.start || !isNewer(stamp, at)) return false;
@@ -2551,13 +2537,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // The app may have gone to another place, and taken this state along.
       if (at !== place) rememberState(0, true);
       else if (resolved.migrated) at.known = undefined;
-      else if (live && resolved.state !== undefined) {
-        knowLoaded(loaded);
-        if (saving?.generation === at.writeGeneration)
-          followSaving(at, saving, unsaved);
-        // A clear has ended it, and nothing was typed after that.
-        else if (saving && !writeAfterLoad) rememberState(-Infinity);
-      }
+      else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
 
       if (resolved.migrated) {
