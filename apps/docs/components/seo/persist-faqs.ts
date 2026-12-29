@@ -36,6 +36,11 @@ export const PERSIST_FAQS = [
       "Your store keeps working, and `onError` gets the error. You can also [save a smaller state](/guides/full-storage).",
   },
   {
+    question: "What if the browser blocks storage?",
+    answer:
+      "Some people block all site data. Your app still works, nothing is saved, and `onError` hears about it. This needs Persist 0.4.2 or newer: before, creating the store threw an error.",
+  },
+  {
     question: "Do I have to clean up?",
     answer:
       "Not for a store that lives as long as your app. If it goes away before that, call `destroy()`: [A store that belongs to one component](/frameworks/react#a-store-that-belongs-to-one-component).",
