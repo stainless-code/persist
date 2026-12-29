@@ -50,7 +50,8 @@ const persist = persistSource(
 ## Contracts agents must not invent
 
 - **Hydration write gate** — `setState` before hydrate settles does not clobber storage. Don't double-gate manually.
-- **`throttleMs`** — trailing-only; first write waits out the window. `destroy()` flushes pending writes.
+- **`throttleMs`** — trailing-only; first write waits out the window. `flush()` writes a pending change now, and the store goes on being saved. `destroy()` flushes too, and ends it.
+- **Leaving the page** — `flush()` on `visibilitychange` when `document.visibilityState === "hidden"`. Never `destroy()` there: a page that comes back would not be saved any more.
 - **`maxAge`** — opt-in; prefs should not silently expire.
 - **`instanceof Promise`** on reads — not thenable duck-typing.
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
@@ -59,7 +60,7 @@ const persist = persistSource(
 
 ## `PersistApi` (keep the reference)
 
-`rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
+`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
 
 ## Hydration signal for UI
 
