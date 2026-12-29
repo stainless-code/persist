@@ -1684,6 +1684,25 @@ describe("a change of something that isn’t saved", () => {
     }
   });
 
+  it("is tried again with `retryWrite` for an entry that is gone, also with a load in between", async () => {
+    const { backend, fail } = createLog(5);
+    const { api, touch, type } = await openMenu({
+      backend,
+      retryWrite: tryAgain,
+    });
+    await api.flush();
+    type("x");
+    await api.flush();
+    await settle();
+    memory.removeItem("a");
+    fail(1);
+    touch();
+    void api.rehydrate();
+    await settle(60);
+    expect(saved("a")?.notes).toEqual(["x"]);
+    expect(api.getSaveStatus()).toBe("saved");
+  });
+
   it("saves the state again while a removal is still on its way", async () => {
     const { api, touch, type } = await openMenu({ backend: slowReads(1, 20) });
     await api.flush();
