@@ -1,5 +1,17 @@
 # @stainless-code/persist
 
+## 0.6.0
+
+### Minor Changes
+
+- [#84](https://github.com/stainless-code/persist/pull/84) [`3b4db44`](https://github.com/stainless-code/persist/commit/3b4db44354aabbd0467a618223d54488d4883a70) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Keep half-written forms, with React Hook Form and TanStack Form.
+
+  - **`persistForm(form, { name, fields })`** saves a form while it differs from its default values. After a reload or a closed tab, the text is there again.
+  - **A draft ends by itself**, when the form was sent or reset. It stays when sending fails.
+  - **You name the fields.** A password is never saved because somebody forgot about it.
+
+  The imports are `sources/react-hook-form` (7.61 or newer) and `sources/tanstack-form`.
+
 ## 0.5.0
 
 ### Minor Changes
