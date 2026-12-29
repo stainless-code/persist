@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { compare, isSame, itemsOn, kindOf, put, show } from "./compare";
+import { compare, copyOf, isSame, itemsOn, kindOf, put, show } from "./compare";
 
 const off = (app: unknown, after: unknown, slice = app) =>
   compare({ app, after, slice, saved: after })
@@ -112,8 +112,68 @@ describe("isSame", () => {
     expect(isSame(0, -0)).toBe(true);
     expect(isSame(NaN, NaN)).toBe(true);
     expect(isSame([1], { 0: 1 })).toBe(false);
+    expect(isSame([], new Array(3))).toBe(false);
     // Nobody can look into these, so nobody can say that they are the same.
     expect(isSame(new WeakMap(), new WeakMap())).toBe(false);
+  });
+});
+
+describe("a value that contains itself in many ways", () => {
+  it("is compared once", () => {
+    const make = () => {
+      const node: Record<string, unknown> = {};
+      node.x = node;
+      node.y = node;
+      return { node };
+    };
+    expect(isSame(make(), make())).toBe(true);
+    expect(isSame(make(), { node: { x: 1, y: 2 } })).toBe(false);
+    expect(copyOf(make())).toEqual(make());
+  });
+});
+
+describe("a part that is reached in very many ways", () => {
+  it("ends", () => {
+    let node: object = { end: 1 };
+    for (let depth = 0; depth < 40; depth++) node = { a: node, b: node };
+    expect(off({ node }, { node: copyOf(node) })).toEqual([]);
+  });
+});
+
+describe("a list and an object with the same keys", () => {
+  it("are different", () => {
+    expect(off({ a: [1] }, { a: { 0: 1 } })).toEqual(["a"]);
+    expect(off({ a: new Array(3) }, { a: [] })).toEqual(["a"]);
+  });
+});
+
+describe("a file", () => {
+  it("is a guess when its size and type are the same", () => {
+    const rows = compare({
+      app: { photo: new Blob(["a"]) },
+      after: { photo: new Blob(["b"]) },
+      slice: {},
+      saved: {},
+    });
+    const [sure] = compare({
+      app: { photo: new Blob(["a"]) },
+      after: { photo: new Blob(["bb"]) },
+      slice: { photo: 1 },
+      saved: {},
+    });
+    expect(rows[0]).toMatchObject({ isOff: false, isGuess: true });
+    expect(sure).toMatchObject({ isOff: true, isGuess: false });
+  });
+});
+
+describe("copyOf", () => {
+  it("keeps the length of a list, and copies dates, maps and sets", () => {
+    const value = { a: new Array(3), d: new Date(1), m: new Map([[1, {}]]) };
+    const copy = copyOf(value);
+    expect(copy).toEqual(value);
+    expect(copy.a).toHaveLength(3);
+    expect(copy.d).not.toBe(value.d);
+    expect(copy.m.get(1)).not.toBe(value.m.get(1)!);
   });
 });
 

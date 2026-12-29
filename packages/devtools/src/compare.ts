@@ -15,6 +15,8 @@ export interface Row {
   isWritten?: boolean;
   /** It comes back, but as something else, such as a date as text. */
   isOtherKind?: boolean;
+  /** A file looks the same by its size and type. That isn't enough if a write failed. */
+  isGuess?: boolean;
   /** `partialize` leaves it out, so nobody expects it back. */
   isLeftOut?: boolean;
 }
@@ -33,18 +35,31 @@ const isBag = (value: unknown): value is Bag => {
 const isAction = (value: unknown): boolean =>
   typeof value === "function" || typeof value === "symbol";
 
-const DEEP_ENOUGH = 30;
+const isBlob = (value: unknown): value is Blob =>
+  typeof Blob !== "undefined" && value instanceof Blob;
+
+/** Two lists of one length, or two objects. */
+const isSameContainer = (a: Bag, b: Bag): boolean =>
+  Array.isArray(a) === Array.isArray(b) &&
+  (!Array.isArray(a) || a.length === (b as unknown as unknown[]).length);
 
 const isSameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((byte, index) => byte === b[index]);
 
-export const isSame = (a: unknown, b: unknown, depth = 0): boolean => {
+/** Pairs that are being compared already count as the same: a value can contain itself. */
+export const isSame = (
+  a: unknown,
+  b: unknown,
+  pairs = new Map<object, Set<object>>(),
+): boolean => {
   if (a === b || Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
-  // A value that contains itself. Everything on the way here was the same.
-  if (depth > DEEP_ENOUGH) return true;
-  const deeper = (x: unknown, y: unknown) => isSame(x, y, depth + 1);
-  if (isBag(a) && isBag(b) && Array.isArray(a) === Array.isArray(b)) {
+  const partners = pairs.get(a) ?? new Set();
+  if (partners.has(b)) return true;
+  pairs.set(a, partners.add(b));
+  const deeper = (x: unknown, y: unknown) => isSame(x, y, pairs);
+  if (isBag(a) && isBag(b)) {
+    if (!isSameContainer(a, b)) return false;
     const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     return [...keys].every((key) => deeper(a[key], b[key]));
   }
@@ -64,10 +79,9 @@ export const isSame = (a: unknown, b: unknown, depth = 0): boolean => {
     return isSameBytes(new Uint8Array(a), new Uint8Array(b as ArrayBuffer));
   }
   if (a instanceof Error) return String(a) === String(b);
-  if (typeof Blob !== "undefined" && a instanceof Blob) {
-    const other = b as Blob;
-    return a.size === other.size && a.type === other.type;
-  }
+  // Its content can only be read later. See `isGuess` for what that means.
+  if (isBlob(a))
+    return a.size === (b as Blob).size && a.type === (b as Blob).type;
   // Nothing to see from outside, so nobody can say that it is the same.
   return Object.keys(a).length > 0 && deeper({ ...a }, { ...b });
 };
@@ -124,6 +138,9 @@ export interface Sides {
   saved: unknown;
 }
 
+/** A part that is reached in many ways is shown once for each, and that can explode. */
+const MOST_ROWS = 100_000;
+
 /** Every value, one below the other. */
 export const compare = (sides: Sides): Row[] => {
   const rows: Row[] = [];
@@ -136,9 +153,12 @@ export const compare = (sides: Sides): Row[] => {
     // An empty list is a value: it can be missing in the storage like any other.
     const canOpen =
       isBag(value) &&
+      rows.length < MOST_ROWS &&
       Object.keys(value).length > 0 &&
       !parents.has(value) &&
-      (isLeftOut || after === undefined || isBag(after));
+      (isLeftOut ||
+        after === undefined ||
+        (isBag(after) && Array.isArray(after) === Array.isArray(value)));
     if (!canOpen) {
       if (isAction(value)) return;
       const isOff = !isLeftOut && !isSame(app, after);
@@ -154,6 +174,7 @@ export const compare = (sides: Sides): Row[] => {
           after !== undefined &&
           kindOf(app) !== kindOf(after),
         isWritten: isSame(slice, saved),
+        isGuess: !isOff && isBlob(app),
         isLeftOut,
       });
       return;
@@ -196,10 +217,29 @@ export const itemsOn = (state: unknown, path: Path): unknown[] => {
 
 /** For values of the app that the panel hands to a function of the app. */
 export const copyOf = <T>(value: T, seen = new Map<unknown, unknown>()): T => {
-  if (!isBag(value)) return value;
+  if (typeof value !== "object" || value === null) return value;
   if (seen.has(value)) return seen.get(value) as T;
-  const copy = (Array.isArray(value) ? [] : {}) as Bag;
-  seen.set(value, copy);
+  const keep = <C>(copy: C): C => {
+    seen.set(value, copy);
+    return copy;
+  };
+  if (value instanceof Date) return keep(new Date(value)) as T;
+  if (value instanceof Map) {
+    const copy = keep(new Map());
+    for (const [key, inner] of value) {
+      copy.set(copyOf(key, seen), copyOf(inner, seen));
+    }
+    return copy as T;
+  }
+  if (value instanceof Set) {
+    const copy = keep(new Set());
+    for (const inner of value) copy.add(copyOf(inner, seen));
+    return copy as T;
+  }
+  if (!isBag(value)) return value;
+  const copy = keep(
+    (Array.isArray(value) ? new Array(value.length) : {}) as Bag,
+  );
   for (const [key, inner] of Object.entries(value)) {
     copy[key] = copyOf(inner, seen);
   }

@@ -129,16 +129,45 @@ describe("what the devtools see", () => {
 
   it("has a start that doesn’t change with a state that changes in place", () => {
     setUp("development", true);
-    const state = { items: [{ count: 0 }], since: new Date(0) };
+    const state = {
+      items: [{ count: 0 }],
+      since: new Date(0),
+      tags: new Set(["a"]),
+      sizes: new Map([["m", { left: 1 }]]),
+      empty: new Array<number>(3),
+    };
     persistSource(createMockSource(state), {
       name: "live",
       storage: createJSONStorage<typeof state>(() => memory),
     });
     state.items[0]!.count = 5;
+    state.since.setTime(99);
+    state.tags.add("b");
+    state.sizes.get("m")!.left = 0;
     expect(stores()[0]?.initial).toEqual({
       items: [{ count: 0 }],
       since: new Date(0),
+      tags: new Set(["a"]),
+      sizes: new Map([["m", { left: 1 }]]),
+      empty: new Array(3),
     });
+  });
+
+  it("says that an entry was deleted only once it is", async () => {
+    setUp("development", true);
+    const { api } = save();
+    await waitForHydration(api.hasHydrated);
+    memory.removeItem = () => {
+      throw new Error("denied");
+    };
+    expect(() => api.clearStorage()).toThrow("denied");
+    expect(heard()).toEqual(["cart empty"]);
+    memory.removeItem = (() => Promise.reject(new Error("later"))) as never;
+    await expect(api.clearStorage()).rejects.toThrow("later");
+    expect(heard()).toEqual(["cart empty"]);
+    memory.removeItem = (() => Promise.resolve()) as never;
+    await api.clearStorage();
+    expect(heard()).toEqual(["cart empty", "cart cleared"]);
   });
 
   it("doesn’t keep a store that the app has let go of", async () => {

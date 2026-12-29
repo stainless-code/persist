@@ -132,6 +132,10 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
   let placeCount = 0;
   /** They were created while the storage was blocked, so they have only their defaults. */
   const unloaded = new WeakSet<InspectedStore>();
+  const removed = new WeakMap<
+    Look,
+    { from: PersistStorage<unknown> | undefined; saves: number }
+  >();
   /** From the storage that refuses to the real one behind it. */
   const real = new WeakMap<object, PersistStorage<unknown>>();
   const sources = new Map<InspectedStore, () => void>();
@@ -189,7 +193,10 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     if (!storage || !store.api.hasHydrated()) return {};
     try {
       const raw = storage.raw as
-        | { getItem?: (key: string) => unknown }
+        | {
+            getItem?: (key: string) => unknown;
+            setItem?: (key: string, value: unknown) => unknown;
+          }
         | undefined;
       const text =
         typeof raw?.getItem === "function"
@@ -198,6 +205,12 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       // Nothing there: don't wake the decoder, which may delete what it can't read.
       if (text === undefined && raw?.getItem) return {};
       const saved = (await storage.getItem(name)) ?? undefined;
+      // With `clearCorruptOnFailure`, reading has deleted what it can't read. That is for
+      // the next load to do, not for somebody who only looks.
+      if (!saved && raw?.getItem && raw.setItem) {
+        const isGone = ((await raw.getItem(name)) ?? undefined) === undefined;
+        if (isGone) await raw.setItem(name, text);
+      }
       const isText =
         typeof text === "string" && placeOf(raw) !== placeOf(undefined);
       return {
@@ -314,7 +327,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     const isDropped = saved && dropped(store, saved);
     if (isDropped) return failed(isDropped.short, isDropped.why);
     const off = rows.filter((row) => row.isOff);
-    if (status === "failed" && (off.length > 0 || !saved)) {
+    const isGuess = rows.some((row) => row.isGuess);
+    if (status === "failed" && (off.length > 0 || !saved || isGuess)) {
       return failed(
         "Not saved",
         `Not saved: ${reason ?? "the storage said no"}.`,
@@ -484,6 +498,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
           if (!wasLoaded) unloaded.add(store);
           stop();
         }
+        // It loads after all, so what it changes from now on is worth saving.
+        unloaded.delete(store);
         return storage.getItem(name);
       },
       setItem(name, value) {
@@ -542,7 +558,9 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
         else refuse(store);
       }
     },
-    async remove({ name, store }) {
+    async remove(look) {
+      const { name, store } = look;
+      removed.set(look, { from: storageOf(store), saves: store.saves });
       try {
         await store.api.clearStorage();
         return true;
@@ -553,12 +571,22 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
         schedule();
       }
     },
-    async restore({ name, saved, store }) {
+    async restore(look) {
+      const { name, saved, store } = look;
+      const before = removed.get(look);
       const storage = storageOf(store);
-      // Something newer was saved, or the store is gone, as after a logout.
-      if (!saved || !storage || !living().includes(store)) return;
-      if (await storage.getItem(name)) return;
+      /** Nothing newer was saved, and the store is still there, with this storage. */
+      const isStillRight = () =>
+        living().includes(store) &&
+        storageOf(store) === before?.from &&
+        store.saves === before?.saves &&
+        store.api.getSaveStatus() !== "saving";
+      if (!saved || !storage) return;
       try {
+        // Another tab may have saved. Only an async storage leaves time after this.
+        const now = storage.getItem(name);
+        if (now instanceof Promise ? await now : now) return;
+        if (!isStillRight()) return;
         await storage.setItem(name, saved);
         note(name, "restored");
       } catch {

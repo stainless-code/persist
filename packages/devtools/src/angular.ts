@@ -19,9 +19,9 @@ export const persistDevtools = (): PersistDevtoolsPlugin => ({
   name: "Persist",
   render: () => (inputs, element) => {
     // The shell calls this where `effect` is allowed.
-    const { destroy } = effect(() => draw(element, inputs()));
+    const drawing = effect(() => draw(element, inputs()));
     return () => {
-      destroy();
+      drawing.destroy();
       erase(element);
     };
   },

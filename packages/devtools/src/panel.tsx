@@ -205,7 +205,7 @@ const Tree = ({ look }: { look: Look }) => {
     <div class="tree mono">
       {[...hidden.slice(0, ROWS_AT_ONCE), ...rows.slice(0, count)].map(
         (row) => (
-          <Leaf key={row.path.join("\0")} look={look} row={row} />
+          <Leaf key={JSON.stringify(row.path)} look={look} row={row} />
         ),
       )}
       {rows.length === 0 && <div class="leaf quiet">It has no values.</div>}

@@ -35,7 +35,7 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 - **Don't register stores.** Every store that Persist looks after shows up by itself, and leaves with `destroy()`.
 - **Install both packages as dev dependencies.** If the app renders `<TanStackDevtools>` in production too, a tab without content is left: render it in development only.
 - **It works only where `process.env.NODE_ENV` is `"development"`.** Not in tests, not on a server.
-- **The pretended storage ends with a reload**, or with the switch back to "works". Then Persist saves what failed meanwhile.
+- **The pretended storage ends with the switch back to "works"**, and Persist saves what failed meanwhile. A reload ends it too, but what wasn't saved is gone, as in real life.
 
 ## Read a report
 

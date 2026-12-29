@@ -137,9 +137,10 @@ npm install -D {{pkg}}-devtools @tanstack/devtools
 import { persistDevtools } from "{{pkg}}-devtools";
 import { TanStackDevtoolsCore } from "@tanstack/devtools";
 
-new TanStackDevtoolsCore({ plugins: [persistDevtools()] }).mount(
-  document.querySelector("#devtools"),
-);
+const element = document.createElement("div");
+document.body.append(element);
+
+new TanStackDevtoolsCore({ plugins: [persistDevtools()] }).mount(element);
 ```
 
 </Tab>

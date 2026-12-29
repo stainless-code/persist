@@ -332,6 +332,8 @@ export interface InspectedStore {
   save: () => void;
   /** The last thing that went wrong, if nothing went well since. */
   problem?: InspectEvent;
+  /** How often it was saved, to tell whether that happened since. */
+  saves: number;
 }
 
 /** @internal */
@@ -764,14 +766,32 @@ interface Inspection {
 /** Some stores change their state in place, and the start would change along with it. */
 function copyPlain<T>(value: T, seen = new Map<unknown, unknown>()): T {
   if (typeof value !== "object" || value === null) return value;
+  if (seen.has(value)) return seen.get(value) as T;
+  const keep = <C>(copy: C): C => {
+    seen.set(value, copy);
+    return copy;
+  };
+  if (value instanceof Date) return keep(new Date(value)) as T;
+  if (value instanceof Map) {
+    const copy = keep(new Map());
+    for (const [key, inner] of value) {
+      copy.set(copyPlain(key, seen), copyPlain(inner, seen));
+    }
+    return copy as T;
+  }
+  if (value instanceof Set) {
+    const copy = keep(new Set());
+    for (const inner of value) copy.add(copyPlain(inner, seen));
+    return copy as T;
+  }
   const prototype: unknown = Object.getPrototypeOf(value);
   const isList = Array.isArray(value);
   if (!isList && prototype !== Object.prototype && prototype !== null) {
     return value;
   }
-  if (seen.has(value)) return seen.get(value) as T;
-  const copy: Record<string, unknown> = isList ? ([] as never) : {};
-  seen.set(value, copy);
+  const copy = keep(
+    (isList ? new Array(value.length) : {}) as Record<string, unknown>,
+  );
   for (const [key, inner] of Object.entries(value)) {
     copy[key] = copyPlain(inner, seen);
   }
@@ -805,6 +825,7 @@ function joinInspectHub(store: InspectedStore): Inspection {
         if (hub.log.length > INSPECT_LOG_LENGTH) hub.log.shift();
       }
       store.problem = error ? hub.log.at(-1) : undefined;
+      if (what === "saved") store.saves++;
       changed();
     },
     leave() {
@@ -834,6 +855,7 @@ function inspect(
         initial: copyPlain(source.getState()),
         getStorage: () => undefined,
         save() {},
+        saves: 0,
         ...rest,
       });
     }
@@ -1476,8 +1498,13 @@ export function persistSource<TState, TPersistedState = TState>(
       latestWrite = undefined;
       writeOnItsWay = undefined;
       setSaveStatus("saved");
-      inspection?.tell("cleared");
-      return storage?.removeItem(options.name);
+      const removal = storage?.removeItem(options.name);
+      if (!inspection) return removal;
+      const { tell } = inspection;
+      if (removal instanceof Promise)
+        return removal.then(() => tell("cleared"));
+      tell("cleared");
+      return removal;
     },
     rehydrate: hydrate,
     hasHydrated: () => hasHydratedFlag,

@@ -21,7 +21,9 @@ const withPanel = (use: (panel: typeof import("./panel")) => void): void => {
   // would keep the file for production. A page without a bundler has no `process`.
   try {
     if (process.env.NODE_ENV === "development") {
-      void import("./panel").then(use);
+      import("./panel").then(use).catch((error: unknown) => {
+        console.error("[persist-devtools] The panel can’t be shown:", error);
+      });
     }
   } catch {}
 };

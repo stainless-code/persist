@@ -1,4 +1,8 @@
-import { createStorage, persistSource } from "@stainless-code/persist";
+import {
+  createStorage,
+  jsonCodec,
+  persistSource,
+} from "@stainless-code/persist";
 import type { PersistOptions, StateStorage } from "@stainless-code/persist";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -444,4 +448,92 @@ it("stops when the shell closes it", async () => {
   plugin.destroy();
   await see(() => expect(listeners.size).toBe(before));
   expect(page()).toBeUndefined();
+});
+
+it("drops an Undo that something has overtaken", async () => {
+  const run = async (
+    name: string,
+    meanwhile: (saved: ReturnType<typeof save<{ a: number }>>) => void,
+  ) => {
+    const map = new Map<string, string>();
+    let isSlow = false;
+    const backend: StateStorage = {
+      getItem: async (key) => {
+        const value = map.get(key) ?? null;
+        if (isSlow) await settle(60);
+        return value;
+      },
+      setItem: async (key, value) => void map.set(key, value),
+      removeItem: async (key) => void map.delete(key),
+    };
+    const storage = createStorage<{ a: number }>(() => backend, jsonCodec());
+    const saved = save({ a: 1 }, { name, storage });
+    await settle();
+    saved.source.setState(() => ({ a: 2 }));
+    draw();
+    await see(() => expect(answer()).toBe("Yes."));
+    press("Delete");
+    await see(() => expect(all(".toast")).toHaveLength(1));
+    isSlow = true;
+    all(".toast button")[0]!.click();
+    await settle(10);
+    meanwhile(saved);
+    await settle(150);
+    saved.api.destroy();
+    await see(() => expect(all(".nobody")).toHaveLength(1));
+    return map.get(name);
+  };
+  expect(await run("undone", () => {})).toContain('"a":2');
+  expect(
+    await run("saved", ({ source }) => source.setState(() => ({ a: 3 }))),
+  ).toContain('"a":3');
+  expect(await run("left", ({ api }) => api.destroy())).toBeUndefined();
+  const other = new Map<string, unknown>();
+  expect(
+    await run("moved", ({ api }) =>
+      api.setOptions({
+        storage: {
+          getItem: () => null,
+          setItem: (key, value) => void other.set(key, value),
+          removeItem: () => {},
+        },
+      }),
+    ),
+  ).toBeUndefined();
+  expect(other.size).toBe(0);
+});
+
+it("puts back what the clean-up of the codec deletes while it looks", async () => {
+  const storage = createStorage<{ a: number }>(
+    () => localStorage,
+    jsonCodec(),
+    {
+      clearCorruptOnFailure: true,
+    },
+  );
+  save({ a: 1 }, { name: "cart", storage });
+  await settle();
+  localStorage.setItem("cart", "{{{");
+  draw();
+  await see(() => expect(text(".row")).toEqual(["cartCan’t be read"]));
+  await settle();
+  expect(localStorage.getItem("cart")).toBe("{{{");
+});
+
+it("saves a change of a store that has loaded after all", async () => {
+  save({ a: 1 }, { name: "first" });
+  draw();
+  await see(() => expect(all(".row")).toHaveLength(1));
+  localStorage.setItem("cart", entry({ count: 9 }));
+  press("is blocked");
+  const { api, source } = save({ count: 0 }, { name: "cart" });
+  await settle();
+  press("is full");
+  await api.rehydrate();
+  expect(source.getState().count).toBe(9);
+  source.setState(() => ({ count: 10 }));
+  press("works");
+  await settle();
+  expect(source.getState().count).toBe(10);
+  expect(localStorage.getItem("cart")).toContain('"count":10');
 });
