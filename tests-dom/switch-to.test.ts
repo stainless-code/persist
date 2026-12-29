@@ -241,6 +241,25 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(read()).toEqual({ ...START, theme: "blue" });
   });
 
+  it("is saved again only after a change, so that `maxAge` counts from there", async () => {
+    localStorage.setItem(
+      "b",
+      '{"state":{"theme":"blue"},"version":0,"timestamp":1}',
+    );
+    const raw = localStorage.getItem("b");
+    const { api, change } = await open();
+    change(typed);
+    await api.switchTo("b");
+    await settle();
+    expect(localStorage.getItem("b")).toBe(raw);
+    await api.rehydrate();
+    await settle();
+    expect(localStorage.getItem("b")).toBe(raw);
+    change({ theme: "red" });
+    await settle();
+    expect(saved("b")).toMatchObject({ theme: "red" });
+  });
+
   it("finds everything again when they come back", async () => {
     const { api, change, read } = await open();
     change(typed);
@@ -342,6 +361,63 @@ describe("what a switch leaves as it was", () => {
     await api.switchTo("c");
     expect(state.cart.items).toHaveLength(1);
     expect(state.prices.get("tea")!.eur).toBe(3);
+  });
+
+  it("a part of a Valtio proxy that was replaced or removed", async () => {
+    const list = ref([] as number[]);
+    const start = {
+      list,
+      tags: proxySet(["start"]) as Set<string> | null,
+      prices: proxyMap([["tea", { eur: 3 }]]) as Map<
+        string,
+        { eur: number }
+      > | null,
+      cart: { items: [1] } as { items: number[] } | null,
+      seen: new Set(["start"]),
+      day: new Date(5),
+    };
+    const state = proxy(start);
+    const { cart } = state;
+    const api = await open(
+      persistProxy(state, { name: "a", partialize: () => ({}) }),
+    );
+    for (const next of ["b", "c"]) {
+      state.list = [42] as never;
+      state.tags = null;
+      state.prices = null;
+      state.cart!.items.push(2);
+      state.cart = null;
+      state.seen.add("of a");
+      state.day.setTime(9);
+      await api.switchTo(next);
+      expect(state.list).toBe(list);
+      expect([...state.tags!]).toEqual(["start"]);
+      expect(plain([...state.prices!])).toEqual([["tea", { eur: 3 }]]);
+      expect(state.cart).toBe(cart);
+      expect(plain(state.cart)).toEqual({ items: [1] });
+      expect([...state.seen]).toEqual(["start"]);
+      expect(state.day.getTime()).toBe(5);
+      state.tags!.add("new");
+      state.prices!.set("rum", { eur: 9 });
+      state.prices!.get("tea")!.eur = 4;
+      expect(state.tags!.size).toBe(2);
+      expect(state.prices!.get("tea")!.eur).toBe(4);
+    }
+  });
+
+  it("a change of a Valtio proxy in the moment before a load", async () => {
+    const state = proxy({ theme: "light", notes: [] as string[] });
+    const api = await open(persistProxy(state, { name: "a" }));
+    save("a", { theme: "dark" });
+    // Not told yet when the load comes: it must not be taken for a part of it.
+    api.onHydrate(() => {});
+    void api.rehydrate();
+    for (let tick = 0; tick < 8; tick++) {
+      state.notes.push(String(tick));
+      await Promise.resolve();
+    }
+    await settle();
+    expect(saved("a")?.notes).toEqual([..."01234567"]);
   });
 
   it("a Valtio state that contains itself", async () => {

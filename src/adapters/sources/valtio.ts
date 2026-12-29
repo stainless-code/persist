@@ -52,70 +52,73 @@ const withLiveParts = (before: object, live: object) => {
   return revive;
 };
 
-/** A snapshot can't be written to, and a `ref` is the object of the app itself. */
-const isOfSnapshot = (value: unknown): value is Parts => {
-  if (!isObject(value)) return false;
-  const keys = Reflect.ownKeys(value);
-  // A file or a date has no keys, but it isn't empty.
-  if (keys.length === 0)
-    return Object.getPrototypeOf(value) === Object.prototype;
-  return keys.every(
-    (key) =>
-      (key === "length" && Array.isArray(value)) ||
-      Object.getOwnPropertyDescriptor(value, key)!.writable === false,
-  );
-};
+const isIterable = (value: object): value is Iterable<unknown> =>
+  Symbol.iterator in value && !Array.isArray(value);
 
-const isSameKind = (a: object, b: object): boolean =>
-  Array.isArray(a) === Array.isArray(b) &&
-  Object.getPrototypeOf(a) === Object.getPrototypeOf(b);
-
-/** A part of a snapshot, as something that can be changed. */
-const thaw = (value: unknown, done = new Map<unknown, Parts>()): unknown => {
-  if (!isOfSnapshot(value)) return value;
-  const known = done.get(value);
-  if (known) return known;
-  const copy = (
-    Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
-  ) as Parts;
-  done.set(value, copy);
-  for (const key of enumerableKeys(value)) copy[key] = thaw(value[key], done);
-  return copy;
-};
+/** What Valtio leaves alone and the app may change in place. The core has a copy. */
+const isPlainHolder = (value: unknown): boolean =>
+  value instanceof Map || value instanceof Set || value instanceof Date;
 
 /**
- * Writes a snapshot back into the parts that are there, so that `const { cart } = state`
- * goes on working, and so do a class and a value that is worked out from others.
+ * Remembers which part of the proxy each part of the start was. Returns a function that
+ * puts these parts back with what they held. So `const { cart } = state` goes on working,
+ * and so do a class, a `ref`, a `proxyMap`, and a value that is worked out from others.
  */
-const restore = (
-  live: object,
-  start: object,
-  done = new Set<unknown>(),
-): void => {
-  if (done.has(start)) return;
-  done.add(start);
-  // `proxyMap` and `proxySet` keep what they hold to themselves.
-  if (Symbol.iterator in live && !Array.isArray(live)) {
-    const [to, from] = [live, start] as [Map<unknown, unknown>, object];
-    to.clear();
-    if ("set" in to) {
-      for (const [key, value] of from as typeof to) to.set(key, thaw(value));
-    } else {
-      const items = to as unknown as Set<unknown>;
-      for (const item of from as typeof items) items.add(thaw(item));
-    }
-    return;
-  }
-  if (Array.isArray(live)) live.length = (start as unknown[]).length;
-  const [to, from] = [live as Parts, start as Parts];
-  for (const key of enumerableKeys(to)) if (!(key in from)) delete to[key];
-  for (const key of enumerableKeys(from)) {
-    const [now, then] = [to[key], from[key]];
-    if (Object.is(now, then)) continue;
-    if (isObject(now) && isOfSnapshot(then) && isSameKind(now, then)) {
-      restore(now, then, done);
-    } else to[key] = thaw(then);
-  }
+const rememberParts = (start: object, proxyObject: object) => {
+  const origins = new Map<unknown, object>();
+  const pair = (part: unknown, origin: unknown) => {
+    // The same object on both sides is one that Valtio doesn't look into.
+    if (!isObject(part) || !isObject(origin) || part === origin) return;
+    if (origins.has(part)) return;
+    origins.set(part, origin);
+    if (isIterable(part) && isIterable(origin)) {
+      const items = [...origin];
+      [...part].forEach((item, index) => pair(item, items[index]));
+    } else for (const key of enumerableKeys(part)) pair(part[key], origin[key]);
+  };
+  pair(start, proxyObject);
+
+  return (copy: unknown): void => {
+    const done = new Set<unknown>();
+    const restore = (part: unknown, copied: unknown): unknown => {
+      const origin = origins.get(part) as Parts | undefined;
+      if (!origin) return isPlainHolder(part) ? copied : part;
+      if (done.has(part)) return origin;
+      done.add(part);
+      const then = part as Parts;
+      if (isIterable(origin)) {
+        // `proxyMap` and `proxySet` keep what they hold to themselves. The list of an entry
+        // is a new one each time, and only its parts are known.
+        const [map, set] = [origin, origin] as unknown as [
+          Map<unknown, unknown>,
+          Set<unknown>,
+        ];
+        const items = [...(part as Iterable<unknown>)];
+        map.clear();
+        for (const item of items) {
+          if (!("set" in map)) set.add(restore(item, item));
+          else {
+            const [key, value] = item as [unknown, unknown];
+            map.set(restore(key, key), restore(value, value));
+          }
+        }
+        return origin;
+      }
+      if (Array.isArray(origin)) origin.length = (part as unknown[]).length;
+      for (const key of enumerableKeys(origin)) {
+        if (!(key in then)) delete origin[key];
+      }
+      for (const key of enumerableKeys(then)) {
+        const value = restore(
+          then[key],
+          isObject(copied) ? copied[key] : undefined,
+        );
+        if (!Object.is(origin[key], value)) origin[key] = value;
+      }
+      return origin;
+    };
+    restore(start, copy);
+  };
 };
 
 /**
@@ -134,14 +137,21 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
   proxyObject: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
-  // Nothing changes it, and it knows more than a copy: what is a class, and what a `ref`.
-  const start = snapshot(proxyObject);
-  let restored: unknown;
+  const restoreParts = rememberParts(
+    snapshot(proxyObject) as object,
+    proxyObject,
+  );
+  /** Valtio tells a change a moment later. This is the state it told of last. */
+  let told: unknown = snapshot(proxyObject);
+  /** The state after a change by Persist, which nobody has to save. */
+  let own: unknown;
   return persistSource(
     {
       getState: () => snapshot(proxyObject) as TState,
       setState: (updater) => {
         const before = snapshot(proxyObject) as TState;
+        // A change by the user that is still to be told. It must not get lost in this one.
+        const hasNews = before !== told;
         const next = updater(before);
         const revive = withLiveParts(before, proxyObject);
         const live = proxyObject as Parts;
@@ -151,15 +161,16 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
             live[key] = revive(value);
           }
         }
+        if (!hasNews) told = own = snapshot(proxyObject);
       },
-      replaceState: () => {
-        restore(proxyObject, start as object);
-        restored = snapshot(proxyObject);
+      replaceState: (state) => {
+        restoreParts(state);
+        told = own = snapshot(proxyObject);
       },
       subscribe: (listener) => {
         const unsub = subscribe(proxyObject, () => {
-          // Valtio tells it a moment later, when it looks like a change of the user.
-          if (snapshot(proxyObject) !== restored) listener();
+          told = snapshot(proxyObject);
+          if (told !== own) listener();
         });
         return { unsubscribe: unsub };
       },

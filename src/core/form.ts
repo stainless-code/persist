@@ -143,11 +143,16 @@ export function persistFormSource<
   /** Sent before the storage answered, so what it brings is over. */
   let isOver: boolean;
   let isDetached = false;
+  /** It goes back to its defaults for the next user. Nobody has written that. */
+  let isRestarting = false;
   /** The fields that somebody changed while the storage was answering. */
   const changed = new Set<TField>();
 
+  /** Another one for each user. */
+  let visit: object;
   /** Takes the form as it is now, and knows nothing of what was before. */
   const begin = (): void => {
+    visit = {};
     const { defaults, sent: count, values } = form.read();
     draft = pick(values);
     base = defaults && pick(defaults);
@@ -188,8 +193,10 @@ export function persistFormSource<
   /** Not in the middle of what the form is telling. */
   const bringBack = (values: Draft): void => {
     isOwn = true;
+    const from = visit;
     queueMicrotask(() => {
-      if (!isDetached && !next) form.write(values as Partial<TValues>);
+      if (from === visit && !isDetached && !next)
+        form.write(values as Partial<TValues>);
     });
   };
 
@@ -322,18 +329,18 @@ export function persistFormSource<
       },
       // The form knows its defaults of now, which may be those of another record by then.
       replaceState: () => {
-        // What the reset tells is no change by anybody.
-        isDetached = true;
+        isRestarting = true;
         try {
           form.reset();
         } finally {
-          isDetached = false;
+          isRestarting = false;
           begin();
         }
       },
+      isClosing: () => isDetached,
       subscribe: (listener) => ({
         unsubscribe: form.subscribe((snapshot) => {
-          if (!isDetached && follow(snapshot)) listener();
+          if (!isDetached && !isRestarting && follow(snapshot)) listener();
         }),
       }),
     },

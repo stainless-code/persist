@@ -37,7 +37,7 @@ Call `switchTo` again when somebody else logs in. It does what a reload of the p
 2. The state goes back to the one that your app started with. That includes the fields that [`partialize`](/guides/save-a-part) leaves out, such as a token.
 3. What the next user has saved is loaded.
 
-Nothing is saved until the next user changes something. While it loads, `hasHydrated()` is `false`, so your UI waits as it does at the start. If you call it twice in a row, the last call wins.
+Nothing is saved until the next user changes something. While it loads, `hasHydrated()` is `false`, so your UI waits as it does at the start. If you call it twice in a row, the last call wins, and both promises end when its state is there.
 
 Persist remembers the start when you hand over the store. So call `persistStore` before you put anything about a user into it. Lists, plain objects, `Map`, `Set` and `Date` are copied. An instance of a class of your own is not. If your app changes one in place, replace it yourself.
 

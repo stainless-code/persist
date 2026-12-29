@@ -406,6 +406,40 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(form.values().name).toBe("Ada");
   });
 
+  it("stays as it is when it is closed while a switch is under way", async () => {
+    for (const ticks of [0, 1, 2, 3, 4, 5]) {
+      const { draft, form, memory, saved } = await setup();
+      memory.setItem("b", '{"state":{"name":"Bea"},"version":0}');
+      const heard: string[] = [];
+      draft.onHydrate(() => heard.push("load"));
+      form.set("name", "Ada");
+      // While it is sent, `destroy` has to wait.
+      let arrive = () => {};
+      const sent = form.send(
+        () => new Promise<void>((resolve) => (arrive = resolve)),
+      );
+      await later();
+      const switched = draft.switchTo("b");
+      for (let tick = 0; tick < ticks; tick++) await Promise.resolve();
+      const isLate = heard.length > 0;
+      draft.destroy();
+      const before = form.values().name;
+      await switched;
+      await later();
+      if (!isLate) {
+        expect(before).toBe("Ada");
+        expect(heard).toEqual([]);
+        expect(draft.getOptions().name).toBe("application");
+      }
+      expect(form.values().name).toBe(before);
+      form.set("letter", "after");
+      await later();
+      expect(JSON.stringify([saved("b"), saved()])).not.toContain("after");
+      arrive();
+      await sent;
+    }
+  });
+
   it("stops with destroy, and writes what still waits", async () => {
     const { form, saved, storage } = await setup();
     const draft = form.persist({ name: "slow", storage, throttleMs: 10_000 });

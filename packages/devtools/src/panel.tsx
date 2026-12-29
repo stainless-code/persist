@@ -377,6 +377,8 @@ export const Panel = ({
     looks.find(({ id }) => id === picked) ??
     looks.find(({ store }) => store === pickedStore?.deref()) ??
     looks[0];
+  // Another store may get the old name later.
+  if (picked && one) picked = one.id;
   const pick = (look: Look) => {
     picked = look.id;
     pickedStore = new WeakRef(look.store);
@@ -404,10 +406,15 @@ export const Panel = ({
     );
   }
   const { answer, sub } = answerOf(looks);
-  // Not any more once the app has saved again, or let go of the store.
+  // Not any more once the app has saved again, let go of the store, or changed the user.
   const canUndo =
     removed &&
-    looks.some((look) => look.store === removed.store && !look.saved);
+    looks.some(
+      (look) =>
+        look.store === removed.store &&
+        look.name === removed.name &&
+        !look.saved,
+    );
   return (
     <section class="p" aria-label="Persist" data-theme={theme}>
       <div class="w">

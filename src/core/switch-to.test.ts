@@ -325,6 +325,88 @@ describe("switchTo", () => {
     expect(api.hasHydrated()).toBe(true);
   });
 
+  it("ends every overlapping call when the last one is there", async () => {
+    save("c", { notes: ["old c"] });
+    const { backend } = createSlow();
+    const { api, source, type } = await open({ backend, throttleMs: 50 });
+    await api.flush();
+    type("by a");
+    const seen: string[] = [];
+    const look = () =>
+      seen.push(
+        `${api.getOptions().name} ${api.hasHydrated()} ${source.getState().notes.join()}`,
+      );
+    await Promise.all([
+      api.switchTo("b").then(look),
+      api.switchTo("c").then(look),
+    ]);
+    // And while the first one is loading already.
+    const first = api.switchTo("b").then(look);
+    while (api.hasHydrated()) await Promise.resolve();
+    await Promise.all([first, api.switchTo("c").then(look)]);
+    expect(seen).toEqual(Array(4).fill("c true old c"));
+  });
+
+  it("ends every call when a listener goes on to yet another name", async () => {
+    save("c", { notes: ["old c"] });
+    const { backend } = createSlow();
+    const { api, source } = await open({ backend });
+    await api.flush();
+    let isArmed = true;
+    source.subscribe(() => {
+      if (!isArmed) return;
+      isArmed = false;
+      void api.switchTo("c");
+    });
+    await api.switchTo("b");
+    expect(source.getState()).toEqual({ notes: ["old c"] });
+    expect(api.hasHydrated()).toBe(true);
+  });
+
+  it("stops when a listener destroys the store on the way", async () => {
+    save("b", { notes: ["old b"] });
+    for (const listen of ["state", "status"]) {
+      const { asked, backend } = createSlow();
+      const { api, source, type } = await open({
+        backend: listen === "status" ? full(() => true) : backend,
+      });
+      await api.flush();
+      type("by a");
+      await api.flush();
+      const heard: string[] = [];
+      api.onHydrate(() => heard.push("start"));
+      api.onFinishHydration(() => heard.push("end"));
+      if (listen === "state") source.subscribe(() => api.destroy());
+      else api.onSaveStatus(() => api.destroy());
+      await api.switchTo("b");
+      await settle(20);
+      expect(heard).toEqual([]);
+      expect(source.getState()).toEqual({ notes: [] });
+      expect(asked).not.toContain("get b");
+    }
+  });
+
+  it("waits for what is still unsaved under the name it goes back to", async () => {
+    let isFull = true;
+    const { api, source, type } = await open({
+      backend: full((name) => name === "a" && isFull),
+      retryWrite: async ({ state }) => {
+        await settle();
+        return state;
+      },
+    });
+    type("by a");
+    api.setOptions({ name: "b" });
+    type("by b");
+    await api.switchTo("c");
+    type("by c");
+    setTimeout(() => (isFull = false), 10);
+    await api.switchTo("a");
+    expect(source.getState()).toEqual({ notes: ["by a"] });
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+    expect(saved("c")).toEqual({ notes: ["by c"] });
+  });
+
   it("starts anew on a store that stopped as an old tab, but only with another name", async () => {
     let outdated = 0;
     const { api, source, type } = await open({ onOutdated: () => outdated++ });
@@ -409,6 +491,36 @@ describe("switchTo", () => {
     expect(source.getState()).toEqual({ notes: ["by b"] });
   });
 
+  it("hears of a store that can’t go back, also without a storage", async () => {
+    for (const storage of [
+      undefined,
+      createStorage(() => memory, jsonCodec()),
+    ]) {
+      const errors: string[] = [];
+      const api = persistSource<Notes>(
+        {
+          getState: () => ({ notes: [] }),
+          setState() {},
+          subscribe: () => ({ unsubscribe() {} }),
+          replaceState() {
+            throw new Error("no way back");
+          },
+        },
+        {
+          name: "a",
+          storage: storage as never,
+          onError: (error, { name, phase }) =>
+            errors.push(`${name} ${phase}: ${(error as Error).message}`),
+        },
+      );
+      errors.length = 0;
+      await api.switchTo("b");
+      expect(errors).toEqual(["b hydrate: no way back"]);
+      expect(api.hasHydrated()).toBe(true);
+      api.destroy();
+    }
+  });
+
   it("knows the start when a source changes its state in place", async () => {
     const day = new Date(5);
     const make = () => ({
@@ -451,6 +563,31 @@ describe("switchTo", () => {
       expect(state.day).toEqual(day);
       expect(state.act).toBe(act);
     }
+  });
+
+  it("copies a `Map` and a `Set` that contain themselves, and a field with a symbol", async () => {
+    const mark = Symbol("mark");
+    const map = new Map<string, unknown>([["k", "start"]]);
+    map.set("self", map);
+    const set = new Set<unknown>(["start"]);
+    set.add(set);
+    const { api, source } = await open({
+      source: createMockSource({ map, set, [mark]: "start" }) as never,
+      partialize: () => ({}) as never,
+    });
+    map.set("secret", "of a");
+    set.add("of a");
+    await api.switchTo("b");
+    const now = source.getState() as unknown as {
+      map: typeof map;
+      set: typeof set;
+      [mark]: string;
+    };
+    expect(now.map.get("self")).toBe(now.map);
+    expect([...now.map.keys()]).toEqual(["k", "self"]);
+    expect(now.set.has(now.set)).toBe(true);
+    expect(now.set.size).toBe(2);
+    expect(now[mark]).toBe("start");
   });
 
   it("asks a source with `replaceState` to remove what was added", async () => {
@@ -694,6 +831,177 @@ describe("another name with `setOptions`", () => {
     await api.rehydrate();
     type("by b");
     expect(saved("b")?.notes).toContain("by b");
+  });
+
+  it("lets a load end with the options it began with: `maxAge` and `buster`", async () => {
+    for (const next of [{ maxAge: 1 }, { buster: "of b" }]) {
+      save("a", { notes: ["by a"] }, 1, Date.now() - 500);
+      const raw = memory.getItem("a");
+      const { asked, backend } = createSlow();
+      const { api, source } = await open({ backend, maxAge: 60_000 });
+      api.setOptions({ name: "b", ...next });
+      while (!api.hasHydrated()) await settle();
+      expect(memory.getItem("a")).toBe(raw);
+      expect(asked.join()).not.toContain("remove");
+      expect(source.getState()).toEqual({ notes: ["by a"] });
+      api.destroy();
+    }
+  });
+
+  it("lets a load end with the options it began with: `version`, `migrate` and `merge`", async () => {
+    save("a", { notes: ["by a"] });
+    const raw = memory.getItem("a");
+    const { asked, backend } = createSlow();
+    const { api, errors, source } = await open({ backend });
+    api.setOptions({
+      name: "b",
+      version: 2,
+      migrate: () => ({ notes: ["migrated for b"] }),
+      merge: () => ({ notes: ["merged for b"] }),
+    });
+    while (!api.hasHydrated()) await settle();
+    expect(source.getState()).toEqual({ notes: ["by a"] });
+    expect(memory.getItem("a")).toBe(raw);
+    expect(asked.join()).not.toContain("set");
+    expect(errors).toEqual([]);
+  });
+
+  it("tells the `onError` of the name it is about", async () => {
+    save("a", { notes: [] }, 7);
+    const { backend } = createSlow();
+    const { api, errors } = await open({ backend });
+    const other: string[] = [];
+    api.setOptions({ name: "b", onError: () => other.push("b") });
+    while (!api.hasHydrated()) await settle();
+    expect(errors.join()).toStartWith("a migrate:");
+    expect(other).toEqual([]);
+  });
+
+  it("saves what waited for a load when its end brings another name", async () => {
+    for (const where of ["onFinishHydration", "onRehydrateStorage"]) {
+      const { backend } = createSlow();
+      let isArmed = false;
+      const rename = () => {
+        if (isArmed) api.setOptions({ name: "b" });
+      };
+      const { api, type } = await open({
+        backend,
+        ...(where === "onRehydrateStorage" && {
+          onRehydrateStorage: () => rename,
+        }),
+      });
+      if (where === "onFinishHydration") api.onFinishHydration(rename);
+      await api.flush();
+      isArmed = true;
+      void api.rehydrate();
+      type("by a");
+      await api.flush();
+      await settle(10);
+      expect(saved("a")).toEqual({ notes: ["by a"] });
+      expect(saved("b")).toBeUndefined();
+      api.destroy();
+      memory.clear();
+    }
+  });
+
+  it("saves for the old name when a listener of the status sets another one", async () => {
+    const { api, type } = await open({ throttleMs: 5 });
+    api.onSaveStatus((status) => {
+      if (status === "saving") api.setOptions({ name: "b" });
+    });
+    type("by a");
+    await settle(20);
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+    expect(saved("b")).toBeUndefined();
+  });
+
+  it("leaves what the next one types out of the result of `migrate`", async () => {
+    save("a", { old: ["by a"] }, 0);
+    const { backend } = createSlow(4);
+    const { api, source } = await open({
+      backend,
+      migrate: async (state) => {
+        await settle(10);
+        return { notes: (state as { old: string[] }).old };
+      },
+    });
+    api.setOptions({ name: "b" });
+    source.setState((all) => ({ ...all, theme: "by b" }));
+    while (!api.hasHydrated()) await settle();
+    await api.flush();
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
+    expect(saved("b")?.theme).toBe("by b");
+  });
+
+  it("clears the name it was asked for, also when a listener goes on to another one", async () => {
+    save("b", { notes: ["by b"] });
+    const { api, type } = await open({ throttleMs: 1000 });
+    type("by a");
+    api.onSaveStatus((status) => {
+      if (status === "saved") api.setOptions({ name: "b" });
+    });
+    await api.clearStorage();
+    expect(saved("a")).toBeUndefined();
+    expect(saved("b")).toEqual({ notes: ["by b"] });
+  });
+
+  it("keeps a waiting change when the end of a load starts another load", async () => {
+    for (const throttleMs of [undefined, 5]) {
+      const { backend } = createSlow();
+      const { api, type } = await open({ backend, throttleMs });
+      await api.flush();
+      const stop = api.onFinishHydration(() => {
+        stop();
+        void api.rehydrate();
+      });
+      void api.rehydrate();
+      type("by a");
+      expect(await api.flush()).toBe(true);
+      expect(saved("a")).toEqual({ notes: ["by a"] });
+      api.destroy();
+      memory.clear();
+    }
+  });
+
+  it("puts nothing into the next user’s state when `merge` goes on to them", async () => {
+    save("a", { notes: ["old a"] });
+    save("b", { theme: "of b" });
+    let isArmed = false;
+    const { backend } = createSlow();
+    const { api, source } = await open({
+      backend,
+      merge: (saved, current) => {
+        if (isArmed && (saved as Notes).notes) void api.switchTo("b");
+        return { ...current, ...(saved as Notes) };
+      },
+    });
+    await api.flush();
+    await api.switchTo("c");
+    isArmed = true;
+    await api.switchTo("a");
+    expect(source.getState()).toEqual({ notes: [], theme: "of b" });
+    expect(saved("b")).toEqual({ theme: "of b" } as never);
+  });
+
+  it("waits for an unfinished save when the name comes back", async () => {
+    let isFull = true;
+    const { api, source, type } = await open({
+      backend: full((name) => name === "a" && isFull),
+      retryWrite: async ({ state }) => {
+        await settle();
+        return state;
+      },
+    });
+    type("by a");
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: ["by b"] }));
+    api.setOptions({ name: "a" });
+    setTimeout(() => (isFull = false), 10);
+    await api.rehydrate();
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+    expect(saved("b")).toEqual({ notes: ["by b"] });
+    expect(source.getState()).toEqual({ notes: ["by a"] });
   });
 
   it("deletes what is too old where it found it", async () => {

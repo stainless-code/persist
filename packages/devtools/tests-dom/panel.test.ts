@@ -616,6 +616,25 @@ it("follows a store to the next user", async () => {
   expect(text("button.val")).toEqual(["1"]);
 });
 
+it("keeps the picked store when another one gets its old name, and offers no undo", async () => {
+  const first = save({ count: 1 }, { name: "cart:a" });
+  const second = save({ count: 5 }, { name: "menu" });
+  first.source.setState(() => ({ count: 2 }));
+  draw();
+  await see(() => expect(all(".row")).toHaveLength(2));
+  press("cart:a");
+  await see(() => expect(text(".top .name")).toEqual(["cart:a"]));
+  press("Delete");
+  await see(() => expect(text(".toast")[0]).toContain("Deleted cart:a"));
+
+  await first.api.switchTo("cart:b");
+  await see(() => expect(text(".top .name")).toEqual(["cart:b"]));
+  expect(text(".toast")).toEqual([]);
+  await second.api.switchTo("cart:a");
+  await see(() => expect(text(".row").join()).toContain("cart:a"));
+  expect(text(".top .name")).toEqual(["cart:b"]);
+});
+
 it("shows a save for the last name under that name", async () => {
   let isFull = true;
   const { source, api } = save(
