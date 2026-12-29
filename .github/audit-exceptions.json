@@ -1,0 +1,14 @@
+[
+  {
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "reason": "Only builds the website, through epub-gen-memory and svgo in Blume. The fix is in domutils 4, which they don't accept.",
+    "expires": "2027-03-02"
+  },
+  {
+    "id": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "reason": "Only builds the website, through epub-gen-memory and svgo in Blume. The fix is in domutils 4, which they don't accept.",
+    "expires": "2027-03-02"
+  }
+]
