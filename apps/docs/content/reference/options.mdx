@@ -41,7 +41,7 @@ related:
 | `merge` | [Combines](#merge) saved and current state | Saved fields go over the current ones |
 | `maxAge` | Removes data that is [older](/guides/old-data), in milliseconds | Never |
 | `buster` | Removes data that was saved [with another value](/guides/old-data#start-over-for-everyone) | Off |
-| `skipHydration` | Waits with loading until [you call `rehydrate`](/guides/several-users) | `false` |
+| `skipHydration` | Waits with loading until [you call `switchTo`](/guides/several-users) or `rehydrate` | `false` |
 
 ## What you hear about
 
@@ -93,7 +93,8 @@ const saved = persistStore(store, options);
 | `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |
 | `saved.onFinishHydration(listener)` | Calls you when loading is over, also when it failed. Returns a function to stop |
 | `saved.clearStorage()` | Removes the entry. The state stays in memory |
-| `saved.setOptions(options)` | Changes options. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
+| `saved.switchTo(name)` | Goes on [for the next user](/guides/several-users#the-next-user), as after a reload. The promise ends when their state is in the store |
+| `saved.setOptions(options)` | Changes options. The state stays, also [with another `name`](/guides/several-users#keep-a-guests-cart). `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
 | `saved.destroy()` | Stops listening, and writes what was still waiting |
 

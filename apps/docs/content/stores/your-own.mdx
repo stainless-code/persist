@@ -42,4 +42,25 @@ export const prefsReady = toHydrationSignal(saved);
 - `subscribe` returns an object with `unsubscribe`, not a function.
 - Call the listeners after each change, also when the change came through `setState`.
 
+## For the next user
+
+[`switchTo`](/guides/several-users#the-next-user) sets your state back to what it was at the start. For that, it calls your `setState`. In the example above, that is all it needs, because `setState` takes the new state as it is.
+
+If yours writes the new fields into the old state, as `Object.assign` does, it leaves the fields that were added since. Then add `replaceState`, which gets the whole state:
+
+```ts
+const source = {
+  // … the three from above
+  replaceState: (next: typeof state) => {
+    for (const key of Object.keys(state)) {
+      if (!(key in next)) delete state[key as keyof typeof state];
+    }
+    Object.assign(state, next);
+    for (const listener of listeners) listener();
+  },
+};
+```
+
+Call your listeners before `replaceState` returns. A listener that is called later looks like a change by the user, and is saved.
+
 The [home page](/) saves its drum in this way.

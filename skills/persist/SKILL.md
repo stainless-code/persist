@@ -57,12 +57,14 @@ const persist = persistSource(
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
 - **`migrate`** — called once with `(state, fromVersion)`; multi-step chains → `createMigrationChain`.
 - **An old tab** — a running tab that meets data with a higher `version` stops saving and calls `onOutdated` once (without it: `onError`, phase `write`). Show a "please reload" there; don't write to the storage yourself. An app that starts with newer data (a rollback) goes on saving.
+- **The next user** — `await saved.switchTo("app:prefs:42")` on login, logout and change of user. It saves what waits under the old name, brings back the state of the start, and loads the new name. Don't build it from `setOptions({ name })` + `rehydrate()`: that keeps the state on purpose, for a guest who logs in and keeps the cart. Hand over the store before anything about a user is in it.
+- **A custom source and `switchTo`** — if `setState` merges into the old state, add `replaceState(state)`, which has to remove the fields that are missing in `state` and call the listeners before it returns.
 - **Teardown** — `persist.destroy()` for non-singleton lifetimes.
 - **Debugging** — `@stainless-code/persist-devtools` adds a TanStack Devtools panel that shows what a reload would bring back, and pretends a full or blocked storage. Stores show up by themselves in development; never register them.
 
 ## `PersistApi` (keep the reference)
 
-`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
+`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `switchTo(name)` (the next user, as after a reload), `setOptions`, `clearStorage`, `getOptions`, `destroy`.
 
 ## Hydration signal for UI
 

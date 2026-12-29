@@ -77,7 +77,7 @@ A per-entry self-check test pins the invariant: every adapter's relative imports
 
 ## Hydration lifecycle
 
-`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes on every `setState` (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes on every `setState` (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `switchTo(name)` is a reload without the page: flush, back to the copy of the start (`replaceState` of the source, or `setState`), then a first load under the new name. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
 
 ## Sync vs async
 
@@ -97,6 +97,7 @@ What the core deliberately does **not** do — the seams exist for these, but no
 - **Trailing-only throttle** — no leading edge; the first write waits out the window (explicit trade-off vs TanStack Query's leading+trailing).
 - **`retryWrite` uncapped by design** — no max-attempts / backoff; the callback owns termination (can spin forever).
 - **`setOptions` cannot re-wire structural options** — `registry`, `crossTab`, `crossTabEventTarget` are set at create time only.
+- **`switchTo` knows one start** — the copy that is made when the source is handed over. Parts the app adds later (a lazy Zustand slice) go with a switch; Redux slices start anew, since their reducers know how. Instances of classes aren't copied.
 - **No selective / per-field hydrate** — `merge` is the only knob; no field-level hydration hooks.
 - **No built-in cross-tab payload diff** — full rehydrate on every matching event; no "only changed fields" optimization.
 - **No built-in size/quota introspection** — `retryWrite` reacts to failures; the core never probes quota.
