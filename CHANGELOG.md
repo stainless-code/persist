@@ -1,5 +1,16 @@
 # @stainless-code/persist
 
+## 0.7.1
+
+### Patch Changes
+
+- [#96](https://github.com/stainless-code/persist/pull/96) [`630724c`](https://github.com/stainless-code/persist/commit/630724cc4ded64d0212acc79c6e0cf1df9aca853) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Two stores work as their pages say:
+
+  - **Pinia:** saving in IndexedDB failed for every store, with a `DataCloneError` in `onError`, unless `partialize` picked only simple values. Plain objects, lists, dates, `Map` and `Set` are saved now. If you have [a store of your own](https://stainless-code.com/persist/stores/your-own) with proxies in it, you can give it a `toPlain` that removes them.
+  - **MobX:** loading replaced observable objects and lists with copies, also in fields that aren't saved. A store that refers to another one, such as a root store, lost it. A field that wasn't loaded stays the same object now.
+
+- [#92](https://github.com/stainless-code/persist/pull/92) [`b619347`](https://github.com/stainless-code/persist/commit/b6193477c09415d46b6e109b2ee53ee33f9ebf1c) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - When a browser closes IndexedDB while your page is open, for example after a long sleep, Persist [opens it again](https://stainless-code.com/persist/storage/indexeddb#when-the-browser-closes-the-connection) with the next load or save. For a database of your own, give its names, `store: ["my-app", "state"]`, because Persist can't open a store from `createStore` again.
+
 ## 0.7.0
 
 ### Minor Changes
