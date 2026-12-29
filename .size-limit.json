@@ -40,5 +40,17 @@
     "path": "dist/transport/crosstab.mjs",
     "limit": "2 KB",
     "gzip": true
+  },
+  {
+    "name": "react-hook-form",
+    "path": "dist/sources/react-hook-form.mjs",
+    "limit": "4.5 KB",
+    "gzip": true
+  },
+  {
+    "name": "tanstack-form",
+    "path": "dist/sources/tanstack-form.mjs",
+    "limit": "4.5 KB",
+    "gzip": true
   }
 ]

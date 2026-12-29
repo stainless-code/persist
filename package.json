@@ -132,6 +132,14 @@
       "types": "./dist/sources/redux.d.mts",
       "import": "./dist/sources/redux.mjs"
     },
+    "./sources/react-hook-form": {
+      "types": "./dist/sources/react-hook-form.d.mts",
+      "import": "./dist/sources/react-hook-form.mjs"
+    },
+    "./sources/tanstack-form": {
+      "types": "./dist/sources/tanstack-form.d.mts",
+      "import": "./dist/sources/tanstack-form.mjs"
+    },
     "./frameworks/react": {
       "types": "./dist/frameworks/react.d.mts",
       "import": "./dist/frameworks/react.mjs"
@@ -221,7 +229,9 @@
     "@reduxjs/toolkit": "2.11.2",
     "@size-limit/preset-small-lib": "12.1.0",
     "@stainless-code/codemap": "0.17.0",
+    "@tanstack/form-core": "1.33.6",
     "@tanstack/intent": "0.3.5",
+    "@tanstack/react-form": "1.33.6",
     "@tanstack/store": "0.11.0",
     "@testing-library/dom": "10.4.1",
     "@testing-library/react": "16.3.2",
@@ -248,6 +258,7 @@
     "publint": "0.3.21",
     "react": "19.2.7",
     "react-dom": "19.2.7",
+    "react-hook-form": "7.94.0",
     "react-native-mmkv": "4.3.2",
     "redux": "5.0.1",
     "seroval": "1.6.8",
@@ -268,6 +279,7 @@
   "peerDependencies": {
     "@angular/core": ">=17.0.0",
     "@react-native-async-storage/async-storage": ">=1.0.0",
+    "@tanstack/form-core": ">=1.0.0",
     "@tanstack/store": ">=0.10.0",
     "alpinejs": ">=3.0.0",
     "expo-secure-store": ">=12.0.0",
@@ -278,6 +290,7 @@
     "pinia": ">=2.0.0",
     "preact": ">=10.19.0",
     "react": "^18.0.0 || ^19.0.0",
+    "react-hook-form": ">=7.61.0",
     "react-native-mmkv": ">=4.0.0",
     "redux": ">=5.0.0",
     "seroval": ">=1.0.0",
@@ -288,55 +301,31 @@
     "zustand": ">=4.0.0"
   },
   "peerDependenciesMeta": {
-    "seroval": {
-      "optional": true
-    },
-    "idb-keyval": {
-      "optional": true
-    },
-    "@tanstack/store": {
-      "optional": true
-    },
-    "react": {
-      "optional": true
-    },
-    "solid-js": {
-      "optional": true
-    },
-    "svelte": {
-      "optional": true
-    },
     "@angular/core": {
-      "optional": true
-    },
-    "preact": {
-      "optional": true
-    },
-    "vue": {
-      "optional": true
-    },
-    "lit": {
-      "optional": true
-    },
-    "alpinejs": {
       "optional": true
     },
     "@react-native-async-storage/async-storage": {
       "optional": true
     },
-    "react-native-mmkv": {
+    "@tanstack/form-core": {
+      "optional": true
+    },
+    "@tanstack/store": {
+      "optional": true
+    },
+    "alpinejs": {
       "optional": true
     },
     "expo-secure-store": {
       "optional": true
     },
-    "zustand": {
+    "idb-keyval": {
       "optional": true
     },
     "jotai": {
       "optional": true
     },
-    "valtio": {
+    "lit": {
       "optional": true
     },
     "mobx": {
@@ -345,7 +334,37 @@
     "pinia": {
       "optional": true
     },
+    "preact": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-hook-form": {
+      "optional": true
+    },
+    "react-native-mmkv": {
+      "optional": true
+    },
     "redux": {
+      "optional": true
+    },
+    "seroval": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "valtio": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    },
+    "zustand": {
       "optional": true
     }
   },
