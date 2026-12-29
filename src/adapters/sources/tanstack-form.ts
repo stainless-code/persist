@@ -28,6 +28,7 @@ export interface TanStackForm<TValues> {
   };
   setFieldMeta: (field: any, updater: (meta: any) => any) => void;
   setFieldValue: (field: any, value: any, options: typeof QUIET) => void;
+  reset: () => void;
   /* oxlint-enable typescript/no-explicit-any */
 }
 
@@ -106,6 +107,7 @@ export function persistForm<TValues, TField extends keyof TValues & string>(
           }
         }
       },
+      reset: () => form.reset(),
       subscribe: (listener) => {
         const stop = form.baseStore.subscribe(() => listener(read()));
         return typeof stop === "function" ? stop : stop.unsubscribe;

@@ -10,6 +10,8 @@ const PERSIST_SET = "@stainless-code/persist/SET" as const;
 interface PersistSetAction<TState> {
   type: typeof PERSIST_SET;
   payload: TState;
+  /** It is the state of the start, and not a load. */
+  isStart?: boolean;
 }
 
 /**
@@ -31,7 +33,10 @@ export function persistableReducer<
 >(baseReducer: Reducer<TState, TAction>): Reducer<TState, TAction> {
   return (state, action) => {
     if (action.type === PERSIST_SET) {
-      return (action as unknown as PersistSetAction<TState>).payload;
+      const { isStart, payload } =
+        action as unknown as PersistSetAction<TState>;
+      // The app may have added a slice since. Its reducer knows how it starts.
+      return isStart ? baseReducer(payload, action as TAction) : payload;
     }
     return baseReducer(state, action as TAction);
   };
@@ -85,6 +90,14 @@ export function persistStore<TState, TPersistedState = TState>(
             "[@stainless-code/persist/sources/redux] setState/hydrate did not apply. Wrap the root reducer with persistableReducer (not each slice).",
           );
         }
+      },
+      replaceState: (payload) => {
+        const action: PersistSetAction<TState> = {
+          type: PERSIST_SET,
+          payload,
+          isStart: true,
+        };
+        store.dispatch(action as unknown as UnknownAction);
       },
       subscribe: (listener) => ({
         unsubscribe: store.subscribe(listener),

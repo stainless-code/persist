@@ -212,7 +212,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     editor: { size: 8 },
   };
 
-  it.fails("with nothing saved starts from the start", async () => {
+  it("with nothing saved starts from the start", async () => {
     const { api, change, read } = await open();
     change(typed);
     await settle();
@@ -233,7 +233,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(saved("a")).toMatchObject({ theme: "dark", notes: ["by a"] });
   });
 
-  it.fails("with a part saved gets that part, and nothing of the last one", async () => {
+  it("with a part saved gets that part, and nothing of the last one", async () => {
     save("b", { theme: "blue" });
     const { api, change, read } = await open();
     change(typed);
@@ -241,7 +241,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(read()).toEqual({ ...START, theme: "blue" });
   });
 
-  it.fails("finds everything again when they come back", async () => {
+  it("finds everything again when they come back", async () => {
     const { api, change, read } = await open();
     change(typed);
     await api.switchTo("b");
@@ -254,7 +254,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(read()).toEqual(START);
   });
 
-  it.fails("leaves the last change to the one who made it", async () => {
+  it("leaves the last change to the one who made it", async () => {
     const { api, change, read } = await open({ throttleMs: 20 });
     change({ notes: ["by a"] });
     await api.switchTo("b");
@@ -264,7 +264,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(read()).toEqual(START);
   });
 
-  it.fails("starts from the start when the last one’s state was loaded", async () => {
+  it("starts from the start when the last one’s state was loaded", async () => {
     save("a", { theme: "dark", notes: ["by a"], extra: "only a" });
     const { api, read } = await open();
     expect(read()).toMatchObject({ notes: ["by a"], extra: "only a" });
@@ -274,7 +274,7 @@ describe.each(Object.entries(STORES))("the next user in %s", (_, make) => {
     expect(saved("b")).toBeUndefined();
   });
 
-  it.fails("is saved under the name a change was made for, also with `setOptions`", async () => {
+  it("is saved under the name a change was made for, also with `setOptions`", async () => {
     const { api, change, read } = await open({ throttleMs: 20 });
     change({ notes: ["by a"] });
     await settle();
@@ -295,7 +295,7 @@ describe("what a switch leaves as it was", () => {
     return api;
   };
 
-  it.fails("a part of a Valtio proxy, with its functions, its class and its `ref`", async () => {
+  it("a part of a Valtio proxy, with its functions, its class and its `ref`", async () => {
     class Counter {
       count = 1;
       add() {
@@ -344,7 +344,31 @@ describe("what a switch leaves as it was", () => {
     expect(state.prices.get("tea")!.eur).toBe(3);
   });
 
-  it.fails("the way from a MobX store to the one around it", async () => {
+  it("a Valtio state that contains itself", async () => {
+    interface Folder {
+      name: string;
+      parts: Folder[];
+      parent?: Folder;
+    }
+    const start: Folder = { name: "all", parts: [] };
+    start.parts.push({ name: "one", parts: [], parent: start });
+    const state = proxy(start);
+    const api = await open(
+      persistProxy(state, {
+        name: "a",
+        partialize: ({ name }) => ({ name }),
+      }),
+    );
+    state.name = "by a";
+    state.parts[0]!.name = "by a";
+    state.parts.push({ name: "by a", parts: [] });
+    await api.switchTo("b");
+    expect(state.name).toBe("all");
+    expect(state.parts.map(({ name }) => name)).toEqual(["one"]);
+    expect(state.parts[0]!.parent!.name).toBe("all");
+  });
+
+  it("the way from a MobX store to the one around it", async () => {
     class Cart {
       items: string[] = [];
       constructor(readonly root: object) {
@@ -361,7 +385,7 @@ describe("what a switch leaves as it was", () => {
     expect(cart.root).toBe(root);
   });
 
-  it.fails("a slice of Redux that the app added later", async () => {
+  it("a slice of Redux that the app added later", async () => {
     const theme = createSlice({
       name: "theme",
       initialState: "light",

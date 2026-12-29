@@ -34,6 +34,14 @@ export function persistStore<
           store.$state as StoreState<TStore>,
         ) as TStore["$state"];
       },
+      // Setting `$state` leaves the fields that the new one doesn't have.
+      replaceState: (state) =>
+        store.$patch((live: Record<string, unknown>) => {
+          for (const key of Object.keys(live)) {
+            if (!(key in state)) delete live[key];
+          }
+          Object.assign(live, state);
+        }),
       subscribe: (listener) => ({
         unsubscribe: store.$subscribe(() => listener(), { detached: true }),
       }),

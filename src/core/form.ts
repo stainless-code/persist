@@ -23,6 +23,8 @@ export interface FormSource<TValues> {
   read: () => FormSnapshot<TValues>;
   /** Puts back what was saved. It has to call the listener of `subscribe`. */
   write: (values: Partial<TValues>) => void;
+  /** All of the form goes back to its default values, as if nobody had been there. */
+  reset: () => void;
   subscribe: (
     listener: (snapshot: FormSnapshot<TValues>) => void,
   ) => () => void;
@@ -117,18 +119,17 @@ export function persistFormSource<
       Object.fromEntries(fields.map((field) => [field, values[field]])),
     ) as Draft;
 
-  const start = form.read();
-  let draft = pick(start.values);
+  let draft: Draft;
   /** The form where nobody has written. */
-  let base = start.defaults && pick(start.defaults);
+  let base: Draft | undefined;
   /** All of the form, since two records can be the same in what is saved. */
-  let record = copy(start.defaults);
-  let shown = copy(start.values);
+  let record: Partial<TValues> | undefined;
+  let shown: Partial<TValues>;
   /** Whether the draft came to be here, and not in the form before it was handed over. */
-  let isOwn = false;
+  let isOwn: boolean;
   /** The next record that the form shows, while the draft of the last one is unsent. */
   let next: { base: Draft; values: Draft } | undefined;
-  let sentCount = start.sent;
+  let sentCount: number;
   /** What is on its way, and what happened to the form since. */
   let sending:
     | { values: Draft; isChanged: boolean; wasReset: boolean }
@@ -138,12 +139,28 @@ export function persistFormSource<
   let late: Draft | undefined;
   /** A saved draft that came in before the form could be reached. */
   let waiting: unknown;
-  let isLoading = false;
+  let isLoading: boolean;
   /** Sent before the storage answered, so what it brings is over. */
-  let isOver = false;
+  let isOver: boolean;
   let isDetached = false;
+  /** It goes back to its defaults for the next user. Nobody has written that. */
+  let isRestarting = false;
   /** The fields that somebody changed while the storage was answering. */
   const changed = new Set<TField>();
+
+  /** Takes the form as it is now, and knows nothing of what was before. */
+  const begin = (): void => {
+    const { defaults, sent: count, values } = form.read();
+    draft = pick(values);
+    base = defaults && pick(defaults);
+    record = copy(defaults);
+    shown = copy(values);
+    sentCount = count;
+    next = sending = sent = late = waiting = undefined;
+    isOwn = isLoading = isOver = false;
+    changed.clear();
+  };
+  begin();
 
   const isUntouched = (values: Draft, field: TField, from = base): boolean =>
     isSame(values[field], from?.[field]) ||
@@ -305,9 +322,19 @@ export function persistFormSource<
         if (sending || next || isDetached) draft = loaded;
         else form.write(loaded as Partial<TValues>);
       },
+      // The form knows its defaults of now, which may be those of another record by then.
+      replaceState: () => {
+        isRestarting = true;
+        try {
+          form.reset();
+        } finally {
+          isRestarting = false;
+          begin();
+        }
+      },
       subscribe: (listener) => ({
         unsubscribe: form.subscribe((snapshot) => {
-          if (!isDetached && follow(snapshot)) listener();
+          if (!isDetached && !isRestarting && follow(snapshot)) listener();
         }),
       }),
     },
@@ -380,6 +407,9 @@ export function persistFormSource<
 
   return {
     ...api,
+    switchTo: async (name) => {
+      if (!isDetached) await api.switchTo(name);
+    },
     destroy: () => {
       if (isDetached) return;
       isDetached = true;

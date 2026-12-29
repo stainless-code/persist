@@ -52,6 +52,72 @@ const withLiveParts = (before: object, live: object) => {
   return revive;
 };
 
+/** A snapshot can't be written to, and a `ref` is the object of the app itself. */
+const isOfSnapshot = (value: unknown): value is Parts => {
+  if (!isObject(value)) return false;
+  const keys = Reflect.ownKeys(value);
+  // A file or a date has no keys, but it isn't empty.
+  if (keys.length === 0)
+    return Object.getPrototypeOf(value) === Object.prototype;
+  return keys.every(
+    (key) =>
+      (key === "length" && Array.isArray(value)) ||
+      Object.getOwnPropertyDescriptor(value, key)!.writable === false,
+  );
+};
+
+const isSameKind = (a: object, b: object): boolean =>
+  Array.isArray(a) === Array.isArray(b) &&
+  Object.getPrototypeOf(a) === Object.getPrototypeOf(b);
+
+/** A part of a snapshot, as something that can be changed. */
+const thaw = (value: unknown, done = new Map<unknown, Parts>()): unknown => {
+  if (!isOfSnapshot(value)) return value;
+  const known = done.get(value);
+  if (known) return known;
+  const copy = (
+    Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value))
+  ) as Parts;
+  done.set(value, copy);
+  for (const key of enumerableKeys(value)) copy[key] = thaw(value[key], done);
+  return copy;
+};
+
+/**
+ * Writes a snapshot back into the parts that are there, so that `const { cart } = state`
+ * goes on working, and so do a class and a value that is worked out from others.
+ */
+const restore = (
+  live: object,
+  start: object,
+  done = new Set<unknown>(),
+): void => {
+  if (done.has(start)) return;
+  done.add(start);
+  // `proxyMap` and `proxySet` keep what they hold to themselves.
+  if (Symbol.iterator in live && !Array.isArray(live)) {
+    const [to, from] = [live, start] as [Map<unknown, unknown>, object];
+    to.clear();
+    if ("set" in to) {
+      for (const [key, value] of from as typeof to) to.set(key, thaw(value));
+    } else {
+      const items = to as unknown as Set<unknown>;
+      for (const item of from as typeof items) items.add(thaw(item));
+    }
+    return;
+  }
+  if (Array.isArray(live)) live.length = (start as unknown[]).length;
+  const [to, from] = [live as Parts, start as Parts];
+  for (const key of enumerableKeys(to)) if (!(key in from)) delete to[key];
+  for (const key of enumerableKeys(from)) {
+    const [now, then] = [to[key], from[key]];
+    if (Object.is(now, then)) continue;
+    if (isObject(now) && isOfSnapshot(then) && isSameKind(now, then)) {
+      restore(now, then, done);
+    } else to[key] = thaw(then);
+  }
+};
+
 /**
  * Persist a valtio proxy. `snapshot` for reads, `Object.assign` for writes,
  * `subscribe` for change tracking.
@@ -68,6 +134,9 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
   proxyObject: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
+  // Nothing changes it, and it knows more than a copy: what is a class, and what a `ref`.
+  const start = snapshot(proxyObject);
+  let restored: unknown;
   return persistSource(
     {
       getState: () => snapshot(proxyObject) as TState,
@@ -83,8 +152,15 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
           }
         }
       },
+      replaceState: () => {
+        restore(proxyObject, start as object);
+        restored = snapshot(proxyObject);
+      },
       subscribe: (listener) => {
-        const unsub = subscribe(proxyObject, () => listener());
+        const unsub = subscribe(proxyObject, () => {
+          // Valtio tells it a moment later, when it looks like a change of the user.
+          if (snapshot(proxyObject) !== restored) listener();
+        });
         return { unsubscribe: unsub };
       },
     },

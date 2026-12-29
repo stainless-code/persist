@@ -25,6 +25,7 @@ export function persistStore<TState, TPersistedState = TState>(
     {
       getState: () => store.getState(),
       setState: (updater) => store.setState(updater),
+      replaceState: (state) => store.setState(state, true),
       subscribe: (listener) => {
         const unsub = store.subscribe(() => listener());
         return { unsubscribe: unsub };

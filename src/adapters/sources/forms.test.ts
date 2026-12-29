@@ -331,6 +331,81 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(saved()).toBeUndefined();
   });
 
+  it("belongs to the one who wrote it, and the next user gets an empty form", async () => {
+    const { draft, form, memory, saved, storage } = await setup();
+    form.set("password", "of a");
+    form.set("name", "Ada");
+    form.set("skills", [{ title: "Mathematics" }]);
+    await storage.setItem("b", {
+      state: { ...EMPTY, letter: "by b" },
+      version: 0,
+    });
+    await draft.switchTo("b");
+    await later();
+    expect(form.values()).toEqual({ ...EMPTY, letter: "by b" });
+    form.set("name", "Bea");
+    expect(saved("b")).toEqual({ name: "Bea", letter: "by b", skills: [] });
+
+    await draft.switchTo("c");
+    await later();
+    expect(form.values()).toEqual(EMPTY);
+    expect(memory.getItem("c")).toBeNull();
+    await draft.switchTo("application");
+    await later();
+    expect(form.values()).toEqual({
+      ...EMPTY,
+      name: "Ada",
+      skills: [{ title: "Mathematics" }],
+    });
+    form.reset();
+    expect(saved()).toBeUndefined();
+    expect(saved("b")).toBeDefined();
+  });
+
+  it("goes to the last one when two switches overlap", async () => {
+    const { draft, form, memory, saved } = await setup();
+    memory.setItem("c", '{"state":{"name":"Cleo"},"version":0}');
+    form.set("name", "Ada");
+    await draft.flush();
+    const first = draft.switchTo("b");
+    await first.then(() => {});
+    const second = draft.switchTo("b");
+    while (draft.hasHydrated()) await Promise.resolve();
+    form.set("name", "lost");
+    await Promise.all([second, draft.switchTo("c")]);
+    await later();
+    expect(form.values()).toEqual({ ...EMPTY, name: "Cleo" });
+    expect(saved("b")).toBeUndefined();
+    expect(saved()?.name).toBe("Ada");
+  });
+
+  it("isn't changed by a send of the last user that ends after the switch", async () => {
+    const { draft, form, saved } = await setup();
+    form.set("name", "Ada");
+    let arrive = () => {};
+    const sent = form.send(
+      () => new Promise<void>((resolve) => (arrive = resolve)),
+    );
+    await later();
+    await draft.switchTo("b");
+    form.set("name", "Bea");
+    arrive();
+    await sent;
+    await later();
+    expect(form.values().name).toBe("Bea");
+    expect(saved("b")?.name).toBe("Bea");
+    form.set("letter", "Dear");
+    expect(saved("b")).toMatchObject({ name: "Bea", letter: "Dear" });
+  });
+
+  it("stays as it is after destroy", async () => {
+    const { draft, form } = await setup();
+    form.set("name", "Ada");
+    draft.destroy();
+    await draft.switchTo("b");
+    expect(form.values().name).toBe("Ada");
+  });
+
   it("stops with destroy, and writes what still waits", async () => {
     const { form, saved, storage } = await setup();
     const draft = form.persist({ name: "slow", storage, throttleMs: 10_000 });

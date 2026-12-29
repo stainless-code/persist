@@ -17,6 +17,7 @@ mock.module("mobx", () => ({
     return obj;
   },
   runInAction: (fn: () => void) => fn(),
+  isObservableProp: () => true,
 }));
 
 const { createJSONStorage } = await import("../../core/persist-core");

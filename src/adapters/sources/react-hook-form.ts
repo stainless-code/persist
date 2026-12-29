@@ -72,6 +72,7 @@ export function persistForm<
       read,
       tellsAfterReset: false,
       write: (values) => form.reset({ ...now(), ...values }, KEEP),
+      reset: () => form.reset(),
       subscribe: (listener) =>
         form.subscribe({
           formState: ASK,

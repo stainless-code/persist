@@ -770,3 +770,71 @@ describe("a draft", () => {
     expect(next.getValues("title")).toBeNull();
   });
 });
+
+describe("the next user of a form on the page", () => {
+  type Draft = ReturnType<typeof persistHookForm<{ title: string }, "title">>;
+  let draft: Draft;
+  const options = { name: "job:1", fields: ["title"] as const, storage };
+
+  function HookForm() {
+    // No default values: a field that nobody has written in holds nothing.
+    const form = useHookForm<{ title: string; code: string }>();
+    useEffect(() => {
+      draft = persistHookForm(form, options) as Draft;
+      return draft.destroy;
+    }, [form]);
+    return (
+      <form>
+        <input {...form.register("title")} aria-label="title" />
+        <input {...form.register("code")} aria-label="code" />
+      </form>
+    );
+  }
+  function StackForm() {
+    const form = useTanStackForm({
+      defaultValues: {} as { title: string; code: string },
+    });
+    useEffect(() => {
+      draft = persistTanStackForm(form, options) as Draft;
+      return draft.destroy;
+    }, [form]);
+    return (["title", "code"] as const).map((name) => (
+      <form.Field key={name} name={name}>
+        {(field) => (
+          <input
+            aria-label={name}
+            value={field.state.value ?? ""}
+            onChange={(event) => field.handleChange(event.target.value)}
+          />
+        )}
+      </form.Field>
+    ));
+  }
+
+  it.each([
+    ["React Hook Form", HookForm],
+    ["TanStack Form", StackForm],
+  ])("finds nothing of the last one in %s", async (_, Form) => {
+    save(2, { title: "by b" });
+    const page = render(<Form />);
+    await settle();
+    const text = (label: string) =>
+      (page.getByLabelText(label) as HTMLInputElement).value;
+    const write = (label: string, value: string) =>
+      fireEvent.change(page.getByLabelText(label), { target: { value } });
+    write("title", "by a");
+    write("code", "of a");
+    await settle();
+    await act(() => draft.switchTo("job:3"));
+    await settle();
+    expect([text("title"), text("code")]).toEqual(["", ""]);
+    expect(disk.has("job:3")).toBe(false);
+    await act(() => draft.switchTo("job:2"));
+    await settle();
+    expect([text("title"), text("code")]).toEqual(["by b", ""]);
+    write("title", "by b, too");
+    await settle();
+    expect(saved(2)).toEqual({ title: "by b, too" });
+    expect(saved(1)).toEqual({ title: "by a" });
+  });
+});

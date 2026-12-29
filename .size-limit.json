@@ -2,7 +2,7 @@
   {
     "name": "core",
     "path": "dist/core/index.mjs",
-    "limit": "4 KB",
+    "limit": "4.25 KB",
     "gzip": true
   },
   {
