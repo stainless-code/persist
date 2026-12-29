@@ -39,13 +39,16 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 
 ## Read a report
 
-| It says                   | Look at                                                                                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `“x” comes back as text`  | The JSON codec can't keep dates, `Set` or `Map`. Use `codecs/seroval`, or IndexedDB (`backends/idb`).                        |
-| `Not saved`               | The storage is full or blocked. Save less with `partialize`, shrink with `retryWrite`, tell people with `getSaveStatus()`.   |
-| `Another version`         | `version` was raised without `migrate`. Old data is dropped.                                                                 |
-| `Wasn’t loaded`           | The error of the storage or of `migrate` is in the last events.                                                              |
-| `Can’t be read`           | The entry isn't what this codec writes: another codec before, or another app with the same key.                              |
-| `Not loaded yet`          | `skipHydration` is set, and nobody called `rehydrate()`. Nothing is saved until then.                                        |
-| `left out by partialize`  | Meant to be: `partialize` doesn't return this value.                                                                         |
-| `2 stores have this name` | Normal after a hot reload. Without one, two stores overwrite each other: give each its own `name`, and `destroy()` old ones. |
+| It says                        | Look at                                                                                                                                                         |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `“x” comes back as text`       | The JSON codec can't keep dates, `Set` or `Map`. Use `codecs/seroval`, or IndexedDB (`backends/idb`).                                                           |
+| `Not saved`                    | The storage is full or blocked. Save less with `partialize`, shrink with `retryWrite`, tell people with `getSaveStatus()`.                                      |
+| `Another version`              | `version` was raised without `migrate`. Old data is dropped.                                                                                                    |
+| `Another buster`               | It was saved with another `buster`, so the next load drops it.                                                                                                  |
+| `Couldn’t be migrated`         | `migrate` threw. The error is in the text and in the last events.                                                                                               |
+| `Wasn’t loaded`                | The storage threw while loading. The error is in the last events.                                                                                               |
+| `1 value comes back different` | A reload builds something else: `partialize` or `merge` changes it, a default comes back for a value that was removed, or the storage was changed from outside. |
+| `Can’t be read`                | The entry isn't what this codec writes: another codec before, or another app with the same key.                                                                 |
+| `Not loaded yet`               | `skipHydration` is set, and nobody called `rehydrate()`. Nothing is saved until then.                                                                           |
+| `left out by partialize`       | Meant to be: `partialize` doesn't return this value.                                                                                                            |
+| `2 stores have this name`      | Normal after a hot reload. Without one, two stores overwrite each other: give each its own `name`, and `destroy()` old ones.                                    |

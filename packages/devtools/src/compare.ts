@@ -1,4 +1,4 @@
-/** What the app has, beside what a reload would bring back. */
+/** What the app has, beside what it would have after a reload. */
 
 export type Path = readonly string[];
 
@@ -11,6 +11,8 @@ export interface Row {
   back?: unknown;
   /** After a reload, this value isn't the same. */
   isOff?: boolean;
+  /** It is in the storage as `partialize` gave it, so the app or the codec changes it. */
+  isWritten?: boolean;
   /** It comes back, but as something else, such as a date as text. */
   isOtherKind?: boolean;
   /** `partialize` leaves it out, so nobody expects it back. */
@@ -33,6 +35,9 @@ const isAction = (value: unknown): boolean =>
 
 const DEEP_ENOUGH = 30;
 
+const isSameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((byte, index) => byte === b[index]);
+
 export const isSame = (a: unknown, b: unknown, depth = 0): boolean => {
   if (a === b || Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
@@ -51,12 +56,20 @@ export const isSame = (a: unknown, b: unknown, depth = 0): boolean => {
   }
   if (a instanceof RegExp || a instanceof URL) return String(a) === String(b);
   if (ArrayBuffer.isView(a)) {
-    const bytes = (view: ArrayBufferView) => [
-      ...new Uint8Array(view.buffer, view.byteOffset, view.byteLength),
-    ];
-    return deeper(bytes(a), bytes(b as ArrayBufferView));
+    const bytes = (view: ArrayBufferView) =>
+      new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    return isSameBytes(bytes(a), bytes(b as ArrayBufferView));
   }
-  return deeper({ ...a }, { ...b });
+  if (a instanceof ArrayBuffer) {
+    return isSameBytes(new Uint8Array(a), new Uint8Array(b as ArrayBuffer));
+  }
+  if (a instanceof Error) return String(a) === String(b);
+  if (typeof Blob !== "undefined" && a instanceof Blob) {
+    const other = b as Blob;
+    return a.size === other.size && a.type === other.type;
+  }
+  // Nothing to see from outside, so nobody can say that it is the same.
+  return Object.keys(a).length > 0 && deeper({ ...a }, { ...b });
 };
 
 const nameOf = (value: object): string =>
@@ -103,82 +116,94 @@ export const show = (value: unknown): string => {
 export interface Sides {
   /** The state of the app. */
   app: unknown;
-  /** The part of it that is saved: what `partialize` returns. */
+  /** What the app would have after a reload. */
+  after: unknown;
+  /** The part that is saved: what `partialize` returns. */
   slice: unknown;
-  /** What the storage would give back. */
-  back: unknown;
-  /** `false` while nothing is saved, so there is nothing to compare with. */
-  hasSaved: boolean;
+  /** What the storage has. */
+  saved: unknown;
 }
 
 /** Every value, one below the other. */
-export const compare = ({ app, slice, back, hasSaved }: Sides): Row[] => {
+export const compare = (sides: Sides): Row[] => {
   const rows: Row[] = [];
   const parents = new Set<unknown>();
 
-  const leaf = (
-    path: Path,
-    sides: Omit<Sides, "hasSaved">,
-    isLeftOut: boolean,
-  ): Row => {
-    const isOff = hasSaved && !isLeftOut && !isSame(sides.slice, sides.back);
-    return {
-      path,
-      key: path.at(-1) ?? "value",
-      app: sides.app,
-      back: sides.back,
-      isOff,
-      isOtherKind:
-        isOff &&
-        sides.back !== undefined &&
-        kindOf(sides.slice) !== kindOf(sides.back),
-      isLeftOut,
-    };
-  };
-
-  const walk = (
-    path: Path,
-    sides: Omit<Sides, "hasSaved">,
-    isLeftOut: boolean,
-  ) => {
-    const value = sides.app === undefined ? sides.slice : sides.app;
+  const walk = (path: Path, here: Sides, isLeftOut: boolean) => {
+    const { after, app, saved, slice } = here;
+    const value = app === undefined ? after : app;
+    const key = path.at(-1) ?? "value";
     // An empty list is a value: it can be missing in the storage like any other.
     const canOpen =
       isBag(value) &&
       Object.keys(value).length > 0 &&
       !parents.has(value) &&
-      (isLeftOut || isBag(sides.slice)) &&
-      (sides.back === undefined || isBag(sides.back));
+      (isLeftOut || after === undefined || isBag(after));
     if (!canOpen) {
-      if (!isAction(value)) rows.push(leaf(path, sides, isLeftOut));
+      if (isAction(value)) return;
+      const isOff = !isLeftOut && !isSame(app, after);
+      rows.push({
+        path,
+        key,
+        app,
+        back: after,
+        isOff,
+        isOtherKind:
+          isOff &&
+          app !== undefined &&
+          after !== undefined &&
+          kindOf(app) !== kindOf(after),
+        isWritten: isSame(slice, saved),
+        isLeftOut,
+      });
       return;
     }
     if (path.length > 0) {
-      rows.push({
-        path,
-        key: path.at(-1)!,
-        isGroup: true,
-        app: value,
-        isLeftOut,
-      });
+      rows.push({ path, key, isGroup: true, app: value, isLeftOut });
     }
     parents.add(value);
-    const [a, s, b] = [sides.app, sides.slice, sides.back].map((side) =>
-      isBag(side) ? side : undefined,
-    );
-    const keys = new Set([a, s, b].flatMap((bag) => Object.keys(bag ?? {})));
-    for (const key of keys) {
+    const inside = (side: unknown) => (isBag(side) ? side : {});
+    const [a, b] = [inside(app), inside(after)];
+    const [c, d] = [inside(slice), inside(saved)];
+    // A shorter list is a change. A missing field is one that `partialize` leaves out.
+    const canLeaveOut = isBag(slice) && !Array.isArray(slice);
+    for (const part of new Set([...Object.keys(a), ...Object.keys(b)])) {
       walk(
-        [...path, key],
-        { app: a?.[key], slice: s?.[key], back: b?.[key] },
-        isLeftOut || !(key in (s ?? {}) || key in (b ?? {})),
+        [...path, part],
+        { app: a[part], after: b[part], slice: c[part], saved: d[part] },
+        isLeftOut || (canLeaveOut && part in a && !(part in c) && !(part in d)),
       );
     }
     parents.delete(value);
   };
 
-  walk([], { app, slice, back }, false);
+  walk([], sides, false);
   return rows;
+};
+
+/** The state of the list items on the way to a value: is it still the same one? */
+export const itemsOn = (state: unknown, path: Path): unknown[] => {
+  const items: unknown[] = [];
+  let here = state;
+  for (const key of path) {
+    if (!isBag(here)) return items;
+    const next = here[key];
+    if (Array.isArray(here)) items.push(next);
+    here = next;
+  }
+  return items;
+};
+
+/** For values of the app that the panel hands to a function of the app. */
+export const copyOf = <T>(value: T, seen = new Map<unknown, unknown>()): T => {
+  if (!isBag(value)) return value;
+  if (seen.has(value)) return seen.get(value) as T;
+  const copy = (Array.isArray(value) ? [] : {}) as Bag;
+  seen.set(value, copy);
+  for (const [key, inner] of Object.entries(value)) {
+    copy[key] = copyOf(inner, seen);
+  }
+  return copy as T;
 };
 
 /** The state with one value changed. Everything around it is copied, not changed. */

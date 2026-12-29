@@ -2,8 +2,8 @@ import { render } from "preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
-import { kindOf, put, show } from "./compare";
-import type { Path, Row } from "./compare";
+import { isSame, itemsOn, kindOf, put, show } from "./compare";
+import type { Row } from "./compare";
 import { createDesk, report, say, size } from "./desk";
 import type { Desk, Look, Mode } from "./desk";
 import type { PanelProps } from "./draw";
@@ -99,14 +99,10 @@ const answerOf = (
   };
 };
 
-const Value = ({
-  row,
-  onSet,
-}: {
-  row: Row;
-  onSet: (value: unknown) => void;
-}) => {
-  const [isEditing, setIsEditing] = useState(false);
+const Value = ({ look, row }: { look: Look; row: Row }) => {
+  /** What the app had when the edit began: it goes on changing meanwhile. */
+  const [start, setStart] = useState<{ value: unknown; items: unknown[] }>();
+  const isEditing = start !== undefined;
   const box = useRef<HTMLInputElement>(null);
   // Before the next paint: a quick typist would lose the first letters.
   useLayoutEffect(() => {
@@ -114,20 +110,29 @@ const Value = ({
     box.current?.focus();
     box.current?.select();
   }, [isEditing]);
-  const { app, key } = row;
+  const { app, key, path } = row;
+  const { source } = look.store;
+  const set = (value: unknown) =>
+    source.setState((state) => put(state, path, value));
 
-  if (isEditing) {
+  if (start) {
+    let isOver = false;
     const end = (text?: string) => {
-      setIsEditing(false);
-      if (text === undefined || text === String(app)) return;
-      if (typeof app === "string") onSet(text);
-      else if (text.trim() !== "" && Number.isFinite(+text)) onSet(+text);
+      // Taking the box away blurs it, and that would save what Escape has cancelled.
+      if (isOver) return;
+      isOver = true;
+      setStart(undefined);
+      if (text === undefined || text === String(start.value)) return;
+      // A list may have moved meanwhile, and another item would be changed.
+      if (!isSame(itemsOn(source.getState(), path), start.items)) return;
+      if (typeof start.value === "string") set(text);
+      else if (text.trim() !== "" && Number.isFinite(+text)) set(+text);
     };
     return (
       <input
         ref={box}
         aria-label={`New value of ${key}`}
-        defaultValue={String(app)}
+        defaultValue={String(start.value)}
         onBlur={(event) => end(event.currentTarget.value)}
         onKeyDown={(event) => {
           // The app has shortcuts too.
@@ -147,7 +152,9 @@ const Value = ({
       class="val"
       title="Change it in your app"
       onClick={() =>
-        typeof app === "boolean" ? onSet(!app) : setIsEditing(true)
+        typeof app === "boolean"
+          ? set(!app)
+          : setStart({ value: app, items: itemsOn(source.getState(), path) })
       }
     >
       {show(app)}
@@ -155,24 +162,14 @@ const Value = ({
   );
 };
 
-const Leaf = ({
-  look,
-  onSet,
-  row,
-}: {
-  look: Look;
-  row: Row;
-  onSet: (path: Path, value: unknown) => void;
-}) => {
-  const why = row.isOtherKind
-    ? `comes back as ${kindOf(row.back)}`
-    : row.isOff
-      ? look.state === "waiting"
-        ? "waits"
-        : row.app === undefined
-          ? "only in the storage"
-          : "not saved"
-      : undefined;
+const Leaf = ({ look, row }: { look: Look; row: Row }) => {
+  const why = () => {
+    if (!row.isOff) return undefined;
+    if (row.isOtherKind) return `comes back as ${kindOf(row.back)}`;
+    if (look.state === "waiting") return "waits";
+    if (row.app === undefined) return "comes back";
+    return row.isWritten && look.saved ? "comes back different" : "not saved";
+  };
   return (
     <div
       class={row.isOff ? "leaf off" : "leaf"}
@@ -188,12 +185,10 @@ const Leaf = ({
           {row.isOff && row.back !== undefined && !row.isOtherKind && (
             <span class="old">{show(row.back)}</span>
           )}
-          {row.app !== undefined && (
-            <Value row={row} onSet={(value) => onSet(row.path, value)} />
-          )}
+          {row.app !== undefined && <Value look={look} row={row} />}
         </>
       )}
-      {why && <span class="why">{why}</span>}
+      {row.isOff && <span class="why">{why()}</span>}
       {row.isLeftOut && row.path.length === 1 && (
         <span class="quiet">left out by partialize</span>
       )}
@@ -203,16 +198,14 @@ const Leaf = ({
 
 const Tree = ({ look }: { look: Look }) => {
   const [count, setCount] = useState(ROWS_AT_ONCE);
-  const { rows, store } = look;
+  const { rows } = look;
   // What doesn't come back must not hide below thousands of rows that do.
   const hidden = rows.slice(count).filter((row) => row.isOff);
-  const set = (path: Path, value: unknown) =>
-    store.source.setState((state) => put(state, path, value));
   return (
     <div class="tree mono">
       {[...hidden.slice(0, ROWS_AT_ONCE), ...rows.slice(0, count)].map(
         (row) => (
-          <Leaf key={row.path.join("\0")} look={look} row={row} onSet={set} />
+          <Leaf key={row.path.join("\0")} look={look} row={row} />
         ),
       )}
       {rows.length === 0 && <div class="leaf quiet">It has no values.</div>}
@@ -263,7 +256,7 @@ const Store = ({
           type="button"
           class="key"
           disabled={!saved}
-          title="Your app gets what a reload would bring back"
+          title="Your app gets the saved values again"
           onClick={() => void store.api.rehydrate()}
         >
           Go back to saved
@@ -405,6 +398,10 @@ export const Panel = ({
     );
   }
   const { answer, sub } = answerOf(looks);
+  // Not any more once the app has saved again, or let go of the store.
+  const canUndo =
+    removed &&
+    looks.some((look) => look.store === removed.store && !look.saved);
   return (
     <section class="p" aria-label="Persist" data-theme={theme}>
       <div class="w">
@@ -485,13 +482,14 @@ export const Panel = ({
             desk={desk}
             look={one}
             onRemove={() => {
-              setRemoved(one);
-              void desk.remove(one);
+              void desk.remove(one).then((isGone) => {
+                if (isGone) setRemoved(one);
+              });
             }}
           />
         </div>
         <div class="log">
-          {removed && (
+          {canUndo && (
             <div class="toast" role="status">
               Deleted {removed.name}
               <button

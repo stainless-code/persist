@@ -15,26 +15,30 @@ const forget = (panel: typeof import("./panel")) => {
   }
 };
 
-/**
- * Draw the panel into an element, or draw it again with new props. The panel is a file
- * of its own that is only asked for here. The `import` has to be inside the condition:
- * after an early `return`, some bundlers would keep it for production.
- */
+/** The panel is a file of its own that is only asked for in development. */
+const withPanel = (use: (panel: typeof import("./panel")) => void): void => {
+  // The `import` has to be inside the condition: after an early `return`, some bundlers
+  // would keep the file for production. A page without a bundler has no `process`.
+  try {
+    if (process.env.NODE_ENV === "development") {
+      void import("./panel").then(use);
+    }
+  } catch {}
+};
+
+/** Draw the panel into an element, or draw it again with new props. */
 export const draw = (element: HTMLElement, props: PanelProps): void => {
-  if (process.env.NODE_ENV === "development") {
-    latest.set(element, props);
-    void import("./panel").then((panel) => {
-      forget(panel);
-      const now = latest.get(element);
-      if (now) panel.mount(element, now);
-    });
-  }
+  latest.set(element, props);
+  withPanel((panel) => {
+    forget(panel);
+    const now = latest.get(element);
+    if (now) panel.mount(element, now);
+  });
 };
 
 export const erase = (element: HTMLElement): void => {
-  if (process.env.NODE_ENV === "development" && latest.delete(element)) {
-    void import("./panel").then((panel) => {
-      if (!latest.has(element)) panel.unmount(element);
-    });
-  }
+  if (!latest.delete(element)) return;
+  withPanel((panel) => {
+    if (!latest.has(element)) panel.unmount(element);
+  });
 };

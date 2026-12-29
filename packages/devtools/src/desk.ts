@@ -6,7 +6,7 @@ import type {
   StorageValue,
 } from "@stainless-code/persist";
 
-import { compare, kindOf, show } from "./compare";
+import { compare, copyOf, kindOf, show } from "./compare";
 import type { Row } from "./compare";
 
 /** What the storage does: as always, or as if something was wrong with it. */
@@ -28,7 +28,7 @@ export interface Look {
   rows: Row[];
   /** What the storage has, in the form it was read. */
   saved?: StorageValue<unknown>;
-  /** Of the text in the storage. `undefined` for a storage that doesn't keep text. */
+  /** Of the text in `localStorage` or `sessionStorage`. No other storage can tell. */
   bytes?: number;
   place: string;
   /** What the holes of its ring are made from. */
@@ -49,8 +49,9 @@ export interface Desk {
   log: () => InspectEvent[];
   mode: () => Mode;
   pretend: (mode: Mode) => void;
-  remove: (look: Look) => Promise<void>;
-  /** The way back from {@link Desk.remove}. */
+  /** Returns whether it is gone. */
+  remove: (look: Look) => Promise<boolean>;
+  /** The way back from {@link Desk.remove}, unless something newer was saved since. */
   restore: (look: Look) => Promise<void>;
   /** Calls `onChange` until the returned function is called. Reads nothing before. */
   watch: (onChange: () => void) => () => void;
@@ -61,7 +62,10 @@ const KEY = Symbol.for("@stainless-code/persist/inspect/1");
 const PAUSE = 40;
 /** For what no event tells, such as a change by hand in the tools of the browser. */
 const EVERY = 5000;
-const PHASES = new Set(["write", "hydrate", "migrate", "crossTab"]);
+const LOG_LENGTH = 200;
+/** This many refused writes at once are a `retryWrite` that makes its state smaller. */
+const REFUSALS = 25;
+const AT_ONCE = 100;
 
 const getHub = (): InspectHub => {
   const world = globalThis as { [key: symbol]: InspectHub | undefined };
@@ -73,10 +77,11 @@ const getHub = (): InspectHub => {
 };
 
 const reasonOf = (error: unknown): string => {
-  const { message, name } = (error ?? {}) as Partial<Error>;
+  if (typeof error !== "object" || error === null) return String(error);
+  const { message, name } = error as Partial<Error>;
   if (name === "QuotaExceededError") return "the storage is full";
   if (name === "SecurityError") return "the browser blocks the storage";
-  return message ?? String(error);
+  return message || String(error);
 };
 
 const refusal = (mode: Mode) =>
@@ -123,13 +128,34 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
   let cost = 0;
   let stopWatching = () => {};
   const watchers = new Set<() => void>();
+  const places = new WeakMap<object, number>();
+  let placeCount = 0;
+  /** They were created while the storage was blocked, so they have only their defaults. */
+  const unloaded = new WeakSet<InspectedStore>();
   /** From the storage that refuses to the real one behind it. */
   const real = new WeakMap<object, PersistStorage<unknown>>();
   const sources = new Map<InspectedStore, () => void>();
 
   const note = (name: string, what: string) => {
-    hub.log.push({ at: Date.now(), name, what, times: 1 });
+    const last = hub.log.at(-1);
+    if (last?.name === name && last.what === what) {
+      last.times++;
+      last.at = Date.now();
+    } else {
+      hub.log.push({ at: Date.now(), name, what, times: 1 });
+      if (hub.log.length > LOG_LENGTH) hub.log.shift();
+    }
     schedule();
+  };
+
+  const living = (): InspectedStore[] => {
+    const stores: InspectedStore[] = [];
+    for (const entry of hub.stores) {
+      const store = entry.deref();
+      if (store) stores.push(store);
+      else hub.stores.delete(entry);
+    }
+    return stores;
   };
 
   const storageOf = (store: InspectedStore) => {
@@ -143,11 +169,13 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
    */
   const newest = () => {
     const found = new Map<string, { store: InspectedStore; copies: number }>();
-    const places: unknown[] = [];
-    for (const store of hub.stores) {
-      const place = storageOf(store)?.raw ?? placeOf(undefined);
-      if (!places.includes(place)) places.push(place);
-      const id = `${places.indexOf(place)}:${store.api.getOptions().name}`;
+    for (const store of living()) {
+      const storage = storageOf(store);
+      const raw = storage?.raw;
+      const place = typeof raw === "object" && raw !== null ? raw : storage;
+      if (place && !places.has(place)) places.set(place, ++placeCount);
+      const number = place ? places.get(place) : 0;
+      const id = `${number}:${store.api.getOptions().name}`;
       const copies = (found.get(id)?.copies ?? 0) + 1;
       found.set(id, { store, copies });
     }
@@ -157,7 +185,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
   const find = async (store: InspectedStore): Promise<Found> => {
     const { name } = store.api.getOptions();
     const storage = storageOf(store);
-    if (!storage) return {};
+    // Before it has loaded, its codec may not be ready, for example without a key yet.
+    if (!storage || !store.api.hasHydrated()) return {};
     try {
       const raw = storage.raw as
         | { getItem?: (key: string) => unknown }
@@ -169,43 +198,85 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       // Nothing there: don't wake the decoder, which may delete what it can't read.
       if (text === undefined && raw?.getItem) return {};
       const saved = (await storage.getItem(name)) ?? undefined;
+      const isText =
+        typeof text === "string" && placeOf(raw) !== placeOf(undefined);
       return {
         saved,
         isBroken: !saved && text !== undefined,
-        ...(typeof text === "string" && { bytes: new Blob([text]).size }),
+        ...(isText && { bytes: new Blob([text]).size }),
       };
     } catch {
       return { isBroken: true };
     }
   };
 
-  /** The last thing that went wrong, if nothing went well since. */
-  const problemOf = (name: string): InspectEvent | undefined => {
-    const last = hub.log.findLast(
-      (event) => event.name === name && !event.what.startsWith("other"),
-    );
-    return last && PHASES.has(last.what) ? last : undefined;
+  /** Why a load would drop what is saved, as `persistSource` decides it. */
+  const dropped = (
+    store: InspectedStore,
+    saved: StorageValue<unknown>,
+  ): { short: string; why: string } | undefined => {
+    const { buster, maxAge, migrate, version } = store.api.getOptions();
+    if (maxAge !== undefined && Date.now() - (saved.timestamp ?? 0) > maxAge) {
+      return { short: "Too old", why: "It is older than `maxAge` allows." };
+    }
+    if (buster !== undefined && saved.buster !== buster) {
+      return {
+        short: "Another buster",
+        why: "It was saved with another `buster`.",
+      };
+    }
+    if (typeof saved.version !== "number" || saved.version === version) return;
+    const why = `Saved as version ${saved.version}, and your app is at ${version}.`;
+    if (!migrate) {
+      return {
+        short: "Another version",
+        why: `${why} There is no \`migrate\`.`,
+      };
+    }
+    if (store.problem?.what === "migrate") {
+      return {
+        short: "Couldn’t be migrated",
+        why: `${why} \`migrate\` failed: ${reasonOf(store.problem.error)}.`,
+      };
+    }
+    return undefined;
+  };
+
+  /** The state after a reload: what is saved, merged into the state of the start. */
+  const afterReload = (
+    store: InspectedStore,
+    saved: StorageValue<unknown> | undefined,
+  ): unknown => {
+    const { merge } = store.api.getOptions();
+    const start = copyOf(store.initial);
+    if (!saved || saved.state === undefined || dropped(store, saved)) {
+      return start;
+    }
+    // Copies: `merge` is a function of the app, and may change what it gets.
+    const merged = attempt(() => ({
+      state: merge ? merge(copyOf(saved.state), start) : saved.state,
+    }));
+    return merged ? merged.state : copyOf(store.initial);
   };
 
   const judge = (
     store: InspectedStore,
     { saved, isBroken }: Found,
-    slice: unknown,
+    isSkipped: boolean,
     rows: Row[],
   ): Pick<Look, "state" | "short" | "long"> => {
-    const { api } = store;
-    const { maxAge, migrate, name, skipHydration, skipPersist, version } =
-      api.getOptions();
+    const { api, problem } = store;
+    const { skipHydration, version } = api.getOptions();
     const status = api.getSaveStatus();
-    const problem = problemOf(name);
     const reason = problem?.error ? reasonOf(problem.error) : undefined;
-    const lost = saved
-      ? "After a reload, the older values are back."
-      : "After a reload, people start from zero.";
     const failed = (short: string, why: string) => ({
       state: "failed" as const,
       short,
-      long: `${why} ${lost}`,
+      long: `${why} After a reload, ${
+        saved && !dropped(store, saved)
+          ? "the older values are back."
+          : "people start from zero."
+      }`,
     });
 
     if (!store.getStorage()) {
@@ -233,6 +304,15 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
         long: "Persist collects quick changes and writes them together.",
       };
     }
+    if (!saved && isSkipped) {
+      return {
+        state: "empty",
+        short: "Nothing to save",
+        long: "`skipPersist` says there is nothing worth saving.",
+      };
+    }
+    const isDropped = saved && dropped(store, saved);
+    if (isDropped) return failed(isDropped.short, isDropped.why);
     const off = rows.filter((row) => row.isOff);
     if (status === "failed" && (off.length > 0 || !saved)) {
       return failed(
@@ -240,37 +320,22 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
         `Not saved: ${reason ?? "the storage said no"}.`,
       );
     }
-    const isOtherVersion =
-      typeof saved?.version === "number" && saved.version !== version;
-    const versions = `Saved as version ${saved?.version}, and your app is at ${version}.`;
-    if (isOtherVersion && !migrate) {
-      return failed("Another version", `${versions} There is no \`migrate\`.`);
-    }
-    if (
-      (problem?.what === "hydrate" || problem?.what === "migrate") &&
-      (off.length > 0 || !saved)
-    ) {
+    if (problem?.what === "hydrate" && off.length > 0) {
       return failed("Wasn’t loaded", `Wasn’t loaded: ${reason}.`);
     }
+    if (
+      saved &&
+      typeof saved.version === "number" &&
+      saved.version !== version
+    ) {
+      return {
+        state: "partly",
+        short: "Will be migrated",
+        long: `Saved as version ${saved.version}, and your app is at ${version}. The next load brings it over.`,
+      };
+    }
     if (!saved) {
-      if (attempt(() => skipPersist?.(slice as never))) {
-        return {
-          state: "empty",
-          short: "Nothing to save",
-          long: "`skipPersist` says there is nothing worth saving.",
-        };
-      }
-      const { partialize } = api.getOptions();
-      const start = attempt(() =>
-        partialize ? partialize(store.initial) : store.initial,
-      );
-      const hasChanged = compare({
-        app: slice,
-        slice,
-        back: start,
-        hasSaved: true,
-      }).some((row) => row.isOff);
-      return hasChanged
+      return off.length > 0
         ? failed("No saved copy", "Nothing of it is in the storage.")
         : {
             state: "empty",
@@ -278,14 +343,7 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
             long: "It has its default values, so there is nothing to bring back.",
           };
     }
-    if (maxAge !== undefined && Date.now() - (saved.timestamp ?? 0) > maxAge) {
-      return failed("Too old", "It is older than `maxAge` allows.");
-    }
-    if (isOtherVersion) {
-      return { state: "partly", short: "Will be migrated", long: versions };
-    }
-    const [first] = off;
-    if (!first) {
+    if (off.length === 0) {
       return {
         state: "safe",
         short: "Survives a reload",
@@ -302,7 +360,13 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       };
     }
     const short = `${plural(off.length, "value comes", "values come")} back different`;
-    return { state: "partly", short, long: `${short}.` };
+    return {
+      state: "partly",
+      short,
+      long: off.every((row) => row.isWritten)
+        ? `${short}. \`partialize\`, \`merge\` or the codec makes something else of it.`
+        : `${short}.`,
+    };
   };
 
   const lookAt = (
@@ -311,42 +375,61 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     copies: number,
     found: Found,
   ): Look => {
-    const { name, partialize } = store.api.getOptions();
-    const app = attempt(() => store.source.getState());
-    const slice = attempt(() => (partialize ? partialize(app) : app));
+    const { name, partialize, skipPersist, version } = store.api.getOptions();
     const { saved, bytes } = found;
-    const rows = compare({
-      app,
-      slice,
-      back: saved?.state,
-      hasSaved: saved !== undefined || store.api.getSaveStatus() !== "saved",
-    });
-    const verdict = judge(store, found, slice, rows);
-    return {
+    const about = {
       id,
       name,
       store,
-      ...verdict,
-      rows,
       saved,
       bytes,
       copies,
       place: placeOf(storageOf(store)?.raw),
-      print:
-        verdict.state === "empty"
-          ? ""
-          : textOf(verdict.state === "waiting" || !saved ? slice : saved.state),
     };
+    try {
+      const app: unknown = store.source.getState();
+      const slice: unknown = partialize ? partialize(app) : app;
+      const isSkipped = Boolean(attempt(() => skipPersist?.(slice)));
+      // Nobody can say what `migrate` makes of it, or what a storage has that is asleep.
+      const isUnknown =
+        !store.api.hasHydrated() ||
+        (!saved && isSkipped) ||
+        (saved !== undefined &&
+          typeof saved.version === "number" &&
+          saved.version !== version &&
+          !dropped(store, saved));
+      const rows = compare({
+        app,
+        after: isUnknown ? app : afterReload(store, saved),
+        slice,
+        saved: saved?.state,
+      });
+      const verdict = judge(store, found, isSkipped, rows);
+      const { state } = verdict;
+      const kept = state === "waiting" || !saved ? slice : saved.state;
+      const print = state === "empty" ? "" : textOf(kept);
+      return { ...about, ...verdict, rows, print };
+    } catch (error) {
+      // One store with a state that throws must not hide the others.
+      return {
+        ...about,
+        state: "partly",
+        short: "Can’t be shown",
+        long: `Reading its state throws: ${reasonOf(error)}.`,
+        rows: [],
+        print: "",
+      };
+    }
   };
 
   const follow = () => {
+    const stores = watchers.size > 0 ? living() : [];
     for (const [store, stop] of sources) {
-      if (watchers.size > 0 && hub.stores.has(store)) continue;
+      if (stores.includes(store)) continue;
       stop();
       sources.delete(store);
     }
-    if (watchers.size === 0) return;
-    for (const store of hub.stores) {
+    for (const store of stores) {
       if (sources.has(store)) continue;
       const subscription = store.source.subscribe(schedule);
       const offStatus = store.api.onSaveStatus(schedule);
@@ -372,7 +455,7 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
 
   function schedule() {
     // Also while nobody watches: a new store has to meet the pretended storage.
-    if (mode !== "works") for (const store of hub.stores) refuse(store);
+    if (mode !== "works") for (const store of living()) refuse(store);
     if (watchers.size === 0 || timer !== undefined) return;
     timer = setTimeout(
       () => {
@@ -388,17 +471,31 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
   const refuse = (store: InspectedStore) => {
     const storage = store.getStorage();
     if (!storage || real.has(storage)) return;
+    const wasLoaded = store.api.hasHydrated();
+    let refusals = 0;
+    let lastRefusal = 0;
     const stop = () => {
       if (mode !== "works") throw refusal(mode);
     };
     const pretended: PersistStorage<unknown> = {
       raw: storage.raw,
       getItem(name) {
-        if (mode === "blocked") stop();
+        if (mode === "blocked") {
+          if (!wasLoaded) unloaded.add(store);
+          stop();
+        }
         return storage.getItem(name);
       },
       setItem(name, value) {
-        stop();
+        const now = performance.now();
+        refusals = now - lastRefusal < AT_ONCE ? refusals + 1 : 1;
+        lastRefusal = now;
+        // A `retryWrite` that makes its state smaller ends when it fits. So let it fit.
+        const fits =
+          mode === "full" &&
+          refusals > REFUSALS &&
+          store.api.getOptions().retryWrite !== undefined;
+        if (!fits) stop();
         return storage.setItem(name, value);
       },
       removeItem(name) {
@@ -415,7 +512,10 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     const behind = storage && real.get(storage);
     if (!behind) return;
     store.api.setOptions({ storage: behind });
-    if (store.api.getSaveStatus() === "failed") store.save();
+    // It never saw what is saved, so to save now would replace that with its defaults.
+    if (unloaded.delete(store)) void store.api.rehydrate();
+    // Also a `retryWrite` that is still trying: this is the newer write, and ends it.
+    else if (store.api.getSaveStatus() !== "saved") store.save();
   };
 
   const onStorage = (event: StorageEvent) => {
@@ -437,18 +537,33 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       if (next === mode) return;
       mode = next;
       note("The storage", `pretend-${next}`);
-      for (const store of hub.stores) {
+      for (const store of living()) {
         if (next === "works") release(store);
         else refuse(store);
       }
     },
-    async remove({ store }) {
-      await store.api.clearStorage();
-      schedule();
+    async remove({ name, store }) {
+      try {
+        await store.api.clearStorage();
+        return true;
+      } catch {
+        note(name, "not-cleared");
+        return false;
+      } finally {
+        schedule();
+      }
     },
     async restore({ name, saved, store }) {
-      if (saved) await storageOf(store)?.setItem(name, saved);
-      note(name, "restored");
+      const storage = storageOf(store);
+      // Something newer was saved, or the store is gone, as after a logout.
+      if (!saved || !storage || !living().includes(store)) return;
+      if (await storage.getItem(name)) return;
+      try {
+        await storage.setItem(name, saved);
+        note(name, "restored");
+      } catch {
+        note(name, "not-restored");
+      }
     },
     watch(onChange) {
       watchers.add(onChange);
@@ -481,7 +596,9 @@ export const say = ({ error, times, what }: InspectEvent): string => {
     expired: "was too old, and was deleted",
     saved: "saved",
     cleared: "deleted from the storage",
+    "not-cleared": "couldn’t be deleted, the storage said no",
     restored: "brought back",
+    "not-restored": "couldn’t be brought back, the storage said no",
     "other-tab": "changed in another tab",
     "pretend-works": "works again",
     "pretend-full": "pretends to be full",
@@ -516,7 +633,7 @@ export const report = (desk: Desk): string => {
     return [
       `## ${look.name}: ${look.short}`,
       look.long,
-      `- In ${look.place}, ${look.bytes === undefined ? "size unknown" : size(look.bytes)}, version ${look.saved?.version ?? "none"} (the app: ${options.version ?? 0})`,
+      `- In ${look.place}${look.bytes === undefined ? "" : `, ${size(look.bytes)}`}, version ${look.saved?.version ?? "none"} (the app: ${options.version ?? 0})`,
       ...([...set, ...wired].length > 0
         ? [`- Options: ${[...set, ...wired].join(", ")}`]
         : []),

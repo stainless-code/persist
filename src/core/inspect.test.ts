@@ -9,6 +9,7 @@ import type { InspectHub } from "./persist-core";
 const KEY = Symbol.for("@stainless-code/persist/inspect/1");
 const world = globalThis as { [key: symbol]: unknown; document?: unknown };
 const hub = () => world[KEY] as InspectHub | undefined;
+const stores = () => [...hub()!.stores].map((entry) => entry.deref()!);
 const heard = () => hub()?.log.map(({ name, what }) => `${name} ${what}`);
 
 const environment = process.env.NODE_ENV;
@@ -58,7 +59,7 @@ describe("what the devtools see", () => {
     await api.clearStorage();
     expect(heard()).toEqual(["cart empty", "cart saved", "cart cleared"]);
     expect(hub()?.log[1]?.times).toBe(2);
-    const [store] = hub()!.stores;
+    const [store] = stores();
     expect(store?.initial).toEqual({ count: 0 });
     expect(store?.source).toBe(source);
 
@@ -94,7 +95,7 @@ describe("what the devtools see", () => {
     expect(errors).toEqual([full]);
 
     memory.setItem = setItem;
-    const [store] = hub()!.stores;
+    const [store] = stores();
     store?.save();
     expect(api.getSaveStatus()).toBe("saved");
     expect(JSON.parse(memory.getItem("cart")!).state).toEqual({ count: 1 });
@@ -108,7 +109,7 @@ describe("what the devtools see", () => {
       storage: undefined,
       onError() {},
     });
-    const [store] = hub()!.stores;
+    const [store] = stores();
     expect(store?.getStorage()).toBeUndefined();
     expect(store?.api.getSaveStatus()).toBe("failed");
     api.destroy();
@@ -122,8 +123,33 @@ describe("what the devtools see", () => {
       () => new MemoryStorage(),
     )!;
     api.setOptions({ storage: other });
-    const [store] = hub()!.stores;
+    const [store] = stores();
     expect(store?.getStorage()).toBe(other);
+  });
+
+  it("has a start that doesn’t change with a state that changes in place", () => {
+    setUp("development", true);
+    const state = { items: [{ count: 0 }], since: new Date(0) };
+    persistSource(createMockSource(state), {
+      name: "live",
+      storage: createJSONStorage<typeof state>(() => memory),
+    });
+    state.items[0]!.count = 5;
+    expect(stores()[0]?.initial).toEqual({
+      items: [{ count: 0 }],
+      since: new Date(0),
+    });
+  });
+
+  it("doesn’t keep a store that the app has let go of", async () => {
+    setUp("development", true);
+    for (let index = 0; index < 50; index++) save(`page:${index}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    Bun.gc(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    Bun.gc(true);
+    const alive = [...hub()!.stores].filter((entry) => entry.deref());
+    expect(alive.length).toBeLessThan(25);
   });
 
   it("keeps only the latest events", async () => {

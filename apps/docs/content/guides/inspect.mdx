@@ -156,7 +156,7 @@ That is all. Every store shows up by itself, also one that comes later, and it l
 | **Almost.** | Something comes back, but not as it was. A date as text, for example: [keep it as a date](/guides/set-map-date). |
 | **No.** | At least one store isn't saved. Below its name, you see why. |
 
-Each value of your app stands beside the one a reload would bring back. Where they differ, the line is marked. What `partialize` leaves out is marked too, but it doesn't count: you wanted that.
+Each value of your app stands beside the one a reload would bring back: what is saved, merged into your defaults, as a real load does it. Where they differ, the line is marked. What `partialize` leaves out is marked too, but it doesn't count: you wanted that.
 
 The holes in a ring are made from the saved values. Other values, other holes.
 
@@ -164,13 +164,13 @@ The holes in a ring are made from the saved values. Other values, other holes.
 
 A storage gets full, and some browsers block it. That is hard to try by hand, so the panel does it for you. Switch to **is full** and use your app: does it tell people that something isn't saved? Do your [`onError` and `retryWrite`](/guides/full-storage) do what you expect?
 
-Your real storage isn't touched. Back on **works**, Persist saves what it couldn't save meanwhile. After a reload, everything is as always. To try an app that starts with a blocked storage, block it in the settings of your browser.
+Persist can't write then, and what is saved stays as it was. As with a storage that is really full, deleting still works. Back on **works**, or after a reload, all is as always: on **works**, each store that is still there saves what it couldn't save meanwhile. To try an app that starts with a blocked storage, block it in the settings of your browser.
 
 ## Change, go back, delete
 
 - **Click a value** to change it in your app.
-- **Go back to saved** gives your app what a reload would bring back.
-- **Delete** removes the entry from the storage, and your app keeps its state. For a few seconds, you can undo it.
+- **Go back to saved** puts the saved values back into your app. What isn't saved stays as it is.
+- **Delete** removes the entry from the storage, and your app keeps its state. For a few seconds you can undo it, unless your app has saved again.
 - **Copy for your agent** copies what the panel knows as text: each store, what differs, and the last events. The values that differ are in it, so look at it before you send it to somebody.
 
 ## Only in development

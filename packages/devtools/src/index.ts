@@ -1,4 +1,4 @@
-import { draw } from "./draw";
+import { draw, erase } from "./draw";
 import type { PanelProps } from "./draw";
 
 /** A plugin for the TanStack Devtools of React, Preact, Solid, or without a framework. */
@@ -7,6 +7,8 @@ export interface PersistDevtoolsPlugin {
   name: string;
   /** `any`, because each framework has its own type for "nothing to render". */
   render: (element: HTMLElement, props: PanelProps) => any;
+  /** The shell calls it when someone closes the tab of the panel. */
+  destroy: () => void;
 }
 
 /**
@@ -18,11 +20,19 @@ export interface PersistDevtoolsPlugin {
  * <TanStackDevtools plugins={[persistDevtools()]} />
  * ```
  */
-export const persistDevtools = (): PersistDevtoolsPlugin => ({
-  id: "persist",
-  name: "Persist",
-  render(element, props) {
-    draw(element, props);
-    return null;
-  },
-});
+export const persistDevtools = (): PersistDevtoolsPlugin => {
+  const elements = new Set<HTMLElement>();
+  return {
+    id: "persist",
+    name: "Persist",
+    render(element, props) {
+      elements.add(element);
+      draw(element, props);
+      return null;
+    },
+    destroy() {
+      for (const element of elements) erase(element);
+      elements.clear();
+    },
+  };
+};

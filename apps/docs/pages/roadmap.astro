@@ -449,7 +449,7 @@ const never = [
     const plate = page.querySelector<HTMLElement>("[data-parts]")!;
     let chosen =
       texts.find(({ id }) => `#${id}` === location.hash)?.id ??
-      parts.find(({ state }) => state !== "today")!.id;
+      (parts.find(({ state }) => state !== "today") ?? parts.at(-1)!).id;
 
     /** Beside the drawing a block is a switch. Above the list it is a link again. */
     const show = (): void => {

@@ -330,6 +330,8 @@ export interface InspectedStore {
   getStorage: () => PersistStorage<any> | undefined;
   /** Write the state of now, also when the last write failed. */
   save: () => void;
+  /** The last thing that went wrong, if nothing went well since. */
+  problem?: InspectEvent;
 }
 
 /** @internal */
@@ -349,7 +351,8 @@ export interface InspectEvent {
  * @internal
  */
 export interface InspectHub {
-  stores: Set<InspectedStore>;
+  /** Weak: a store the app has let go of isn't kept because of the devtools. */
+  stores: Set<WeakRef<InspectedStore>>;
   /** The latest ones, newest last. */
   log: InspectEvent[];
   listeners: Set<() => void>;
@@ -758,6 +761,23 @@ interface Inspection {
   leave: () => void;
 }
 
+/** Some stores change their state in place, and the start would change along with it. */
+function copyPlain<T>(value: T, seen = new Map<unknown, unknown>()): T {
+  if (typeof value !== "object" || value === null) return value;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  const isList = Array.isArray(value);
+  if (!isList && prototype !== Object.prototype && prototype !== null) {
+    return value;
+  }
+  if (seen.has(value)) return seen.get(value) as T;
+  const copy: Record<string, unknown> = isList ? ([] as never) : {};
+  seen.set(value, copy);
+  for (const [key, inner] of Object.entries(value)) {
+    copy[key] = copyPlain(inner, seen);
+  }
+  return copy as T;
+}
+
 function joinInspectHub(store: InspectedStore): Inspection {
   // The number is the version of `InspectHub`, which two packages share.
   const key = Symbol.for("@stainless-code/persist/inspect/1");
@@ -770,7 +790,8 @@ function joinInspectHub(store: InspectedStore): Inspection {
   const changed = () => {
     for (const listener of hub.listeners) listener();
   };
-  hub.stores.add(store);
+  const entry = new WeakRef(store);
+  hub.stores.add(entry);
   changed();
   return {
     tell(what, error) {
@@ -783,10 +804,11 @@ function joinInspectHub(store: InspectedStore): Inspection {
         hub.log.push({ at: Date.now(), name, what, error, times: 1 });
         if (hub.log.length > INSPECT_LOG_LENGTH) hub.log.shift();
       }
+      store.problem = error ? hub.log.at(-1) : undefined;
       changed();
     },
     leave() {
-      hub.stores.delete(store);
+      hub.stores.delete(entry);
       changed();
     },
   };
@@ -809,7 +831,7 @@ function inspect(
       return joinInspectHub({
         source,
         api,
-        initial: source.getState(),
+        initial: copyPlain(source.getState()),
         getStorage: () => undefined,
         save() {},
         ...rest,
