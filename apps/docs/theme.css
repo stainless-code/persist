@@ -213,6 +213,7 @@ body {
 /* Small text in a box stands on a plate: the lines of the paper would run through it. */
 .blume-table-scroll,
 main details.rounded-blume.border,
+.rounded-blume:has(> [data-blume-accordion]),
 .prose blume-tabs,
 [data-blume-related] .rounded-blume,
 [data-feedback-value] {
@@ -307,6 +308,58 @@ dialog button > .opacity-60 {
 
 [data-feedback-value]:hover {
   background: color-mix(in srgb, var(--ps-ink) 6%, var(--ps-plate));
+}
+
+/* Where you are: a lit hole of the drum beside the name. */
+@media (min-width: 64rem) {
+  [data-blume-nav-drawer] nav a {
+    --hole: 0.625rem;
+    padding-inline-start: 1.625rem;
+  }
+
+  [data-blume-nav-drawer] nav a:is(:hover, [aria-current]) {
+    background: none;
+  }
+}
+
+[data-blume-nav-drawer] nav a,
+blume-toc a {
+  position: relative;
+}
+
+blume-toc ul {
+  --hole: -1rem;
+  padding-inline-start: 1rem;
+}
+
+details blume-toc ul {
+  --hole: -0.5rem;
+  padding-inline-start: 1.25rem;
+}
+
+:is([data-blume-nav-drawer] nav, blume-toc) a:not(.menu a)::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-start: var(--hole);
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  translate: 0 -50%;
+}
+
+@media (hover: hover) {
+  :is([data-blume-nav-drawer] nav, blume-toc) a:not(.menu a):hover::before {
+    background: color-mix(in srgb, var(--ps-amber) 45%, transparent);
+  }
+}
+
+:is([data-blume-nav-drawer] nav, blume-toc)
+  a[aria-current]:not(.menu a)::before {
+  background: var(--ps-amber);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--ps-amber) 24%, transparent),
+    0 0 12px var(--ps-amber);
 }
 
 /* The menu on the left and the text start at the gutter of the header. */
