@@ -1143,6 +1143,8 @@ interface Known {
   at: number;
   /** Makes the text. */
   encode?: Text["encode"];
+  /** The save that it comes from. While that is on its way, there is no need for another. */
+  from?: object;
   /** What it was made with. */
   of: PersistOptions<any, any>;
   /**
@@ -1154,8 +1156,6 @@ interface Known {
   typed?: Form;
   /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
   isOwed?: boolean;
-  /** While the write is on its way. Resolves to whether it has ended well. */
-  writing?: Promise<boolean>;
 }
 
 const NOTHING: Pick<Known, "at" | "encode" | "form"> = { at: 0, form: null };
@@ -1560,11 +1560,12 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const know = (
     at: Place,
-    { entry, options: of }: Save,
+    save: Save,
     form: Form | undefined,
     result: void | Promise<void>,
     onFailure: (error: unknown) => boolean | Promise<boolean>,
   ): boolean | Promise<boolean> => {
+    const { entry, options: of } = save;
     const time = entry?.timestamp ?? nextTime();
     // A wrapper hands on another entry than this one, so nobody has its text.
     const text = entry && textOf.get(entry);
@@ -1573,27 +1574,20 @@ export function persistSource<TState, TPersistedState = TState>(
     const mine: Known | undefined =
       raw === undefined
         ? raw
-        : { at: time, encode: text?.encode, form: raw, of };
+        : { at: time, encode: text?.encode, form: raw, from: save, of };
     at.known = mine;
     if (!(result instanceof Promise)) return true;
-    const end = result.then(
+    return result.then(
       () => true,
       (error) => {
         if (mine && at.known === mine) knowUnsaved(at);
         return onFailure(error);
       },
     );
-    if (mine) {
-      const writing = end.catch(() => false);
-      mine.writing = writing;
-      void writing.then(() => (mine.writing = undefined));
-    }
-    return end;
   };
   /** The storage may have something else, but the state is still the same. */
   const knowUnsaved = (at: Place) => {
-    if (at.known)
-      at.known = { ...at.known, isUnsaved: true, writing: undefined };
+    if (at.known) at.known = { ...at.known, isUnsaved: true };
   };
 
   const isSaved = (
@@ -1617,20 +1611,22 @@ export function persistSource<TState, TPersistedState = TState>(
     // A look would still find what is being removed.
     const isRemoving = before?.entry === null && form !== null;
     if (isSaved(known, form) && !isRemoving) {
-      if (!known.writing) {
-        // Another save or a removal may still be on its way.
+      const onItsWay = before?.promise;
+      if (!onItsWay || known.from !== before) {
         at.save = before;
         looking = look(at, canRetry);
         return "unchanged";
       }
-      // It is on its way already. But a newer generation ends `retryWrite`.
+      // That one will do, unless a newer generation has ended its `retryWrite`.
       if (
         !form ||
         !at.options.retryWrite ||
-        before?.generation === at.writeGeneration
+        before.generation === at.writeGeneration
       ) {
-        save.entry = before?.entry;
-        return known.writing;
+        // From here on, this one stands for it.
+        known.from = save;
+        save.entry = before.entry;
+        return onItsWay;
       }
     }
     at.known = undefined;
@@ -2136,11 +2132,14 @@ export function persistSource<TState, TPersistedState = TState>(
   const readKnown = (
     stored: StorageValue<TPersistedState>,
     of: PersistOptions<TState, TPersistedState>,
+    from: Save | undefined,
   ): Known | undefined => {
     const text = textOf.get(stored);
     const form = text?.raw ?? listEntry(stored);
     const at = stored.timestamp ?? 0;
-    return form === undefined ? form : { at, encode: text?.encode, form, of };
+    return form === undefined
+      ? form
+      : { at, encode: text?.encode, form, from, of };
   };
 
   /** `merge`, a codec or a schema may have made something else of what was loaded. */
@@ -2276,10 +2275,9 @@ export function persistSource<TState, TPersistedState = TState>(
       const isStale = () =>
         leaves !== leaveCount && generation !== at.writeGeneration;
       // Before the read, which may answer with what was there until the save ended.
-      const unsaved =
-        at.isBack && at.save && isAlive(at.save, at)
-          ? at.save.entry
-          : undefined;
+      const from =
+        at.isBack && at.save && isAlive(at.save, at) ? at.save : undefined;
+      const unsaved = from?.entry;
       /** Whether it turned out that this tab is too old. */
       const isStopped = (stamp: SavedStamp | null | undefined) => {
         if (start !== at.start || !isNewer(stamp, at)) return false;
@@ -2354,7 +2352,7 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       // The report of a change from before may come only now.
       if (at === place && hasUntold()) writeAfterLoad = true;
-      const loaded = live ? readKnown(live, of) : undefined;
+      const loaded = live ? readKnown(live, of, from) : undefined;
       applyResolvedState(resolved.state, at.options);
       // The app may have gone to another place, and taken this state along.
       if (at !== place) rememberState(0, true);
