@@ -2942,7 +2942,8 @@ export function persistSource<TState, TPersistedState = TState>(
       if (needsReset || isIdle) return;
       if (kind !== "return" || from !== store || !round.has(neighbour))
         return beMoved();
-      // That was the state of somebody else.
+      // That was the state of somebody else. It is still the same round.
+      round.delete(neighbour);
       stop(place);
       api.switchTo(options.name, lastReset!).catch(() => {});
       return true;

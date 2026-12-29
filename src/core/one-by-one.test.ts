@@ -516,6 +516,25 @@ describe("several rounds", () => {
     expect(saved("cart:A")).toEqual({ cart: ["by A"] });
   });
 
+  it("aren’t mixed up when one has to switch again because of a forgotten instance", async () => {
+    const source = createMockSource(empty());
+    const reset = () => source.setState(empty);
+    const notes = open(source, "notes");
+    const cart = open(source, "cart");
+    const forgotten = open(source, "cart", { name: "forgotten" });
+    await settle();
+    change(source, { cart: ["by A"] });
+    await notes.api.switchTo("notes:B", reset);
+    await cart.api.switchTo("cart:B", () => {});
+    await settle();
+    expect(forgotten.errors.join()).toContain("same part of the store");
+    change(source, { cart: ["by B"] });
+    await notes.api.switchTo("notes:C", reset);
+    await cart.api.switchTo("cart:C", () => {});
+    expect(source.getState().cart).toEqual([]);
+    expect(saved("cart:B")).toEqual({ cart: ["by B"] });
+  });
+
   it("wait for each other when there is a slow one in between", async () => {
     save("cart:A", { cart: ["by A"] });
     const source = createMockSource(empty());
