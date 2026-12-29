@@ -74,6 +74,30 @@ function isAsyncValidateSyncLaneError(error: unknown): boolean {
   );
 }
 
+/**
+ * The version of an entry whose state the schema rejects: it may be from a newer app.
+ * There always is one, as `getItem` of the wrapper may delete what the schema rejects.
+ */
+const passPeek = <S>(
+  storage: PersistStorage<S>,
+): Pick<PersistStorage<S>, "peek"> => ({
+  peek: (name) => (storage.peek ? storage.peek(name) : storage.getItem(name)),
+});
+
+/** The panel only looks, so nothing is cleaned up for it. The core has the same. */
+function areDevtoolsLooking(): boolean {
+  try {
+    if (process.env.NODE_ENV === "development") {
+      const key = Symbol.for("@stainless-code/persist/inspect/1");
+      const world = globalThis as { [key: symbol]: { looking: number } };
+      return world[key]!.looking > 0;
+    }
+  } catch {
+    // No `process` without a bundler, or no devtools.
+  }
+  return false;
+}
+
 function validateSync<Output>(
   schema: StandardSchemaV1<unknown, Output>,
   input: unknown,
@@ -125,6 +149,7 @@ export function standardSchemaCodec<Output>(
       const envelope = JSON.parse(raw) as StorageValue<Output>;
       return { ...envelope, state: validateSync(schema, envelope.state) };
     },
+    peek: (raw) => JSON.parse(raw) as StorageValue<Output>,
   };
 }
 
@@ -159,7 +184,7 @@ export function withStandardSchema<S>(
       // Wrong lane (async ~standard on sync wrap) is a programmer error — never
       // treat as corrupt / clearCorrupt (would delete valid keys).
       if (isAsyncValidateSyncLaneError(error)) throw error;
-      if (options?.clearCorruptOnFailure) {
+      if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
         // Best-effort cleanup; async removeItem must not leak unhandled rejection.
         try {
           const removal = storage.removeItem(name);
@@ -187,6 +212,7 @@ export function withStandardSchema<S>(
     removeItem(name) {
       return storage.removeItem(name);
     },
+    ...passPeek(storage),
     raw: storage.raw,
   };
 }
@@ -221,7 +247,7 @@ export function withStandardSchemaAsync<S>(
         const state = await validateAsync(schema, value.state);
         return { ...value, state };
       } catch {
-        if (options?.clearCorruptOnFailure) {
+        if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
           try {
             await storage.removeItem(name);
           } catch {
@@ -238,6 +264,7 @@ export function withStandardSchemaAsync<S>(
     async removeItem(name) {
       await storage.removeItem(name);
     },
+    ...passPeek(storage),
     raw: storage.raw,
   };
 }

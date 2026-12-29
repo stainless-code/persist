@@ -563,3 +563,28 @@ it("saves a change of a store that has loaded after all", async () => {
   expect(source.getState().count).toBe(10);
   expect(localStorage.getItem("cart")).toContain('"count":10');
 });
+
+it("says that this tab is older than what another one has saved", async () => {
+  const { source } = save({ a: 1 }, { name: "cart", version: 1 });
+  await settle();
+  source.setState(() => ({ a: 2 }));
+  localStorage.setItem("cart", entry({ b: 3 }, { version: 2 }));
+  window.dispatchEvent(new StorageEvent("storage", { key: "cart" }));
+  draw();
+  await see(() => expect(text(".row")).toEqual(["cartAn old tab"]));
+  expect(answer()).toBe("No.");
+  const back = all("button").find(
+    (node) => node.textContent === "Go back to saved",
+  );
+  expect((back as HTMLButtonElement).disabled).toBe(true);
+  press("Delete");
+  await see(() => expect(all(".toast")).toHaveLength(1));
+  expect(text(".row")).toEqual(["cartAn old tab"]);
+  all(".toast button")[0]!.click();
+  await settle();
+  press("is full");
+  source.setState(() => ({ a: 3 }));
+  press("works");
+  await settle();
+  expect(localStorage.getItem("cart")).toContain('"b":3');
+});

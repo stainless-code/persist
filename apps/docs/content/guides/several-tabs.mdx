@@ -44,7 +44,13 @@ const saved = persistStore(store, {
 
 You need the same lines when you [encrypt or compress](/guides/encrypt) localStorage.
 
+IndexedDB takes a moment to answer. If someone changes something in this tab in that very moment, the change from the other tab wins.
+
 If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
+
+## When another tab has a newer version
+
+An old tab doesn't overwrite what a newer version of your app has saved. [Ask people to reload it](/guides/change-the-shape#a-tab-that-is-still-open).
 
 ## When another tab clears it
 

@@ -43,6 +43,7 @@ import { TanStackDevtools } from "@tanstack/react-devtools";
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `“x” comes back as text`       | The JSON codec can't keep dates, `Set` or `Map`. Use `codecs/seroval`, or IndexedDB (`backends/idb`).                                                           |
 | `Not saved`                    | The storage is full or blocked. Save less with `partialize`, shrink with `retryWrite`, tell people with `getSaveStatus()`.                                      |
+| `An old tab`                   | Another tab saved with a higher `version`. This one saves nothing until a reload: use `onOutdated` to ask for it.                                               |
 | `Another version`              | `version` was raised without `migrate`. Old data is dropped.                                                                                                    |
 | `Another buster`               | It was saved with another `buster`, so the next load drops it.                                                                                                  |
 | `Couldn’t be migrated`         | `migrate` threw. The error is in the text and in the last events.                                                                                               |

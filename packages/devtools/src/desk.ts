@@ -302,6 +302,13 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
           : "The storage hasn’t answered yet.",
       };
     }
+    if (store.isOutdated()) {
+      return {
+        state: "failed",
+        short: "An old tab",
+        long: "Another tab has saved with a newer version of your app. So this one saves nothing until it is reloaded, and doesn’t overwrite the newer data.",
+      };
+    }
     if (isBroken) {
       return failed(
         "Can’t be read",
@@ -482,7 +489,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
 
   const refuse = (store: InspectedStore) => {
     const storage = store.getStorage();
-    if (!storage || real.has(storage)) return;
+    // An old tab has stopped already, and another storage would start it again.
+    if (!storage || real.has(storage) || store.isOutdated()) return;
     const wasLoaded = store.api.hasHydrated();
     let refusals = 0;
     let lastRefusal = 0;
@@ -490,7 +498,9 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       if (mode !== "works") throw refusal(mode);
     };
     const pretended: PersistStorage<unknown> = {
-      raw: storage.raw,
+      // The core compares it to see that this is no other place, also without a `raw`.
+      raw: storage.raw ?? storage,
+      ...(storage.peek && { peek: (name) => storage.peek!(name) }),
       getItem(name) {
         if (mode === "blocked") {
           if (!wasLoaded) unloaded.add(store);
@@ -626,6 +636,7 @@ export const say = ({ error, times, what }: InspectEvent): string => {
     restored: "brought back",
     "not-restored": "couldn’t be brought back, the storage said no",
     "other-tab": "changed in another tab",
+    outdated: "is older than what another tab has saved, so it saves nothing",
     "pretend-works": "works again",
     "pretend-full": "pretends to be full",
     "pretend-blocked": "pretends to be blocked",

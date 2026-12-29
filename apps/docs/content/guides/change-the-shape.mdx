@@ -45,6 +45,26 @@ A new `name` is a new entry. Persist finds nothing there, and the old one stays 
 - **At the top of your state:** no. A field that isn't in the saved data keeps its default.
 - **Inside an object:** yes. The saved object replaces the whole one in your store, so a field that you added inside is missing. Add a step, or combine them in [`merge`](/reference/options#merge).
 
+## A tab that is still open
+
+You release version 2 while someone has version 1 open in another tab. A change there must not overwrite what they saved with the new one. So a tab that meets data from a newer version stops saving. Its state stays, and you can ask for a reload:
+
+```ts
+persistStore(store, {
+  // …
+  version: 2,
+  onOutdated: () => showBanner("There is a new version. Please reload."),
+});
+```
+
+Without `onOutdated`, `onError` hears about it once. Either way, `getSaveStatus()` says `failed`. If you set neither, the tab stops without a word, so set one of them.
+
+- **When it notices:** with localStorage, as soon as the other tab saves. With every other storage, when someone comes back to the tab. With IndexedDB it is at once too, if you use [`createBroadcastCrossTab`](/guides/several-tabs#indexeddb).
+- **Saving never waits for it.** So with a storage that answers later, such as IndexedDB, a change in the very moment someone comes back can still win.
+- **If you go back to an older version of your app,** it starts with the newer data and goes on saving. If a tab with the newer version is still open and saves after that, the older one stops and asks for a reload. Then it works again.
+- **What it can't see:** data that your old code can't read at all, for example because the new version compresses it. If you change how your state is written, and not only its shape, give the store a new `name`. A codec of your own that also checks the state needs [`peek`](/reference/api).
+- **From when on:** the old tab needs Persist 0.7 or newer. Tabs that run an older one can't be told.
+
 ## If you forget it
 
 When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it.

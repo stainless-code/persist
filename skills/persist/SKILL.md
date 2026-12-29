@@ -56,6 +56,7 @@ const persist = persistSource(
 - **`instanceof Promise`** on reads — not thenable duck-typing.
 - **`PersistDecodeRethrowError`** — decode errors that must rethrow / skip `clearCorrupt` (e.g. wrong sync/async schema lane).
 - **`migrate`** — called once with `(state, fromVersion)`; multi-step chains → `createMigrationChain`.
+- **An old tab** — a running tab that meets data with a higher `version` stops saving and calls `onOutdated` once (without it: `onError`, phase `write`). Show a "please reload" there; don't write to the storage yourself. An app that starts with newer data (a rollback) goes on saving.
 - **Teardown** — `persist.destroy()` for non-singleton lifetimes.
 - **Debugging** — `@stainless-code/persist-devtools` adds a TanStack Devtools panel that shows what a reload would bring back, and pretends a full or blocked storage. Stores show up by themselves in development; never register them.
 
