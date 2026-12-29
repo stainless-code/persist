@@ -39,6 +39,7 @@ Custom codec: `createStorage(() => idbStateStorage(store), codec, opts)`. Encryp
 
 - **`clearCorruptOnFailure` is inert** on the default identity path (identity never throws).
 - IDB missing → reject on first use (`onError` `"hydrate"`), not at construct.
+- A connection the browser has closed (`InvalidStateError`, "The database connection is closing") is opened again by the next load, save or removal. No option, no retry code of your own. Not covered: a save that was being written at that moment (goes to `onError`, the next change saves everything), a custom `store` whose connection was lost before Persist first used it, and direct `idb-keyval` calls on that `store`.
 - `crossTab: true` alone is useless on IDB — no `storage` events; use `persist-crosstab` (`wrap` + `crossTabEventTarget`).
 
 ## Common mistakes

@@ -246,27 +246,27 @@ describe.each(["the default store", "a custom store"])(
       }
     });
 
-    it.failing("loads", async () => {
+    it("loads", async () => {
       const storage = await connected();
       loseConnections();
       expect(await storage.getItem("k")).toBe("before");
     });
 
-    it.failing("saves", async () => {
+    it("saves", async () => {
       const storage = await connected();
       loseConnections();
       await storage.setItem("k", "after");
       expect(await saved("k")).toBe("after");
     });
 
-    it.failing("removes", async () => {
+    it("removes", async () => {
       const storage = await connected();
       loseConnections();
       await storage.removeItem("k");
       expect(await saved("k")).toBeUndefined();
     });
 
-    it.failing("saves again after every loss, not only the first", async () => {
+    it("saves again after every loss, not only the first", async () => {
       const storage = await connected();
       for (const value of ["one", "two", "three"]) {
         loseConnections();
@@ -275,123 +275,157 @@ describe.each(["the default store", "a custom store"])(
       }
     });
 
-    it.failing(
-      "keeps what someone typed, and onError hears nothing",
-      async () => {
-        await connected();
-        const errors: unknown[] = [];
-        const options = {
-          name: "typed",
-          storage: createIdbStorage<{ text: string }>({ store }),
-          onError: (error: unknown) => errors.push(error),
-        };
-        const source = createMockSource({ text: "" });
-        const persist = persistSource(source, options);
-        await waitForHydration(persist.hasHydrated);
+    it("keeps what someone typed, and onError hears nothing", async () => {
+      await connected();
+      const errors: unknown[] = [];
+      const options = {
+        name: "typed",
+        storage: createIdbStorage<{ text: string }>({ store }),
+        onError: (error: unknown) => errors.push(error),
+      };
+      const source = createMockSource({ text: "" });
+      const persist = persistSource(source, options);
+      await waitForHydration(persist.hasHydrated);
 
-        loseConnections();
-        source.setState(() => ({ text: "a" }));
-        source.setState(() => ({ text: "ab" }));
-        expect(await persist.flush()).toBe(true);
+      loseConnections();
+      source.setState(() => ({ text: "a" }));
+      source.setState(() => ({ text: "ab" }));
+      expect(await persist.flush()).toBe(true);
 
-        const reloaded = createMockSource({ text: "" });
-        const persist2 = persistSource(reloaded, {
-          ...options,
-          skipHydration: true,
-        });
-        loseConnections();
-        await persist2.rehydrate();
-        expect(reloaded.state.text).toBe("ab");
-        expect(errors).toEqual([]);
+      const reloaded = createMockSource({ text: "" });
+      const persist2 = persistSource(reloaded, {
+        ...options,
+        skipHydration: true,
+      });
+      loseConnections();
+      await persist2.rehydrate();
+      expect(reloaded.state.text).toBe("ab");
+      expect(errors).toEqual([]);
 
-        persist.destroy();
-        persist2.destroy();
-      },
-    );
+      persist.destroy();
+      persist2.destroy();
+    });
 
-    it.failing(
-      "opens one new connection for many saves, also from several stores",
-      async () => {
-        const one = await connected();
-        loseConnections();
-        const two = idbStateStorage(store);
-        await Promise.all([
-          ...Array.from({ length: 10 }, (_, i) => one.setItem(`a${i}`, "x")),
-          ...Array.from({ length: 10 }, (_, i) => two.setItem(`b${i}`, "x")),
-        ]);
-        expect(opened).toHaveBeenCalledTimes(1);
-      },
-    );
+    it("opens one new connection for many saves, also from several stores", async () => {
+      const one = await connected();
+      loseConnections();
+      const two = idbStateStorage(store);
+      await Promise.all([
+        ...Array.from({ length: 10 }, (_, i) => one.setItem(`a${i}`, "x")),
+        ...Array.from({ length: 10 }, (_, i) => two.setItem(`b${i}`, "x")),
+      ]);
+      expect(opened).toHaveBeenCalledTimes(1);
+    });
 
-    it.failing("never lets an older save land after a newer one", async () => {
+    it("never lets an older save land after a newer one", async () => {
       const storage = await connected();
-      // The newer save comes at every possible step of opening it again.
-      for (let steps = 0; steps < 40; steps++) {
-        loseConnections();
-        const saves = [storage.setItem("k", "1"), storage.setItem("k", "2")];
-        for (let i = 0; i < steps; i++) await Promise.resolve();
-        saves.push(storage.setItem("k", `newest ${steps}`));
-        await Promise.all(saves);
-        expect(await saved("k")).toBe(`newest ${steps}`);
+      const steps = async (count: number) => {
+        for (let i = 0; i < count; i++) await Promise.resolve();
+      };
+      // Each save comes at every possible step of opening it again.
+      for (let first = 0; first < 12; first++) {
+        for (let second = 0; second < 12; second++) {
+          loseConnections();
+          const saves = [storage.setItem("k", "1")];
+          await steps(first);
+          saves.push(storage.setItem("k", "2"));
+          await steps(second);
+          const newest = `newest ${first} ${second}`;
+          saves.push(storage.setItem("k", newest));
+          await Promise.all(saves);
+          expect(await saved("k")).toBe(newest);
+        }
       }
     });
 
-    it.failing(
-      "tries once when IndexedDB is gone, and works when it is back",
-      async () => {
-        const storage = await connected();
-        const gone = new DOMException(
+    it("tries once when IndexedDB is gone, and works when it is back", async () => {
+      const storage = await connected();
+      const gone = new DOMException(
+        "Connection to Indexed Database server lost",
+        "UnknownError",
+      );
+      loseConnections();
+      opened.mockImplementation(() => {
+        throw gone;
+      });
+      expect(
+        await Promise.resolve(storage.setItem("k", "x")).catch((e) => e),
+      ).toBe(gone);
+      expect(opened).toHaveBeenCalledTimes(1);
+
+      opened.mockRestore();
+      await storage.setItem("k", "back");
+      expect(await saved("k")).toBe("back");
+    });
+
+    it("opens again when starting fails with Safari's UnknownError", async () => {
+      const storage = await connected();
+      const transaction = spyOn(
+        FakeDatabase.prototype,
+        "transaction",
+      ).mockImplementationOnce(() => {
+        throw new DOMException(
           "Connection to Indexed Database server lost",
           "UnknownError",
         );
-        loseConnections();
-        opened.mockImplementation(() => {
-          throw gone;
-        });
-        expect(
-          await Promise.resolve(storage.setItem("k", "x")).catch((e) => e),
-        ).toBe(gone);
-        expect(opened).toHaveBeenCalledTimes(1);
-
-        opened.mockRestore();
-        await storage.setItem("k", "back");
-        expect(await saved("k")).toBe("back");
-      },
-    );
-
-    it.failing(
-      "opens again when starting fails with Safari's UnknownError",
-      async () => {
-        const storage = await connected();
-        const transaction = spyOn(
-          FakeDatabase.prototype,
-          "transaction",
-        ).mockImplementationOnce(() => {
-          throw new DOMException(
-            "Connection to Indexed Database server lost",
-            "UnknownError",
-          );
-        });
-        try {
-          await storage.setItem("k", "after");
-        } finally {
-          transaction.mockRestore();
-        }
-        expect(await saved("k")).toBe("after");
-      },
-    );
+      });
+      try {
+        await storage.setItem("k", "after");
+      } finally {
+        transaction.mockRestore();
+      }
+      expect(await saved("k")).toBe("after");
+    });
   },
 );
 
 describe("a connection that Persist can't open again", () => {
-  it("reports a missing object store, and opens nothing", async () => {
+  it("reports a save that was under way, and the next change saves everything", async () => {
     const database = newDatabase();
-    await createStore(database, "one")("readonly", () => null);
-    const storage = idbStateStorage(createStore(database, "two"));
-    await Promise.resolve(storage.getItem("k")).catch(() => {});
+    const store = createStore(database, "s");
+    const errors: unknown[] = [];
+    const source = createMockSource({ text: "" });
+    const persist = persistSource(source, {
+      name: "k",
+      storage: createIdbStorage<{ text: string }>({ store }),
+      onError: (error) => errors.push(error),
+    });
+    await waitForHydration(persist.hasHydrated);
+
+    const put = spyOn(FakeObjectStore.prototype, "put").mockImplementationOnce(
+      function (this: IDBObjectStore) {
+        loseConnections();
+        this.transaction.abort();
+        return undefined as never;
+      },
+    );
+    source.setState(() => ({ text: "a" }));
+    expect(await persist.flush()).toBe(false);
+    put.mockRestore();
+    expect(errors).toHaveLength(1);
+
+    source.setState(() => ({ text: "ab" }));
+    expect(await persist.flush()).toBe(true);
+    expect(await get("k", createStore(database, "s"))).toMatchObject({
+      state: { text: "ab" },
+    });
+    expect(errors).toHaveLength(1);
+    persist.destroy();
+  });
+
+  it("reports a missing object store, and doesn't open it every time", async () => {
+    const database = newDatabase();
+    const storage = idbStateStorage(createStore(database, "gone"));
+    await storage.setItem("k", "v");
+    // Someone replaces the database with one that has other object stores.
+    loseConnections();
+    indexedDB.deleteDatabase(database);
+    await createStore(database, "other")("readonly", () => null);
+
+    const load = () => Promise.resolve(storage.getItem("k")).catch((e) => e);
+    expect((await load()).name).toBe("NotFoundError");
     const opened = spyOn(indexedDB, "open");
-    const error = await Promise.resolve(storage.getItem("k")).catch((e) => e);
-    expect(error.name).toBe("NotFoundError");
+    expect((await load()).name).toBe("NotFoundError");
     expect(opened).not.toHaveBeenCalled();
     opened.mockRestore();
   });
@@ -405,6 +439,23 @@ describe("a connection that Persist can't open again", () => {
     ).catch((e) => e);
     expect(error.name).toBe("InvalidStateError");
   });
+});
+
+it("reports what a hand-written store throws at once", async () => {
+  const thrown = new Error("thrown");
+  const store = (_mode: IDBTransactionMode, callback: (store: never) => void) =>
+    callback({ name: "s", transaction: { db: { name: "d" } } } as never);
+  const put = () => {
+    throw thrown;
+  };
+  const saving = idbStateStorage(((
+    mode: IDBTransactionMode,
+    callback: (store: never) => void,
+  ) =>
+    store(mode, (objectStore: object) =>
+      callback({ ...objectStore, put } as never),
+    )) as never).setItem("k", "v");
+  expect(await Promise.resolve(saving).catch((error) => error)).toBe(thrown);
 });
 
 it("creates a storage without touching IndexedDB, for a server", async () => {
