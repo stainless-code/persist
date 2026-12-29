@@ -11,6 +11,7 @@
     "navigation.ts",
     "redirects.ts",
     "pages/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "sources/**/*.ts"
   ]
 }

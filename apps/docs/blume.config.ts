@@ -1,10 +1,11 @@
 import { defineConfig } from "blume";
 import { orama } from "blume/search";
-import { filesystem, githubReleases } from "blume/sources";
+import { custom, filesystem } from "blume/sources";
 
 import { CURATED_POPULAR } from "./components/curated-popular";
 import { header, sidebar } from "./navigation";
 import { redirects } from "./redirects";
+import { changelogSource } from "./sources/changelog";
 
 const title = "Persist";
 const description =
@@ -33,7 +34,16 @@ export default defineConfig({
   content: {
     sources: [
       filesystem({ root: "content" }),
-      githubReleases({ prefix: "changelog", owner, repo, limit: 100 }),
+      custom(
+        changelogSource({
+          name: "changelog",
+          prefix: "changelog",
+          owner,
+          repo,
+          site,
+          limit: 100,
+        }),
+      ),
     ],
   },
 

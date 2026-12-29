@@ -4,6 +4,6 @@ export const CURATED_POPULAR = [
   { route: "/stores", label: "Connect your store" },
   { route: "/storage", label: "Choose a storage" },
   { route: "/frameworks", label: "Wait for the saved state" },
-  { route: "/reference/options", label: "Everyday options" },
+  { route: "/reference/options", label: "All options" },
   { route: "/start/move", label: "Move to Persist" },
 ] as const;

@@ -202,6 +202,7 @@ body {
 .prose h1 {
   font-weight: 800;
   letter-spacing: -0.045em;
+  text-wrap: balance;
 }
 
 .prose pre {
