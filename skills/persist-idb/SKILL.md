@@ -42,7 +42,7 @@ Custom codec: `createStorage(() => idbStateStorage(store), codec, opts)`. Encryp
 - **`clearCorruptOnFailure` is inert** on the default identity path (identity never throws).
 - IDB missing → reject on first use (`onError` `"hydrate"`), not at construct.
 - A connection the browser has closed (`InvalidStateError`, "The database connection is closing") is opened again by the next load, save or removal, for the default store and for names. A load, save or removal under way at that moment still fails; the next change saves everything.
-- **A function as `store` is never reopened, wrapped or repeated**, also one from `createStore`. Pass `[databaseName, storeName]` if Persist should open it again. The names reach the same data.
+- **A function as `store` is never reopened, wrapped or repeated**, also one from `createStore`. Pass `[databaseName, storeName]` if Persist should open it again. They reach the same data as `createStore(databaseName, storeName)`, but not what a function of your own adds, such as encryption or a prefix: keep the function then, and let it open its connection again itself.
 - `crossTab: true` alone is useless on IDB — no `storage` events; use `persist-crosstab` (`wrap` + `crossTabEventTarget`).
 
 ## Common mistakes

@@ -82,7 +82,7 @@ It has limits:
 
 - **What is under way at that moment** fails, and [`onError`](/help) gets the error of a load or a save. The next change saves everything.
 - **Data that the browser has deleted** is gone. The next change saves what is on the page now.
-- **A function as `store`** is yours, also one from `createStore`. Persist calls it as it is, and it has to open its connection again itself. Give the names if Persist should do it.
+- **A function as `store`** is yours, also one from `createStore`. Persist calls it as it is, and it has to open its connection again itself. If it comes from `createStore`, you can give the same two names instead, and Persist does it. If it encrypts or changes what is saved, keep the function: the names would skip that.
 - **If your app calls `idb-keyval` directly too,** and that connection is lost before Persist has loaded or saved anything in the default database, Persist can't use it until a reload.
 
 ## Other tabs

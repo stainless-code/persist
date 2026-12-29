@@ -9,6 +9,9 @@ import {
   mock,
   spyOn,
 } from "bun:test";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   IDBFactory as FakeFactory,
@@ -55,12 +58,14 @@ function loseConnections(): void {
 type IdbKeyval = Pick<typeof idbKeyval, "get" | "set" | "del">;
 const realIdbKeyval = { ...idbKeyval };
 let copies = 0;
+// Bun 1.5 doesn't load a file in `node_modules` twice, whatever its query.
+const folder = mkdtempSync(join(tmpdir(), "persist-idb-"));
+const idbKeyvalCopy = join(folder, "idb-keyval.mjs");
+copyFileSync(Bun.resolveSync("idb-keyval", import.meta.dir), idbKeyvalCopy);
 
 /** idb-keyval as after a page load: its default store isn't opened yet. */
 async function freshIdbKeyval(): Promise<typeof idbKeyval> {
-  return import(
-    `${Bun.resolveSync("idb-keyval", import.meta.dir)}?${++copies}`
-  );
+  return import(`${idbKeyvalCopy}?${++copies}`);
 }
 
 /** Persist as after a page load, with that idb-keyval. */
@@ -111,6 +116,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
+  rmSync(folder, { recursive: true });
   if (originalIndexedDB) {
     Object.defineProperty(globalThis, "indexedDB", originalIndexedDB);
   } else {
