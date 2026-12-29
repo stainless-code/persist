@@ -49,6 +49,10 @@ app.mount("#app");
 
 Persist goes on saving when the component that used the store first is gone.
 
+## In IndexedDB
+
+Plain objects, lists, dates, `Map` and `Set` are saved as they are. An object of your own class isn't: leave it out with `partialize`, or save its plain fields.
+
 ## Wait for it
 
 With localStorage there is nothing to wait for. With IndexedDB, [wait in Vue](/frameworks/vue).

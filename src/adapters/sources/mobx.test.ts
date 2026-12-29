@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from "bun:test";
+import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 
-import { makeAutoObservable, observable } from "mobx";
+import { makeAutoObservable, observable, runInAction, toJS } from "mobx";
 
 import { createJSONStorage } from "../../core/persist-core";
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
@@ -111,6 +111,65 @@ describe("persistObservable", () => {
       theme: "blue",
     });
   });
+});
+
+describe("a merge of the app's own", () => {
+  const load = async (merge: (saved: unknown, current: State) => State) => {
+    const memory = new MemoryStorage();
+    memory.setItem(
+      "own",
+      JSON.stringify({ state: { user: { name: "Grace" } }, version: 0 }),
+    );
+    const state = observable<State>({ user: { name: "Ada", age: 36 }, n: 1 });
+    const persist = persistObservable(state, {
+      name: "own",
+      storage: createJSONStorage<State>(() => memory)!,
+      merge,
+    });
+    await waitForHydration(persist.hasHydrated);
+    return toJS(state);
+  };
+  interface State {
+    user: { name: string; age: number };
+    n: number;
+  }
+  const loaded = { user: { name: "Grace", age: 36 }, n: 1 };
+
+  it("gets plain data that can be cloned", async () => {
+    const state = await load((saved, current) => {
+      const copy = structuredClone(current);
+      Object.assign(copy.user, (saved as State).user);
+      return copy;
+    });
+    expect(state).toEqual(loaded);
+  });
+
+  it("may change what it gets in place", async () => {
+    const state = await load((saved, current) => {
+      Object.assign(current.user, (saved as State).user);
+      return current;
+    });
+    expect(state).toEqual(loaded);
+  });
+});
+
+it("stops watching when it is destroyed", async () => {
+  const state = observable({ count: 0 });
+  const memory = new MemoryStorage();
+  const setItem = spyOn(memory, "setItem");
+  const persist = persistObservable(state, {
+    name: "watched",
+    storage: createJSONStorage<{ count: number }>(() => memory)!,
+  });
+  await waitForHydration(persist.hasHydrated);
+  setItem.mockClear();
+  runInAction(() => void state.count++);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  expect(setItem).toHaveBeenCalledTimes(1);
+  persist.destroy();
+  runInAction(() => void state.count++);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  expect(setItem).toHaveBeenCalledTimes(1);
 });
 
 describe("mobx dependency isolation", () => {

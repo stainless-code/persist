@@ -6,38 +6,60 @@ import type { PersistApi, PersistOptions } from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
 
 /**
- * A copy without Vue's proxies, which IndexedDB can't save. They can be at any
- * depth: `[...store.list, item]` puts them into a plain list.
+ * Copies plain objects, lists, maps and sets, at any depth, to get rid of Vue's
+ * proxies: IndexedDB can't save them, and `[...store.list, item]` puts them into
+ * a plain list, too. Everything else stays what it is, such as an object of a
+ * class, which JSON may read through its proxy or its `toJSON`.
  */
-function withoutProxies(value: unknown, seen = new Map<unknown, unknown>()) {
-  const raw = toRaw(unref(value));
-  if (typeof raw !== "object" || raw === null) return raw;
+function withoutProxies<T>(value: T, seen?: Map<unknown, unknown>): T;
+function withoutProxies(
+  value: unknown,
+  seen = new Map<unknown, unknown>(),
+): unknown {
+  const live = unref(value);
+  if (typeof live !== "object" || live === null) return live;
+  const raw = toRaw(live);
   if (seen.has(raw)) return seen.get(raw);
   const copyOf = (inner: unknown) => withoutProxies(inner, seen);
   const start = <T>(copy: T) => {
     seen.set(raw, copy);
     return copy;
   };
-  if (Array.isArray(raw)) {
-    const copy = start<unknown[]>([]);
-    for (const item of raw) copy.push(copyOf(item));
-    return copy;
+  switch (Object.getPrototypeOf(raw)) {
+    case Array.prototype: {
+      const copy = start<unknown[]>([]);
+      for (const item of live as unknown[]) copy.push(copyOf(item));
+      return copy;
+    }
+    case Map.prototype: {
+      const copy = start(new Map<unknown, unknown>());
+      for (const [key, item] of live as Map<unknown, unknown>)
+        copy.set(copyOf(key), copyOf(item));
+      return copy;
+    }
+    case Set.prototype: {
+      const copy = start(new Set<unknown>());
+      for (const item of live as Set<unknown>) copy.add(copyOf(item));
+      return copy;
+    }
+    case Object.prototype:
+    case null: {
+      const copy = start({});
+      for (const [key, item] of Object.entries(live)) {
+        // Not `copy[key] =`, which would lose a key named `__proto__`.
+        Object.defineProperty(copy, key, {
+          value: copyOf(item),
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        });
+      }
+      return copy;
+    }
+    default: {
+      return live;
+    }
   }
-  if (raw instanceof Map) {
-    const copy = start(new Map<unknown, unknown>());
-    for (const [key, item] of raw) copy.set(copyOf(key), copyOf(item));
-    return copy;
-  }
-  if (raw instanceof Set) {
-    const copy = start(new Set<unknown>());
-    for (const item of raw) copy.add(copyOf(item));
-    return copy;
-  }
-  const prototype = Object.getPrototypeOf(raw);
-  if (prototype !== Object.prototype && prototype !== null) return raw;
-  const copy = start<Record<string, unknown>>({});
-  for (const [key, item] of Object.entries(raw)) copy[key] = copyOf(item);
-  return copy;
 }
 
 /**
@@ -62,28 +84,18 @@ export function persistStore<
   store: TStore,
   options: PersistOptions<StoreState<TStore>, TPersistedState>,
 ): PersistApi<StoreState<TStore>, TPersistedState> {
-  // Loading merges into the live state, so that a field that wasn't saved
-  // stays the same object. Only what is saved has to be a copy.
-  let isMerging = false;
   return persistSource(
     {
-      getState: () =>
-        (isMerging
-          ? store.$state
-          : withoutProxies(store.$state)) as StoreState<TStore>,
+      getState: () => store.$state as StoreState<TStore>,
       setState: (updater) => {
-        isMerging = true;
-        try {
-          store.$state = updater(
-            store.$state as StoreState<TStore>,
-          ) as TStore["$state"];
-        } finally {
-          isMerging = false;
-        }
+        store.$state = updater(
+          store.$state as StoreState<TStore>,
+        ) as TStore["$state"];
       },
       subscribe: (listener) => ({
         unsubscribe: store.$subscribe(() => listener(), { detached: true }),
       }),
+      toPlain: withoutProxies,
     },
     options,
   );

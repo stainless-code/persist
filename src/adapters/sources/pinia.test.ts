@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
 import { createPinia, defineStore, setActivePinia } from "pinia";
-import { effectScope, markRaw, reactive, ref } from "vue";
+import { effectScope, reactive, ref } from "vue";
 
 import {
   createJSONStorage,
@@ -265,26 +265,87 @@ describe("a storage that copies like IndexedDB", () => {
     user.name = "Grace";
     expect(store.user.name).toBe("Grace");
   });
+});
 
-  it("hands on an object of your own class as it is", async () => {
-    class Money {
-      constructor(readonly cents: number) {}
-    }
-    const price = markRaw(new Money(100));
-    const seen: unknown[] = [];
-    const store = defineStore("own-class", { state: () => ({ price }) })();
+describe("what an app had before it could use IndexedDB", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  /** What JSON makes of it after a change. */
+  async function savedAsJson(value: object, change: (value: never) => void) {
+    const memory = new MemoryStorage();
+    const store = defineStore("json", { state: () => ({ value }) })();
+    const errors: unknown[] = [];
     const persist = persistStore(store, {
-      name: "own-class",
-      storage: createJSONStorage<{ cents: number }>(() => new MemoryStorage())!,
-      partialize: (state) => {
-        seen.push(state.price);
-        return { cents: state.price.cents };
+      name: "json",
+      storage: createJSONStorage(() => memory)!,
+      onError: (error) => void errors.push(error),
+    });
+    await waitForHydration(persist.hasHydrated);
+    change(store.value as never);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(errors).toEqual([]);
+    return JSON.parse(memory.getItem("json")!).state.value;
+  }
+
+  it("saves an object of a class with a `ref` in it", async () => {
+    class Todo {
+      done = ref(false);
+      title = "Tea";
+    }
+    const saved = await savedAsJson([new Todo()], (list: Todo[]) => {
+      list[0]!.done = true as never;
+    });
+    expect(saved).toEqual([{ done: true, title: "Tea" }]);
+  });
+
+  it("asks a list or a map with a `toJSON` of its own", async () => {
+    class Registry extends Map<string, number> {
+      toJSON() {
+        return [...this];
+      }
+    }
+    const saved = await savedAsJson(
+      new Registry([["a", 1]]),
+      (map: Registry) => void map.set("b", 2),
+    );
+    expect(saved).toEqual([
+      ["a", 1],
+      ["b", 2],
+    ]);
+  });
+
+  it("keeps a key named `__proto__`", async () => {
+    const saved = await savedAsJson(
+      JSON.parse('{"__proto__":7}'),
+      (value: Record<string, number>) => void (value.bob = 1),
+    );
+    expect(JSON.stringify(saved)).toBe('{"__proto__":7,"bob":1}');
+  });
+
+  it("gives `partialize` and the listeners the live state", async () => {
+    const store = defineStore("live", {
+      state: () => ({ todos: [{ id: 1 }, { id: 2 }], draft: 1, ready: false }),
+    })();
+    const memory = new MemoryStorage();
+    const persist = persistStore(store, {
+      name: "live",
+      storage: createJSONStorage<{ todos: { id: number }[] }>(() => memory)!,
+      partialize: (state) => ({
+        todos: state.todos.filter((todo) => todo !== store.todos[store.draft]),
+      }),
+      onRehydrateStorage: () => (state) => {
+        if (state) state.ready = true;
       },
     });
     await waitForHydration(persist.hasHydrated);
-    store.$patch({});
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((one) => one === price)).toBe(true);
+    expect(store.ready).toBe(true);
+    store.todos.push({ id: 3 });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(JSON.parse(memory.getItem("live")!).state).toEqual({
+      todos: [{ id: 1 }, { id: 3 }],
+    });
   });
 });
 

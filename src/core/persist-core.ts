@@ -466,6 +466,12 @@ export interface PersistableSource<TState> {
   getState: () => TState;
   setState: (updater: (prev: TState) => TState) => void;
   subscribe: (listener: () => void) => { unsubscribe: () => void };
+  /**
+   * Turn what is about to be saved, the result of `partialize`, into plain data.
+   * You need it if your store wraps its values in proxies, because IndexedDB
+   * can't save those.
+   */
+  toPlain?: <T>(slice: T) => T;
 }
 
 /**
@@ -1091,7 +1097,8 @@ export function persistSource<TState, TPersistedState = TState>(
   const getPersistedSlice = (): TPersistedState => {
     const partialize =
       options.partialize ?? ((s: TState) => s as unknown as TPersistedState);
-    return partialize(source.getState());
+    const slice = partialize(source.getState());
+    return source.toPlain ? source.toPlain(slice) : slice;
   };
 
   // Write-generation counter (sibling of `hydrationVersion`): every top-level
