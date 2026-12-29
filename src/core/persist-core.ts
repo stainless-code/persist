@@ -317,6 +317,12 @@ export interface PersistOptions<TState, TPersistedState = TState> {
 
 type PersistListener<S> = (state: S) => void;
 
+/**
+ * Whether the latest change is in the storage. `saving` covers a change that waits for
+ * {@link PersistOptions.throttleMs} or for loading, too.
+ */
+export type SaveStatus = "saved" | "saving" | "failed";
+
 /** Lifecycle handle returned by `persistSource` / `persistStore` / `persistAtom`. */
 export interface PersistApi<TState, TPersistedState = TState> {
   /**
@@ -328,6 +334,20 @@ export interface PersistApi<TState, TPersistedState = TState> {
   setOptions: (
     options: Partial<PersistOptions<TState, TPersistedState>>,
   ) => void;
+  /**
+   * Write a waiting change now, and wait until the storage has it. The write starts
+   * before `flush` returns, so it also works while a page goes away. Resolves to
+   * whether the latest change is in the storage. Never rejects: errors go to
+   * {@link PersistOptions.onError}. While the store loads, it waits for that first.
+   */
+  flush: () => Promise<boolean>;
+  /** Whether the latest change is in the storage. Always `failed` without a storage. */
+  getSaveStatus: () => SaveStatus;
+  /**
+   * Listen for changes of the save status. A write that is done at once, as with
+   * `localStorage`, doesn't pass through `saving`. Returns an unsubscribe fn.
+   */
+  onSaveStatus: (fn: (status: SaveStatus) => void) => () => void;
   /** Remove this store's key from storage (state stays in memory). */
   clearStorage: () => void | Promise<void>;
   /**
@@ -698,6 +718,9 @@ function createNoopApi<TState, TPersistedState>(
 ): PersistApi<TState, TPersistedState> {
   return {
     setOptions() {},
+    flush: () => Promise.resolve(false),
+    getSaveStatus: () => "failed",
+    onSaveStatus: () => () => {},
     clearStorage() {},
     rehydrate() {},
     hasHydrated: () => true,
@@ -774,15 +797,23 @@ export function persistSource<TState, TPersistedState = TState>(
   }
 
   let hasHydratedFlag = false;
+  let isLoading = false;
+  /** Those who wait for the end of loading. */
+  const loadWaiters = new Set<() => void>();
+  const endLoading = () => {
+    isLoading = false;
+    for (const done of loadWaiters) done();
+    loadWaiters.clear();
+  };
   let hydrationVersion = 0;
   // True while persist-core is driving `source.setState` itself (the hydrate
   // merge) so the subscribe gate can distinguish that notification from a user
-  // `setState` during the hydrate window (see `writeSkippedDuringHydrate`).
+  // `setState` during the hydrate window (see `writeAfterLoad`).
   let internalSetState = false;
-  // A user `setState` landed during an async hydrate — the subscribe gate drops
-  // it (a stale flush would race the storage read). Re-scheduled after settle so
-  // the change isn't silently lost on reload with no follow-up write.
-  let writeSkippedDuringHydrate = false;
+  // A change can't be written during a hydrate (it would race the storage read): one that
+  // waited for the throttle, or one that landed meanwhile. It is scheduled again after
+  // settle. Overlapping hydrates share this, since only the last one settles.
+  let writeAfterLoad = false;
   const hydrationListeners = new Set<PersistListener<TState>>();
   const finishHydrationListeners = new Set<PersistListener<TState>>();
 
@@ -824,32 +855,32 @@ export function persistSource<TState, TPersistedState = TState>(
     state: TPersistedState,
     firstError: unknown,
     generation: number,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     let current = state;
     let error = firstError;
     let errorCount = 0;
     while (true) {
-      if (generation !== writeGeneration) return; // superseded — abandon silently
+      if (generation !== writeGeneration) return false; // superseded — abandon silently
       // Read at loop time so setOptions can swap it; gone mid-loop = give up.
       const retryWrite = options.retryWrite;
       if (!retryWrite) {
         reportError(error, "write");
-        return;
+        return false;
       }
       errorCount++;
       const next = await retryWrite({ state: current, error, errorCount });
       // Re-check after the (possibly async) callback: a newer write may have
       // landed while the shrunk state was computed — committing it would
       // clobber that fresher state.
-      if (generation !== writeGeneration) return;
+      if (generation !== writeGeneration) return false;
       if (next === undefined) {
         reportError(error, "write"); // give up: LAST error, exactly once
-        return;
+        return false;
       }
       current = next;
       try {
         await attemptWrite(current);
-        return; // success — report nothing
+        return true;
       } catch (nextError) {
         error = nextError;
       }
@@ -861,25 +892,30 @@ export function persistSource<TState, TPersistedState = TState>(
   // on a sync backend — or fails with no `retryWrite` (rethrow into
   // writeSafe's plain try/catch) — no promise is allocated; only a failure
   // with `retryWrite` configured enters the async loop machinery.
+  // Returns whether the state is in the storage.
   const writeGuarded = (
     state: TPersistedState,
     generation: number,
-  ): void | Promise<void> => {
+  ): boolean | Promise<boolean> => {
     try {
       const result = attemptWrite(state);
       if (result instanceof Promise) {
-        return result.catch((error) => {
-          if (!options.retryWrite) throw error; // → writeSafe's containment
-          return retryLoop(state, error, generation);
-        });
+        return result.then(
+          () => true,
+          (error) => {
+            if (!options.retryWrite) throw error; // → writeSafe's containment
+            return retryLoop(state, error, generation);
+          },
+        );
       }
+      return true;
     } catch (error) {
       if (!options.retryWrite) throw error; // → writeSafe's containment
       return retryLoop(state, error, generation);
     }
   };
 
-  const writeToStorage = () => {
+  const writeToStorage = (): boolean | Promise<boolean> => {
     const state = getPersistedSlice();
     const generation = ++writeGeneration;
     // skipPersist semantics are on the option JSDoc (evaluated against the
@@ -887,10 +923,28 @@ export function persistSource<TState, TPersistedState = TState>(
     // setItem only), but it DOES start a new generation above — a stale retry
     // loop must not resurrect a key the removal just deleted.
     if (options.skipPersist?.(state)) {
-      return storage!.removeItem(options.name);
+      const removal = storage!.removeItem(options.name);
+      return removal instanceof Promise ? removal.then(() => true) : true;
     }
     return writeGuarded(state, generation);
   };
+
+  let saveStatus: SaveStatus = "saved";
+  const saveStatusListeners = new Set<(status: SaveStatus) => void>();
+  const setSaveStatus = (status: SaveStatus) => {
+    if (status === saveStatus) return;
+    saveStatus = status;
+    for (const listener of saveStatusListeners) {
+      try {
+        listener(status);
+      } catch (error) {
+        reportError(error, "write");
+      }
+    }
+  };
+  // Only the end of the latest write says something about the latest change.
+  let latestWrite: object | undefined;
+  let writeOnItsWay: Promise<boolean> | undefined;
 
   // Contain write throws/rejections: a sync `setItem` quota throw or an async
   // `setItem` rejection must never propagate through the effect flush into the
@@ -898,14 +952,30 @@ export function persistSource<TState, TPersistedState = TState>(
   // Route to `onError`, else the (dev-only) `console.error` fallback in
   // `reportError` — a failing write always leaves a signal in dev. Returns the
   // in-flight promise so the post-migrate write-back can await settlement.
-  const writeSafe = (): void | Promise<void> => {
-    try {
-      const result = writeToStorage();
-      if (result instanceof Promise) {
-        return result.catch((error) => reportError(error, "write"));
+  const writeSafe = (
+    write: () => boolean | Promise<boolean> = writeToStorage,
+  ): boolean | Promise<boolean> => {
+    const current = (latestWrite = {});
+    const end = (isSaved: boolean): boolean => {
+      if (current === latestWrite) {
+        writeOnItsWay = undefined;
+        if (throttleTimer === undefined)
+          setSaveStatus(isSaved ? "saved" : "failed");
       }
-    } catch (error) {
+      return isSaved;
+    };
+    const fail = (error: unknown): boolean => {
       reportError(error, "write");
+      return end(false);
+    };
+    try {
+      const result = write();
+      if (!(result instanceof Promise)) return end(result);
+      writeOnItsWay = result.then(end, fail);
+      setSaveStatus("saving");
+      return writeOnItsWay;
+    } catch (error) {
+      return fail(error);
     }
   };
 
@@ -921,26 +991,16 @@ export function persistSource<TState, TPersistedState = TState>(
     throttleTimer = undefined;
   };
 
-  // Flush a pending throttled write NOW — one plain attempt so no data is
-  // lost at teardown. No-op when nothing is pending. `noRetry` (teardown):
-  // bypass the retryWrite loop and report a failure directly — destroy()'s
-  // generation bump would otherwise abandon the loop silently and the flush
-  // error would never reach `onError`.
-  const flushPendingWrite = (mode?: "noRetry") => {
+  // Write a pending throttled change NOW — one plain attempt so no data is lost at
+  // teardown. It bypasses the retryWrite loop: destroy()'s generation bump would abandon
+  // the loop silently, and the error would never reach `onError`.
+  const writePendingAtTeardown = () => {
     if (throttleTimer === undefined) return;
     cancelPendingWrite();
-    if (mode === "noRetry") {
-      try {
-        const result = attemptWrite(getPersistedSlice());
-        if (result instanceof Promise) {
-          result.catch((error) => reportError(error, "write"));
-        }
-      } catch (error) {
-        reportError(error, "write");
-      }
-      return;
-    }
-    writeSafe();
+    writeSafe(() => {
+      const result = attemptWrite(getPersistedSlice());
+      return result instanceof Promise ? result.then(() => true) : true;
+    });
   };
 
   // Subscribe-write entry point: immediate without `throttleMs`; otherwise
@@ -962,6 +1022,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // in-flight retry loop") must hold even while the newer state sits in
     // the timer, or a stale shrunk payload could land mid-window.
     writeGeneration++;
+    setSaveStatus("saving");
     if (throttleTimer !== undefined) return; // coalesce into the pending flush
     throttleTimer = setTimeout(() => {
       throttleTimer = undefined;
@@ -985,7 +1046,9 @@ export function persistSource<TState, TPersistedState = TState>(
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle. Skip the
       // persist-core-driven merge (`internalSetState`) — not a user write to recover.
-      if (!internalSetState) writeSkippedDuringHydrate = true;
+      if (internalSetState) return;
+      writeAfterLoad = true;
+      if (isLoading) setSaveStatus("saving");
       return;
     }
     scheduleWrite();
@@ -1127,6 +1190,7 @@ export function persistSource<TState, TPersistedState = TState>(
     failure?: { error: unknown },
   ) => {
     hasHydratedFlag = true;
+    endLoading();
     if (failure) {
       postRehydrationCallback?.(undefined, failure.error);
     } else {
@@ -1147,13 +1211,13 @@ export function persistSource<TState, TPersistedState = TState>(
 
     const currentVersion = ++hydrationVersion;
     hasHydratedFlag = false;
-    writeSkippedDuringHydrate = false;
+    if (!isLoading) writeAfterLoad = false;
+    isLoading = true;
     // A pending throttled write predates this hydrate — cancel it (a stale
-    // flush must not race the storage read), but REMEMBER it: if this
-    // hydrate wins, the state it captured is still current post-merge and
-    // must be re-scheduled, or a rehydrate that finds nothing usable would
-    // silently strand unpersisted state until the next setState.
-    const hadPendingWrite = throttleTimer !== undefined;
+    // flush must not race the storage read), but REMEMBER it: the state it
+    // captured is still current post-merge, and a rehydrate that finds nothing
+    // usable would silently strand it until the next setState.
+    if (throttleTimer !== undefined) writeAfterLoad = true;
     cancelPendingWrite();
     // Supersede any in-flight retryWrite loop for the same reason: its
     // captured pre-hydration state must not commit AFTER this hydrate merges
@@ -1210,7 +1274,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // setState that the subscribe gate dropped during the async window: the
       // state it captured is still the current state (post-merge), and dropping
       // it would leave storage stale until the next setState.
-      if (hadPendingWrite || writeSkippedDuringHydrate) scheduleWrite();
+      if (writeAfterLoad) scheduleWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase);
@@ -1225,7 +1289,7 @@ export function persistSource<TState, TPersistedState = TState>(
       } catch (settleError) {
         reportError(settleError, "hydrate");
       } finally {
-        if (hadPendingWrite || writeSkippedDuringHydrate) scheduleWrite();
+        if (writeAfterLoad) scheduleWrite();
       }
     }
   };
@@ -1249,12 +1313,35 @@ export function persistSource<TState, TPersistedState = TState>(
         storage = newOptions.storage;
       }
     },
+    async flush() {
+      while (true) {
+        if (isLoading) {
+          await new Promise<void>((resolve) => loadWaiters.add(resolve));
+          continue;
+        }
+        if (throttleTimer !== undefined) {
+          cancelPendingWrite();
+          writeSafe();
+        }
+        if (saveStatus !== "saving" || !writeOnItsWay)
+          return hasHydratedFlag && saveStatus === "saved";
+        await writeOnItsWay;
+      }
+    },
+    getSaveStatus: () => saveStatus,
+    onSaveStatus(fn) {
+      saveStatusListeners.add(fn);
+      return () => saveStatusListeners.delete(fn);
+    },
     clearStorage() {
       // Cancel any pending throttled write + supersede in-flight retryWrite
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
       writeGeneration++;
+      latestWrite = undefined;
+      writeOnItsWay = undefined;
+      setSaveStatus("saved");
       return storage?.removeItem(options.name);
     },
     rehydrate: hydrate,
@@ -1279,11 +1366,12 @@ export function persistSource<TState, TPersistedState = TState>(
       // not enter the retryWrite loop — the generation bump below would
       // abandon it silently and a teardown-flush failure would never reach
       // `onError`; the direct attempt reports it.
-      flushPendingWrite("noRetry");
+      writePendingAtTeardown();
       // Cancel any in-flight hydrate via the existing race guard — otherwise a
       // pending async getItem/migrate would still setState, flip the flag, and
       // (on the migrated path) re-write the storage key after teardown.
       hydrationVersion++;
+      endLoading();
       // Supersede any in-flight retryWrite loop — it abandons silently at its
       // next generation check instead of writing after teardown.
       writeGeneration++;
