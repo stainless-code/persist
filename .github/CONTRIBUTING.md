@@ -51,7 +51,9 @@ Match Oxfmt/Oxlint; prefer **straight-line code** and extracted helpers over lon
 **A new package** can't start with trusted publishing: npm only lets you set it up for a package that exists. Before the first "Version packages" PR with it is merged, someone with access publishes a placeholder by hand and adds the publisher:
 
 ```bash
+bun run release:check            # builds, too
 cd packages/<name>
+npm login
 npm publish --provenance=false   # the 0.0.0 in package.json
 npm trust github <package> --repo stainless-code/persist --file release.yml --env release --allow-publish
 ```
