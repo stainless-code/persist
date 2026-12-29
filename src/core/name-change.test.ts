@@ -1616,22 +1616,71 @@ describe("a change of something that isn’t saved", () => {
     expect(saved("a")?.notes).toEqual(["typed"]);
   });
 
-  it("doesn’t make a removal forgotten that is on its way", async () => {
-    save("a", { notes: ["x"] });
-    const { api, source, touch } = await openMenu({
-      backend: slowReads(1, 20),
-    });
+  it("saves the state again while a removal is still on its way", async () => {
+    for (const isBack of [false, true]) {
+      const { api, source, touch, type } = await openMenu({
+        backend: slowReads(1, 20),
+      });
+      await api.flush();
+      type("x");
+      await api.flush();
+      void api.clearStorage();
+      await settle(1);
+      touch();
+      if (isBack) {
+        api.setOptions({ name: "b" });
+        api.setOptions({ name: "a" });
+        await api.rehydrate();
+      }
+      await settle(50);
+      expect(source.getState().notes).toEqual(["x"]);
+      expect(saved("a")?.notes).toEqual(["x"]);
+      api.destroy();
+      memory.clear();
+    }
+  });
+
+  it("goes with `clearAll` while that runs", async () => {
+    for (const throttleMs of [undefined, 5]) {
+      for (const backend of [memory, slowReads(8, 2)]) {
+        const registry = createPersistRegistry();
+        const { api, touch, type } = await openMenu({
+          backend,
+          registry,
+          throttleMs,
+        });
+        await api.flush();
+        type("x");
+        await api.flush();
+        const cleared = registry.clearAll();
+        await Promise.resolve();
+        touch();
+        await cleared;
+        await settle(30);
+        expect(memory.getItem("a")).toBeNull();
+        touch();
+        await settle(30);
+        expect(saved("a")?.notes).toEqual(["x"]);
+        api.destroy();
+        memory.clear();
+      }
+    }
+  });
+
+  it("is saved after a clear that has ended the save which a load began with", async () => {
+    const { api, touch, type } = await openMenu({ backend: slowReads(5, 20) });
     await api.flush();
-    void api.clearStorage();
-    await settle(1);
-    source.setState((all) => ({ ...all }));
+    type("x");
     api.setOptions({ name: "b" });
-    source.setState(() => ({ notes: [] }));
     api.setOptions({ name: "a" });
-    await api.rehydrate();
+    const loaded = api.rehydrate();
+    void api.clearStorage();
+    await loaded;
+    await settle();
     touch();
-    expect(source.getState().notes).toEqual([]);
-    await settle(40);
+    expect(await api.flush()).toBe(true);
+    await settle(30);
+    expect(saved("a")?.notes).toEqual(["x"]);
   });
 
   it("isn’t waiting while a place loads", async () => {
