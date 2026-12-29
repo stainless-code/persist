@@ -2861,7 +2861,10 @@ export function persistSource<TState, TPersistedState = TState>(
    * for that, it returns what to do if the state is about to go. A call must not read the
    * store, see `waiting`.
    */
-  const saveWaiting = (untold = hasUntoldNow): (() => void) | undefined => {
+  const saveWaiting = (
+    untold = hasUntoldNow,
+    isLast = true,
+  ): (() => void) | undefined => {
     const at = place;
     const of = options;
     if (isAllCleared && openClears > 0) {
@@ -2874,7 +2877,7 @@ export function persistSource<TState, TPersistedState = TState>(
     } else if (isOutdated) {
       // This tab saves nothing.
     } else if (hasHydratedFlag || at.isLoaded) {
-      leavePlace(untold, true);
+      leavePlace(untold, isLast);
     } else if (isLoading && (writeAfterLoad || untold())) {
       const typed = readNow
         ? readNow(getPlainState)
@@ -2929,7 +2932,7 @@ export function persistSource<TState, TPersistedState = TState>(
     const isReset = kind === "reset";
     let finish: typeof finishTyped;
     try {
-      finish = saveWaiting(hasUntold);
+      finish = saveWaiting(hasUntold, isReset);
     } catch (error) {
       throwLater(error);
     }

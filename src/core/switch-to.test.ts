@@ -35,7 +35,16 @@ beforeEach(() => {
   page = new EventTarget();
   world.window = page;
 });
+/** In one process, a switch in the next file would ask them to save, too. */
+const opened: Api[] = [];
 afterEach(() => {
+  for (const api of opened.splice(0)) {
+    try {
+      api.destroy();
+    } catch {
+      // `onError` of some of them throws.
+    }
+  }
   world.window = before;
 });
 
@@ -96,6 +105,7 @@ const open = async (
       errors.push(`${name} ${phase}: ${(error as Error).message}`),
     ...rest,
   });
+  opened.push(api);
   if (!options.skipHydration && backend === memory) await settle();
   const type = (note: string) =>
     source.setState((all) => ({ ...all, notes: [...all.notes, note] }));

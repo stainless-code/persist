@@ -210,6 +210,25 @@ describe("a part that the `reset` of another one has emptied", () => {
 });
 
 describe("a part that no `reset` of another one touches", () => {
+  it("tries a save that has failed again before the `reset`, but not before the load", async () => {
+    const source = createMockSource(empty());
+    const notes = open(source, "notes");
+    const { errors } = open(source, "cart", {
+      backend: {
+        getItem: () => null,
+        setItem() {
+          throw new Error("full");
+        },
+        removeItem() {},
+      },
+    });
+    await settle();
+    change(source, { cart: ["by A"] });
+    expect(errors).toEqual(["full"]);
+    await notes.api.switchTo("notes:B", () => change(source, { notes: [] }));
+    expect(errors).toEqual(["full", "full"]);
+  });
+
   it("isn’t loaded again", async () => {
     const source = createMockSource(empty());
     const notes = open(source, "notes");

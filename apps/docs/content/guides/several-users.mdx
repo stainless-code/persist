@@ -61,6 +61,7 @@ From the call on, `hasHydrated()` is `false`, and nothing that changes is saved 
 - **It only empties the store.** Call no other method of `saved` in it.
 - **If it throws,** `onError` hears about it and the promise of `switchTo` rejects. Then Persist loads and saves nothing until a later switch succeeds.
 - **If you switch twice in a row,** the last call wins, and both promises end when its state is there.
+- **You can call it in an effect,** such as `watchEffect` of Vue or `autorun` of MobX. It runs again only when what you read there changes, such as the user, and not with each change of the store.
 
 **Never empty the store before the switch.** For Persist, that is a change by the last user, and it is saved over their entry.
 
