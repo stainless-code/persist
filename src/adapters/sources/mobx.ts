@@ -2,7 +2,38 @@
 import { observe, runInAction, toJS } from "mobx";
 
 import type { PersistApi, PersistOptions } from "../../core/persist-core";
-import { isUntouched, persistSource } from "../../core/persist-core";
+import { persistSource } from "../../core/persist-core";
+
+/**
+ * Whether two copies by `toJS` of one object are still the same. It copies plain
+ * containers and hands on everything else, so all the rest has to be identical.
+ */
+function isUntouched(a: unknown, b: unknown, seen = new Map()): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
+  if (seen.has(a)) return seen.get(a) === b;
+  seen.set(a, b);
+  const kind = Object.getPrototypeOf(a);
+  if (kind !== Object.getPrototypeOf(b)) return false;
+  if (kind === Map.prototype || kind === Set.prototype) {
+    return isUntouched(
+      [...(a as Set<unknown>)],
+      [...(b as Set<unknown>)],
+      seen,
+    );
+  }
+  if (kind !== Object.prototype && kind !== Array.prototype) return false;
+  // Entries keep the order of the keys, which can matter, and a list its length.
+  const [mine, others] = [Object.entries(a), Object.entries(b)];
+  return (
+    (a as unknown[]).length === (b as unknown[]).length &&
+    mine.length === others.length &&
+    mine.every(
+      ([key, value], i) =>
+        key === others[i]![0] && isUntouched(value, others[i]![1], seen),
+    )
+  );
+}
 
 /**
  * Persist a mobx observable object. `toJS` for reads, assignments for

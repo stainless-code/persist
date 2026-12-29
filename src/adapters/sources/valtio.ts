@@ -87,7 +87,6 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
         const unsub = subscribe(proxyObject, () => listener());
         return { unsubscribe: unsub };
       },
-      tellsLater: true,
     },
     options,
   );

@@ -68,6 +68,6 @@ Without `onOutdated`, `onError` hears about it once. Either way, `getSaveStatus(
 
 ## If you forget it
 
-When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it.
+When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it. The old data stays in the storage until something that you save changes. If you add `migrate` before that, it is still there.
 
 If the old data is simply wrong, [start over for everyone](/guides/old-data#start-over-for-everyone) instead.
