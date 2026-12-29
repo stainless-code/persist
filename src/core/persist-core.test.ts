@@ -202,6 +202,23 @@ describe("createSessionStorage", () => {
     }
   });
 
+  it("returns undefined when the browser blocks sessionStorage", () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Access is denied", "SecurityError");
+      },
+    });
+    try {
+      expect(createSessionStorage<{ count: number }>()).toBeUndefined();
+    } finally {
+      // @ts-expect-error restore the undefined global
+      delete globalThis.sessionStorage;
+      if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
+    }
+  });
+
   it("round-trips JSON values over a stubbed sessionStorage", async () => {
     const stub = new MemoryStorage();
     const saved = globalThis.sessionStorage;
@@ -518,6 +535,34 @@ describe("persistSource", () => {
       if (savedLocalStorage !== undefined) {
         globalThis.localStorage = savedLocalStorage;
       }
+    }
+  });
+
+  it("localStorage that the browser blocks collapses to the no-op path, not a crash at startup", () => {
+    // With site data blocked, reading the global throws, even in `typeof`.
+    const errors: string[] = [];
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Access is denied", "SecurityError");
+      },
+    });
+    try {
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, {
+        name: "blocked",
+        onError: (error) => errors.push((error as Error).message),
+      });
+      expect(persist.hasHydrated()).toBe(true);
+      expect(errors.length).toBe(1);
+      expect(errors[0]).toContain("storage unavailable");
+      source.setState(() => ({ count: 1 }));
+      expect(source.getState().count).toBe(1);
+    } finally {
+      // @ts-expect-error restore the undefined global
+      delete globalThis.localStorage;
+      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
     }
   });
 

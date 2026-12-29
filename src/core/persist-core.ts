@@ -663,7 +663,6 @@ export function createJSONStorage<S>(
 export function createSessionStorage<S>(
   options?: JsonStorageOptions,
 ): PersistStorage<S> | undefined {
-  if (typeof sessionStorage === "undefined") return;
   return createJSONStorage<S>(() => sessionStorage, options);
 }
 
@@ -713,7 +712,8 @@ function resolveDefaultStorage<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
 ): PersistStorage<TPersistedState> | undefined {
   if (options.storage) return options.storage;
-  if (typeof localStorage === "undefined") return;
+  // No `typeof` guard: it throws too where the browser blocks site data.
+  // `createStorage` reads the global in its own try and returns `undefined`.
   // JSON default keeps the core zero-dep — a seroval default would drag a
   // runtime dependency into every consumer. `Set`/`Map`/`Date` users opt in
   // by passing `createSerovalStorage` from `./codecs/seroval` explicitly.
