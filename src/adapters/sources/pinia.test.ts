@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
 import { createPinia, defineStore, setActivePinia } from "pinia";
-import { effectScope, reactive, ref } from "vue";
+import { effectScope, reactive, ref, toRaw } from "vue";
 
 import {
   createJSONStorage,
@@ -147,6 +147,7 @@ describe("a storage that copies like IndexedDB", () => {
     items: [{ id: 1, added }],
     byId: new Map([["one", { done: false }]]),
     open: new Set(["one"]),
+    bare: Object.assign(Object.create(null) as object, { deep: { n: 1 } }),
   });
 
   /** Keeps what `structuredClone` makes of it, as IndexedDB does. */
@@ -167,13 +168,14 @@ describe("a storage that copies like IndexedDB", () => {
     "option store": () => defineStore("copied", { state: start })(),
     "setup store": () =>
       defineStore("copied", () => {
-        const { count, user, items, byId, open } = start();
+        const { count, user, items, byId, open, bare } = start();
         return {
           count: ref(count),
           user: reactive(user),
           items: ref(items),
           byId: ref(byId),
           open: ref(open),
+          bare: ref(bare),
         };
       })(),
   };
@@ -212,6 +214,7 @@ describe("a storage that copies like IndexedDB", () => {
         ],
         byId: new Map([["one", { done: true }]]),
         open: new Set(["one", "two"]),
+        bare: { deep: { n: 1 } },
       };
       expect(errors).toEqual([]);
       expect(saved.get("copied")?.state).toEqual(expected);
@@ -245,6 +248,18 @@ describe("a storage that copies like IndexedDB", () => {
     const node = saved.get("circular")?.state.node;
     expect(node?.name).toBe("a");
     expect(node?.self).toBe(node!);
+  });
+
+  it("saves the value of a `ref` in a list", async () => {
+    const { saved, storage } = cloning<{ list: unknown[] }>();
+    const store = defineStore("refs", {
+      state: () => ({ list: [] as unknown[] }),
+    })();
+    const persist = persistStore(store, { name: "refs", storage });
+    await waitForHydration(persist.hasHydrated);
+    store.list = [ref(1), { inner: ref("a") }];
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(saved.get("refs")?.state).toEqual({ list: [1, { inner: "a" }] });
   });
 
   it("keeps a field that isn't saved the same object while it loads", async () => {
@@ -316,12 +331,49 @@ describe("what an app had before it could use IndexedDB", () => {
     ]);
   });
 
+  it("asks an object or a list with a `toJSON` that reads a hidden part", async () => {
+    const id = Symbol("id");
+    const saved = await savedAsJson(
+      {
+        item: {
+          [id]: 7,
+          toJSON() {
+            return { id: this[id] };
+          },
+        },
+        list: Object.assign([1, 2], { toJSON: () => "1,2" }),
+      },
+      (value: { more?: number }) => void (value.more = 1),
+    );
+    expect(saved).toEqual({ item: { id: 7 }, list: "1,2", more: 1 });
+  });
+
   it("keeps a key named `__proto__`", async () => {
     const saved = await savedAsJson(
       JSON.parse('{"__proto__":7}'),
       (value: Record<string, number>) => void (value.bob = 1),
     );
     expect(JSON.stringify(saved)).toBe('{"__proto__":7,"bob":1}');
+  });
+
+  it("gives `skipPersist` what `partialize` returned", async () => {
+    const empty = { q: "" };
+    const store = defineStore("skip", {
+      state: () => ({ form: { q: "a" } }),
+    })();
+    const memory = new MemoryStorage();
+    const persist = persistStore(store, {
+      name: "skip",
+      storage: createJSONStorage<{ form: { q: string } }>(() => memory)!,
+      skipPersist: (state) => toRaw(state.form) === empty,
+    });
+    await waitForHydration(persist.hasHydrated);
+    store.form.q = "b";
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(memory.getItem("skip")).not.toBeNull();
+    store.form = empty;
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(memory.getItem("skip")).toBeNull();
   });
 
   it("gives `partialize` and the listeners the live state", async () => {

@@ -1,8 +1,20 @@
 import { beforeEach, describe, expect, it, spyOn } from "bun:test";
 
-import { makeAutoObservable, observable, runInAction, toJS } from "mobx";
+import {
+  autorun,
+  configure,
+  makeAutoObservable,
+  observable,
+  runInAction,
+  toJS,
+} from "mobx";
 
-import { createJSONStorage } from "../../core/persist-core";
+import {
+  createJSONStorage,
+  createStorage,
+  identityCodec,
+} from "../../core/persist-core";
+import type { StorageValue } from "../../core/persist-core";
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
 import { MemoryStorage } from "../../testing/memory-storage";
 import { waitForHydration } from "../../testing/wait-for-hydration";
@@ -144,6 +156,23 @@ describe("a merge of the app's own", () => {
     expect(state).toEqual(loaded);
   });
 
+  it("may use one object in two places", async () => {
+    const memory = new MemoryStorage();
+    memory.setItem("two", JSON.stringify({ state: { n: 1 }, version: 0 }));
+    const state = observable({ pair: { a: { n: 1 }, b: { n: 2 } } });
+    const persist = persistObservable(state, {
+      name: "two",
+      storage: createJSONStorage<{ n: number }>(() => memory)!,
+      partialize: ({ pair }) => pair.a,
+      merge: (saved) => {
+        const both = saved as { n: number };
+        return { pair: { a: both, b: both } };
+      },
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(toJS(state)).toEqual({ pair: { a: { n: 1 }, b: { n: 1 } } });
+  });
+
   it("may change what it gets in place", async () => {
     const state = await load((saved, current) => {
       Object.assign(current.user, (saved as State).user);
@@ -151,6 +180,67 @@ describe("a merge of the app's own", () => {
     });
     expect(state).toEqual(loaded);
   });
+});
+
+it("loads a value that only looks the same as the one there", async () => {
+  class Secret {
+    #text: string;
+    constructor(text: string) {
+      this.#text = text;
+    }
+    read() {
+      return this.#text;
+    }
+  }
+  interface State {
+    secret: Secret;
+    file: Blob;
+    byId: Map<string, Secret>;
+  }
+  const make = (text: string): State => ({
+    secret: new Secret(text),
+    file: new Blob([text]),
+    byId: new Map([["one", new Secret(text)]]),
+  });
+  const saved = make("saved");
+  const state = observable<State>(make("start"));
+  const persist = persistObservable(state, {
+    name: "alike",
+    storage: createStorage<State, StorageValue<State>>(
+      () => ({
+        getItem: () => ({ state: saved, version: 0 }),
+        setItem: () => {},
+        removeItem: () => {},
+      }),
+      identityCodec<State>(),
+    )!,
+  });
+  await waitForHydration(persist.hasHydrated);
+  expect(state.secret.read()).toBe("saved");
+  expect(await state.file.text()).toBe("saved");
+  expect(state.byId.get("one")!.read()).toBe("saved");
+});
+
+it("loads in an action, so that strict mode doesn't complain", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  configure({ enforceActions: "always" });
+  try {
+    const memory = new MemoryStorage();
+    memory.setItem("strict", JSON.stringify({ state: { n: 2 }, version: 0 }));
+    const state = observable({ n: 1 });
+    const stop = autorun(() => void state.n);
+    const persist = persistObservable(state, {
+      name: "strict",
+      storage: createJSONStorage<{ n: number }>(() => memory)!,
+    });
+    await waitForHydration(persist.hasHydrated);
+    stop();
+    expect(state.n).toBe(2);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    configure({ enforceActions: "observed" });
+    warn.mockRestore();
+  }
 });
 
 it("stops watching when it is destroyed", async () => {

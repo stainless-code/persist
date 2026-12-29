@@ -467,7 +467,7 @@ export interface PersistableSource<TState> {
   setState: (updater: (prev: TState) => TState) => void;
   subscribe: (listener: () => void) => { unsubscribe: () => void };
   /**
-   * Turn what is about to be saved, the result of `partialize`, into plain data.
+   * Turn what is about to be written, the result of `partialize`, into plain data.
    * You need it if your store wraps its values in proxies, because IndexedDB
    * can't save those.
    */
@@ -1097,8 +1097,7 @@ export function persistSource<TState, TPersistedState = TState>(
   const getPersistedSlice = (): TPersistedState => {
     const partialize =
       options.partialize ?? ((s: TState) => s as unknown as TPersistedState);
-    const slice = partialize(source.getState());
-    return source.toPlain ? source.toPlain(slice) : slice;
+    return partialize(source.getState());
   };
 
   // Write-generation counter (sibling of `hydrationVersion`): every top-level
@@ -1121,7 +1120,10 @@ export function persistSource<TState, TPersistedState = TState>(
   });
 
   const attemptWrite = (state: TPersistedState) =>
-    storage!.setItem(options.name, buildEnvelope(state));
+    storage!.setItem(
+      options.name,
+      buildEnvelope(source.toPlain ? source.toPlain(state) : state),
+    );
 
   // The `retryWrite` loop, entered only after a first failure with the
   // option configured (contract on the `retryWrite` option JSDoc). Generation

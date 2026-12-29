@@ -8,8 +8,8 @@ import { persistSource } from "../../core/persist-core";
 /**
  * Copies plain objects, lists, maps and sets, at any depth, to get rid of Vue's
  * proxies: IndexedDB can't save them, and `[...store.list, item]` puts them into
- * a plain list, too. Everything else stays what it is, such as an object of a
- * class, which JSON may read through its proxy or its `toJSON`.
+ * a plain list, too. Everything else stays what it is: JSON may read an object
+ * of a class through its proxy, and one with a `toJSON` in its own way.
  */
 function withoutProxies<T>(value: T, seen?: Map<unknown, unknown>): T;
 function withoutProxies(
@@ -18,6 +18,7 @@ function withoutProxies(
 ): unknown {
   const live = unref(value);
   if (typeof live !== "object" || live === null) return live;
+  if ("toJSON" in live) return live;
   const raw = toRaw(live);
   if (seen.has(raw)) return seen.get(raw);
   const copyOf = (inner: unknown) => withoutProxies(inner, seen);
