@@ -87,6 +87,7 @@ export function persistStore<
 ): PersistApi<StoreState<TStore>, TPersistedState> {
   return persistSource(
     {
+      store,
       getState: () => store.$state as StoreState<TStore>,
       setState: (updater) => {
         store.$state = updater(

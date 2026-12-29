@@ -58,6 +58,7 @@ export function persistObservable<
   let given = {} as TState;
   return persistSource(
     {
+      store: observable,
       getState: () => {
         const copy = toJS(observable);
         given = { ...copy };
