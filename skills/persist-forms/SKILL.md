@@ -42,7 +42,7 @@ The storage is `localStorage` unless you pass `storage`.
 
 - **`fields` is required.** Name only what may be stored on the device. Never a password, a card number, a token or a file.
 - **Don't clear the draft after sending.** That happens by itself when the submit function succeeds. When the request fails, the function has to throw or reject, or the draft is lost.
-- **"Start over" is `form.reset()`.** It deletes the draft too. With an async storage, offer it only once `draft.hasHydrated()` is `true`: a reset before that lets the saved text come in after it.
+- **"Start over" is `form.reset()`.** It deletes the draft too. With an async storage, offer it only once the draft is in (`draft.onFinishHydration(() => setIsLoaded(true))` in the effect): a reset before that lets the saved text come in after it.
 - **One draft for each record:** put the id into `name` and into the dependencies of the effect, and give the form component `key={record.id}`.
 - **Every field needs a default value**, also a `<select>`.
 - **The record is the default values of the form**, not something set with `setValue`. A draft is what differs from them.
@@ -51,6 +51,7 @@ The storage is `localStorage` unless you pass `storage`.
 
 ## Common mistakes
 
+- TanStack Form in React without any `<form.Field>` on the page: nothing is saved until there is one.
 - A `catch` in the submit function that swallows the error: the form counts as sent, and the draft is deleted.
 - A `Date` in the draft with the default storage: it comes back as text. Use a storage from `codecs/seroval`, or IndexedDB.
 - `watch()` with an effect that writes to `localStorage` next to `persistForm`: remove it.

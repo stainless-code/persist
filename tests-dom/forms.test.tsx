@@ -1,6 +1,6 @@
 import { FormApi, useForm as useTanStackForm } from "@tanstack/react-form";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { StrictMode, useEffect } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createFormControl, useForm as useHookForm } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -120,6 +120,51 @@ function TanStack({ job, onSend }: Props) {
         {(isSubmitting) => <button disabled={isSubmitting}>Send</button>}
       </form.Subscribe>
     </form>
+  );
+}
+
+interface PlainProps {
+  onSend: () => Promise<void>;
+}
+
+/** As in the guide, without a storage. */
+function HookPlain({ onSend }: PlainProps) {
+  const form = useHookForm({ defaultValues: { text: "" } });
+  useEffect(
+    () => persistHookForm(form, { name: "plain", fields: ["text"] }).destroy,
+    [form],
+  );
+  return (
+    <form onSubmit={(event) => void form.handleSubmit(onSend)(event)}>
+      <input {...form.register("text")} aria-label="text" />
+      <button>Send</button>
+    </form>
+  );
+}
+
+function TanStackPlain({ onSend }: PlainProps) {
+  const form = useTanStackForm({
+    defaultValues: { text: "" },
+    onSubmit: onSend,
+  });
+  useEffect(
+    () =>
+      persistTanStackForm(form, { name: "plain", fields: ["text"] }).destroy,
+    [form],
+  );
+  return (
+    <>
+      <form.Field name="text">
+        {(field) => (
+          <input
+            aria-label="text"
+            onChange={(event) => field.handleChange(event.target.value)}
+            value={field.state.value}
+          />
+        )}
+      </form.Field>
+      <button onClick={() => void form.handleSubmit()}>Send</button>
+    </>
   );
 }
 
@@ -409,6 +454,173 @@ describe("a draft", () => {
     await settle();
     expect(saved(1)).toBeUndefined();
   });
+
+  it.each([
+    ["React Hook Form", HookPlain],
+    ["TanStack Form", TanStackPlain],
+  ])(
+    "in the default storage is gone when the page closed while it was sent, with %s",
+    async (_, Form) => {
+      localStorage.clear();
+      const view = render(<Form onSend={() => pause(20)} />);
+      await settle();
+      fireEvent.change(view.getByLabelText("text"), {
+        target: { value: "Dear team" },
+      });
+      await settle();
+      expect(localStorage.getItem("plain")).toContain("Dear team");
+      fireEvent.click(view.getByRole("button"));
+      await settle();
+      view.unmount();
+      expect(localStorage.getItem("plain")).toContain("Dear team");
+      await settle(40);
+      expect(localStorage.getItem("plain")).toBeNull();
+    },
+  );
+
+  it("is gone when it was sent and closed before a slow storage answered", async () => {
+    save(1, { title: "Job 1", text: "Old text" });
+    wait = 30;
+    const view = render(<TanStack job={job(1)} onSend={() => pause(10)} />);
+    fireEvent.change(view.getByLabelText("title"), { target: { value: "Hi" } });
+    fireEvent.click(view.getByRole("button"));
+    await settle(2);
+    view.unmount();
+    await settle(120);
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("is gone when it was sent after the effect ran again", async () => {
+    function Again({ run }: { run: number }) {
+      const form = useHookForm({ defaultValues: { title: "", text: "" } });
+      useEffect(
+        () =>
+          persistHookForm(form, { name: "job:1", fields: FIELDS, storage })
+            .destroy,
+        [form, run],
+      );
+      return (
+        <form onSubmit={(event) => void form.handleSubmit(() => {})(event)}>
+          <input {...form.register("text")} aria-label="text" />
+          <button>Send</button>
+        </form>
+      );
+    }
+    const view = render(<Again run={1} />);
+    await settle();
+    fireEvent.change(view.getByLabelText("text"), { target: { value: "Ada" } });
+    await settle();
+    view.rerender(<Again run={2} />);
+    await settle();
+    expect(saved(1)?.text).toBe("Ada");
+    fireEvent.click(view.getByRole("button"));
+    await settle();
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("stays when the server answers a refetch in the middle of a send that fails", async () => {
+    const onSend = async () => {
+      await pause(20);
+      throw new Error("offline");
+    };
+    function Refetch({ version }: { version: number }) {
+      const form = useHookForm({
+        values: { title: "", text: "", version },
+        resetOptions: { keepDirtyValues: true },
+      });
+      void form.formState.dirtyFields;
+      useEffect(
+        () =>
+          persistHookForm(form, { name: "job:1", fields: FIELDS, storage })
+            .destroy,
+        [form],
+      );
+      const send = form.handleSubmit(onSend);
+      return (
+        <form onSubmit={(event) => void send(event).catch(() => {})}>
+          <input {...form.register("text")} aria-label="text" />
+          <button>Send</button>
+        </form>
+      );
+    }
+    const view = render(<Refetch version={1} />);
+    await settle();
+    fireEvent.change(view.getByLabelText("text"), {
+      target: { value: "Long text" },
+    });
+    await settle();
+    fireEvent.click(view.getByRole("button"));
+    await settle(2);
+    view.rerender(<Refetch version={2} />);
+    await settle(50);
+    expect(view.getByLabelText<HTMLInputElement>("text").value).toBe(
+      "Long text",
+    );
+    expect(saved(1)?.text).toBe("Long text");
+  });
+
+  it("with a list of another kind isn't taken for the one that was sent", async () => {
+    const make = () =>
+      createFormControl<{ tags: Set<string> }>({
+        defaultValues: { tags: new Set() },
+      });
+    const options = { name: "job:1", fields: ["tags"], storage } as const;
+    const first = make();
+    const draft = persistHookForm(first, options);
+    await settle();
+    first.setValue("tags", new Set(["a"]));
+    const sending = first.handleSubmit(() => pause(20))();
+    await settle();
+    draft.destroy();
+    const second = make();
+    persistHookForm(second, options);
+    await settle();
+    second.setValue("tags", new Set(["b", "c"]));
+    await sending;
+    await settle(20);
+    expect((saved(1) as { tags?: Set<string> } | undefined)?.tags).toEqual(
+      new Set(["b", "c"]),
+    );
+  });
+
+  it.each([true, false])(
+    "tells when a slow storage has answered, with a saved draft: %s",
+    async (hasDraft) => {
+      if (hasDraft) save(1, { title: "", text: "Saved" });
+      wait = 30;
+      function Guide() {
+        const [isLoaded, setIsLoaded] = useState(false);
+        const form = useHookForm({ defaultValues: { title: "", text: "" } });
+        useEffect(() => {
+          const draft = persistHookForm(form, {
+            name: "job:1",
+            fields: FIELDS,
+            storage,
+          });
+          draft.onFinishHydration(() => setIsLoaded(true));
+          return draft.destroy;
+        }, [form]);
+        return (
+          <>
+            <input {...form.register("text")} aria-label="text" />
+            {form.formState.isDirty && isLoaded && (
+              <button onClick={() => form.reset()}>Start over</button>
+            )}
+          </>
+        );
+      }
+      const view = render(<Guide />, { wrapper: StrictMode });
+      const text = view.getByLabelText<HTMLInputElement>("text");
+      if (!hasDraft) fireEvent.change(text, { target: { value: "Typed" } });
+      expect(view.queryByRole("button")).toBeNull();
+      await settle(80);
+      expect(text.value).toBe(hasDraft ? "Saved" : "Typed");
+      fireEvent.click(view.getByRole("button"));
+      await settle(80);
+      expect(text.value).toBe("");
+      expect(saved(1)).toBeUndefined();
+    },
+  );
 
   it("doesn't replace what somebody wrote when it starts again under another name", async () => {
     save(1, { title: "Old draft", text: "" });

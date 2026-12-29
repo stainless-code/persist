@@ -3,7 +3,7 @@ import type {
   PersistOptions,
   PersistStorage,
 } from "./persist-core";
-import { persistSource } from "./persist-core";
+import { createJSONStorage, persistSource } from "./persist-core";
 
 /** What a form says about itself, whatever library made it. */
 export interface FormSnapshot<TValues> {
@@ -86,6 +86,12 @@ const isSame = (a: unknown, b: unknown): boolean => {
   );
 };
 
+/** To compare what a storage gives back, where a date may be text now. */
+const asText = (value: unknown): string =>
+  JSON.stringify(value, (_, part: unknown) =>
+    part instanceof Set || part instanceof Map ? [...part] : part,
+  );
+
 /** What a field without a default value holds before somebody writes. */
 const isBlank = (value: unknown): boolean =>
   value === undefined || value === null || value === "" || value === false;
@@ -99,7 +105,11 @@ export function persistFormSource<
   TField extends keyof TValues & string,
 >(
   form: FormSource<TValues>,
-  { fields, ...options }: PersistFormOptions<TValues, TField>,
+  {
+    fields,
+    storage = createJSONStorage(() => localStorage),
+    ...options
+  }: PersistFormOptions<TValues, TField>,
 ): PersistApi<Pick<TValues, TField>> {
   type Draft = Pick<TValues, TField>;
   const pick = (values: Partial<TValues>): Draft =>
@@ -188,15 +198,17 @@ export function persistFormSource<
       return undefined;
     }
     sending = undefined;
-    // Without an answer to come, only the app can know. It resets when it has the text.
-    const isSent =
-      isReset || (count > 0 && count !== sentCount && last !== undefined);
+    // Without an answer to come, only the app can know. It empties the form when it has the
+    // text. If the text is still there, it was a refetch.
+    const isSent = isReset
+      ? next !== undefined || isPristine(values)
+      : count > 0 && count !== sentCount && last !== undefined;
     if (isReset || count !== sentCount) {
       sentCount = count;
       // With a change on the way, nobody can tell which text arrived. So it stays.
-      sent = isSent && !last.isChanged ? last.values : undefined;
+      sent = last && isSent && !last.isChanged ? last.values : undefined;
     }
-    if (isSent && !last.isChanged && isLoading) isOver = true;
+    if (last && isSent && !last.isChanged && isLoading) isOver = true;
     return last && (isSent ? "sent" : "failed");
   };
 
@@ -301,6 +313,7 @@ export function persistFormSource<
     },
     {
       ...options,
+      storage,
       crossTab: false,
       // JSON has no `undefined`, and a cleared field would come back with its default.
       partialize: (values) =>
@@ -326,9 +339,13 @@ export function persistFormSource<
         };
       },
       merge: (saved, values) => {
-        if (base) return mergeSaved(saved, values);
-        waiting = saved;
-        return values;
+        if (!base) {
+          waiting = saved;
+          return values;
+        }
+        // It started again on a form that already shows this draft.
+        isOwn ||= asText(saved) === asText(values);
+        return mergeSaved(saved, values);
       },
     },
   );
@@ -351,14 +368,13 @@ export function persistFormSource<
         resolve(!isSubmitting && isSent);
       });
     });
-    const { name, partialize, storage } = api.getOptions();
-    // As text, since a storage may give back a date as one.
-    const own = JSON.stringify(partialize?.(draft));
     if (!(await hasArrived)) return;
+    // Only then the draft is complete, if the storage was still answering.
     await isWritten;
-    const saved = await storage?.getItem(name);
-    if (saved && JSON.stringify(saved.state) === own) {
-      await storage?.removeItem(name);
+    const { name, partialize, storage: disk } = api.getOptions();
+    const saved = await disk?.getItem(name);
+    if (saved && asText(saved.state) === asText(partialize?.(draft))) {
+      await disk?.removeItem(name);
     }
   };
 

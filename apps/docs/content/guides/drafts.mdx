@@ -68,7 +68,7 @@ export function Application() {
 </Tab>
 </Tabs>
 
-You need React Hook Form 7.61 or newer, or TanStack Form 1.
+You need React Hook Form 7.61 or newer, or TanStack Form 1. With TanStack Form in React, the draft starts to work once a `form.Field` is on the page.
 
 ## Name what may be saved
 
@@ -119,7 +119,23 @@ The text is back, and some people want an empty form. Show them a button when th
 </Tab>
 </Tabs>
 
-With a storage that answers later, such as IndexedDB, show the button only once `draft.hasHydrated()` is `true`. A reset before that can't know about a draft that is still on its way, and its text would come in after it.
+With a storage that answers later, such as IndexedDB, wait with the button until the draft is in. A reset before that can't know about it, and its text would come in afterwards:
+
+```tsx
+const [isLoaded, setIsLoaded] = useState(false);
+
+useEffect(() => {
+  const draft = persistForm(form, {
+    name: "application",
+    fields: ["name", "letter"],
+    storage,
+  });
+  draft.onFinishHydration(() => setIsLoaded(true));
+  return draft.destroy;
+}, [form]);
+```
+
+Then show the button if `form.formState.isDirty && isLoaded`. With React Hook Form, keep this order: it only follows `isDirty` if you read it from the start.
 
 ## One draft for each record
 
