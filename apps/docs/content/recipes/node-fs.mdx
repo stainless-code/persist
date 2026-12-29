@@ -1,20 +1,33 @@
 ---
-title: Node fs
-description: Persist to the filesystem for server, SSR, or CLI — one file per key under a directory.
+title: Save state in files with Node
+description: Keep the state of a command-line tool or a server in a folder, one file for each name.
+sidebar:
+  label: Files in Node
 search:
   tags: ["recipe", "node"]
+  keywords: ["file system", "cli", "fs"]
+related:
+  - /concepts/choosing-storage
 ---
 
 ```ts
-import { createStorage } from "{{pkg}}";
+import { createJSONStorage } from "{{pkg}}";
 import { nodeFsStateStorage } from "{{pkg}}/backends/node-fs";
-import { serovalCodec } from "{{pkg}}/codecs/seroval";
 
-// One file per key under ./.persist — async (fs.promises); gate UI on useHydrated in SSR
-const storage = createStorage<Prefs>(
-  () => nodeFsStateStorage({ dir: "./.persist" }),
-  serovalCodec(),
-);
+const saved = persistStore(settings, {
+  name: "settings",
+  storage: createJSONStorage<Settings>(() =>
+    nodeFsStateStorage({ dir: "./.my-tool" }),
+  ),
+});
 ```
 
-Async backends can't settle hydration before first paint — gate UI on `useHydrated` in SSR. See [Hydration](/guides/hydration).
+Each name gets its own file in the folder. The folder is made with the first write.
+
+Reading a file takes a moment. Wait for it before you use the state:
+
+```ts
+await saved.rehydrate();
+```
+
+On a server, all requests share these files. Don't keep the state of a single user in them.

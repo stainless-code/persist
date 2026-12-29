@@ -1,0 +1,446 @@
+---
+/**
+ * The same reload, without and with a signal to wait for. The times are examples. The
+ * order isn't: localStorage answers before the first paint, the others after it.
+ */
+const TIMES = [0, 50, 100, 150];
+const kinds = [
+  {
+    name: "IndexedDB",
+    after: 2,
+    text: "IndexedDB answers after the first paint. Without a signal, the wrong cart is on the screen until then.",
+  },
+  {
+    name: "AsyncStorage",
+    after: 3,
+    text: "The same in React Native, and a slower phone makes the wrong moment longer.",
+  },
+  {
+    name: "localStorage",
+    after: 0,
+    text: "localStorage answers at once, so the saved cart is there before anything is drawn. There is nothing to wait for.",
+  },
+];
+const rows = [
+  { title: "Without a signal", text: "Wrong first, then a jump", waits: false },
+  { title: "With Persist", text: "Waits, then right", waits: true },
+];
+---
+
+<div class="panel">
+  <i class="screw"></i><i class="screw"></i><i class="screw"></i><i class="screw"></i>
+  <div class="screen">
+    <div class="picks">
+      <span id="saved-in">Reload with the cart saved in</span>
+      <div aria-labelledby="saved-in" class="group" role="group">
+        {
+          kinds.map(({ name }, index) => (
+            <button
+              aria-pressed={index === 0 ? "true" : "false"}
+              data-kind={index}
+              type="button"
+            >
+              {name}
+            </button>
+          ))
+        }
+      </div>
+    </div>
+    {
+      kinds.map(({ name, after, text }, index) => (
+        <div class="reel" data-reel={index} hidden={index > 0}>
+          <div class="scroll" role="group" aria-label={`Reload with ${name}`} tabindex="0">
+            <table>
+              <thead>
+                <tr>
+                  <td />
+                  {TIMES.map((time, at) => (
+                    <th class:list={{ answers: at === after }} scope="col">
+                      <span>{time} ms</span>
+                      {at === after && <b>{name} answers</b>}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr>
+                    <th scope="row">
+                      {row.title}
+                      <span>{row.text}</span>
+                    </th>
+                    {TIMES.map((_, at) => {
+                      const state =
+                        at >= after ? "right" : row.waits ? "wait" : "wrong";
+                      return (
+                        <td>
+                          <div class:list={["cart", state]}>
+                            <p>Your cart</p>
+                            {state === "wait" ? (
+                              <>
+                                <i /> <i /> <i />
+                                <span class="sr-only">Placeholder</span>
+                              </>
+                            ) : (
+                              <>
+                                <strong>{state === "right" ? "3 items" : "Empty"}</strong>
+                                <p>{state === "right" ? "Total $84.00" : "Nothing here yet"}</p>
+                                <em>Check out</em>
+                              </>
+                            )}
+                          </div>
+                          <small class={state}>
+                            {row.waits
+                              ? `hydrated: ${state === "right"}`
+                              : state === "right"
+                                ? "Saved cart"
+                                : "Wrong cart"}
+                          </small>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="note">{text}</p>
+        </div>
+      ))
+    }
+  </div>
+  <p class="engraving">
+    <span>The times are examples. The order is real.</span>
+    <span>Open source, MIT</span>
+  </p>
+</div>
+
+<style>
+  .panel {
+    position: relative;
+    z-index: 1;
+    padding: 1.5rem 1.5rem 0.9375rem;
+    border-radius: 1.875rem;
+    background: var(--ps-steel);
+    box-shadow: var(--ps-steel-shadow);
+  }
+
+  .screw {
+    position: absolute;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--ps-screw);
+    box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.3);
+  }
+
+  .screw:nth-of-type(-n + 2) {
+    top: 0.5625rem;
+  }
+
+  .screw:nth-of-type(n + 3) {
+    bottom: 0.6875rem;
+  }
+
+  .screw:nth-of-type(odd) {
+    left: 0.75rem;
+  }
+
+  .screw:nth-of-type(even) {
+    right: 0.75rem;
+  }
+
+  .engraving {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin: 0.875rem 0 0;
+    padding-inline: 0.625rem;
+    color: var(--ps-key-label);
+    font-size: 0.875rem;
+  }
+
+  /* The screen is dark in both themes, so the colours on it are fixed. */
+  .screen {
+    --line: rgb(255 255 255 / 0.14);
+    --quiet: #a6a6a0;
+    --lit: #ffc53d;
+    border-radius: 1.0625rem;
+    background: var(--ps-screen);
+    box-shadow: var(--ps-screen-shadow);
+    color: #efefec;
+    overflow: hidden;
+  }
+
+  .screen :focus-visible {
+    outline-color: var(--lit);
+  }
+
+  .screen p {
+    margin: 0;
+  }
+
+  .picks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 0.875rem;
+    padding: 1rem 1.375rem;
+    color: var(--quiet);
+  }
+
+  .group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 0.5625rem;
+    background: rgb(255 255 255 / 0.04);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .group button {
+    padding: 0.4375rem 0.75rem;
+    border-radius: 0.4375rem;
+    font-size: 0.875rem;
+    font-weight: 550;
+  }
+
+  .group button:hover {
+    color: #efefec;
+  }
+
+  .group button[aria-pressed="true"] {
+    background: #efefec;
+    color: #121211;
+  }
+
+  .scroll {
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    min-width: 50rem;
+    padding: 0.5rem 1.375rem 1.25rem;
+    border-spacing: 1rem 0;
+    border-collapse: separate;
+    table-layout: fixed;
+  }
+
+  thead :is(th, td) {
+    padding: 0.375rem 0 0.75rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--quiet);
+    font-size: 0.875rem;
+    font-weight: 600;
+    text-align: start;
+  }
+
+  thead td {
+    width: 10.5rem;
+    border-color: transparent;
+  }
+
+  thead th b {
+    float: right;
+    color: var(--lit);
+  }
+
+  thead .answers {
+    border-bottom: 2px solid var(--lit);
+    color: #efefec;
+  }
+
+  tbody th {
+    font-size: 1.125rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-align: start;
+    vertical-align: middle;
+  }
+
+  tbody th span {
+    display: block;
+    margin-top: 0.125rem;
+    color: var(--quiet);
+    font-size: 0.9375rem;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  tbody td {
+    padding-top: 1.125rem;
+  }
+
+  .cart {
+    display: flex;
+    flex-direction: column;
+    height: 10rem;
+    padding: 1rem;
+    border-radius: 0.75rem;
+    background: #1c1c1a;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .cart p {
+    color: var(--quiet);
+    font-size: 0.875rem;
+  }
+
+  .cart strong {
+    font-size: 1.5rem;
+    letter-spacing: -0.035em;
+    line-height: 1.3;
+  }
+
+  .cart em {
+    margin-top: auto;
+    padding: 0.4375rem;
+    border-radius: 0.375rem;
+    background: #efefec;
+    color: #121211;
+    font-size: 0.875rem;
+    font-style: normal;
+    font-weight: 650;
+    text-align: center;
+  }
+
+  .wrong.cart {
+    box-shadow: inset 0 0 0 2px #ff8a7b;
+  }
+
+  .wrong.cart em {
+    background: #333330;
+    color: var(--quiet);
+  }
+
+  .cart i {
+    height: 1.25rem;
+    margin-top: 0.5rem;
+    border-radius: 0.3125rem;
+    background: #33332f;
+  }
+
+  .cart i:first-of-type {
+    width: 60%;
+  }
+
+  .cart i:nth-of-type(2) {
+    width: 80%;
+    height: 0.75rem;
+  }
+
+  .cart i:last-of-type {
+    height: 2.0625rem;
+    margin-top: auto;
+  }
+
+  small {
+    display: block;
+    padding-block: 0.5rem 0;
+    color: var(--quiet);
+    font: 0.8125rem / 1.5 var(--blume-font-mono);
+  }
+
+  small.wrong {
+    color: #ff9e91;
+  }
+
+  .note {
+    display: flex;
+    align-items: center;
+    min-height: 3.375rem;
+    padding: 0.875rem 1.375rem;
+    border-top: 1px solid var(--line);
+    color: var(--quiet);
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 47rem) {
+    .panel {
+      margin-inline: -0.375rem;
+      padding: 0.875rem 0.75rem 0.6875rem;
+      border-radius: 1.375rem;
+    }
+
+    .screw {
+      display: none;
+    }
+
+    .screen {
+      border-radius: 0.8125rem;
+    }
+
+    .screen :is(.picks, .note) {
+      padding-inline: 1rem;
+    }
+
+    /* Two rows of small pictures become two columns, one frame below the other. */
+    table {
+      min-width: 0;
+      padding: 0 0.25rem 1rem;
+      border-spacing: 0.5rem 0;
+    }
+
+    table,
+    tbody {
+      display: block;
+    }
+
+    thead {
+      display: none;
+    }
+
+    tbody {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.75rem;
+      padding-inline: 0.75rem;
+    }
+
+    tbody tr {
+      display: grid;
+      align-content: start;
+    }
+
+    tbody td {
+      padding-top: 0.875rem;
+    }
+
+    tbody th {
+      font-size: 1rem;
+    }
+
+    tbody th span {
+      font-size: 0.8125rem;
+    }
+
+    .cart {
+      height: 8.5rem;
+      padding: 0.75rem;
+    }
+
+    .cart strong {
+      font-size: 1.25rem;
+    }
+
+    .engraving span:last-child {
+      display: none;
+    }
+  }
+</style>
+
+<script>
+  document.addEventListener("astro:page-load", () => {
+    const buttons = document.querySelectorAll<HTMLElement>("[data-kind]");
+    const reels = document.querySelectorAll<HTMLElement>("[data-reel]");
+    for (const button of buttons)
+      button.addEventListener("click", () => {
+        for (const other of buttons)
+          other.setAttribute("aria-pressed", String(other === button));
+        for (const reel of reels)
+          reel.hidden = reel.dataset.reel !== button.dataset.kind;
+      });
+  });
+</script>

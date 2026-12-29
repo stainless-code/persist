@@ -1,18 +1,48 @@
 ---
-title: Choosing a codec
-description: Pick a Persist wire format — Set/Map/Date, schema validation, or structured-clone backends.
+title: Choose a format
+description: JSON, seroval for Set, Map and Date, or objects as they are in IndexedDB. Which one you need, and how to write your own.
+sidebar:
+  label: Choose a format
 search:
   tags: ["concept", "codec"]
+  keywords: ["codec", "serialize", "superjson", "devalue", "Set", "Map", "Date"]
+related:
+  - /concepts/choosing-storage
+  - /recipes/standard-schema
 ---
 
-localStorage stays JSON by default. Reach for seroval when Set/Map/Date must round-trip; Standard Schema when invalid prefs must never write; `identityCodec` only with structured-clone backends (IDB) — never string-wire.
+localStorage and most others keep only text, so your state has to become text and back. This is the format, in the API a *codec*. [How Persist fits together](/concepts/three-seams) shows where it sits.
 
-| Codec                 | Set/Map/Date                               | Wire type                  | Schema validation | For backend                 | Subpath                    |
-| --------------------- | ------------------------------------------ | -------------------------- | ----------------- | --------------------------- | -------------------------- |
-| `jsonCodec`           | ❌                                         | string                     | ❌                | string-wire                 | core                       |
-| `serovalCodec`        | ✅                                         | string (JSON-shaped)       | ❌                | string-wire                 | `./codecs/seroval`         |
-| `standardSchemaCodec` | ❌ (JSON wire; only via schema transforms) | string                     | ✅                | string-wire                 | `./codecs/standard-schema` |
-| `identityCodec`       | ✅ (structured clone)                      | `StorageValue<S>` (object) | ❌                | structured-clone only (IDB) | core                       |
-| custom `StorageCodec` | yours                                      | yours                      | yours             | any                         | custom `encode`/`decode`   |
+| Your state has | In | Use |
+| --- | --- | --- |
+| Texts, numbers, lists, plain objects | Any storage | JSON, the default |
+| `Set`, `Map`, `Date`, or parts that point at each other | A storage for text | `createSerovalStorage` |
+| The same | IndexedDB | `createIdbStorage`, which needs no format |
 
-`standardSchemaCodec` is sync [`~standard`](https://standardschema.dev/) over JSON. Prefer `withStandardSchema` / `withStandardSchemaAsync` over any `PersistStorage` when you need non-JSON compose or async validate — [recipe](/recipes/standard-schema). Composition: [The three seams](/concepts/three-seams).
+```ts
+import { createSerovalStorage } from "{{pkg}}/codecs/seroval";
+
+const storage = createSerovalStorage<Prefs>(() => localStorage);
+```
+
+It needs the package [`seroval`](https://github.com/lxsmnsyc/seroval).
+
+To check what comes back from the storage, add a [schema](/recipes/standard-schema).
+
+## A format of your own
+
+Two functions, one for each direction. Here with [superjson](https://github.com/flightcontrolhq/superjson):
+
+```ts
+import superjson from "superjson";
+import { createStorage } from "{{pkg}}";
+
+const storage = createStorage<Prefs>(() => localStorage, {
+  encode: superjson.stringify,
+  decode: superjson.parse,
+});
+```
+
+Both have to answer at once. For something that takes time, such as encryption in the browser, put it [around the storage](/recipes/composition).
+
+Don't use `identityCodec` with localStorage. It passes objects through, and localStorage would keep the text `[object Object]`.

@@ -1,78 +1,138 @@
 ---
-title: What does hydration-aware mean?
-description: Persist tracks whether stored state has finished loading — gate UI on async backends to avoid flash.
+title: Wait for the saved state, so that nothing jumps
+description: After a reload, storage can answer later than the first paint. See when you have to wait, and how in React, Vue, Svelte, Solid, Angular, Preact, Lit and Alpine.
+sidebar:
+  label: Wait for the saved state
 search:
   tags: ["guide", "hydration"]
   boost: 2
-  keywords: ["flash", "gate", "skeleton", "loading state"]
+  keywords: ["flash", "flicker", "skeleton", "loading state", "useHydrated", "hydration mismatch"]
 related:
-  - /guides/getting-started
   - /guides/idb-react
   - /concepts/lifecycle
   - /adapters/framework-adapter
 ---
 
-Between mount and the storage read resolving, the store holds its constructor default — theme `"light"` when storage says `"dark"`. Render persisted UI in that window and you get a flash. Persist answers one question via `HydrationSignal`: _has the stored snapshot landed yet?_ (Not React SSR hydration, not DOM rehydration.)
+Your store starts with its defaults. Until the storage has answered, that is all your UI knows. If the default theme is light and the user saved dark, the page is light for a moment.
 
-Sync backends (`localStorage`, `sessionStorage`) settle before first render when the store is created at module load — `hydrated` is `true` immediately. Async backends (IndexedDB, AsyncStorage, …) make the gate mandatory. SSR: render `hydrated = true` on the server; a `null` signal means no persistence (= hydrated). Prefer `alwaysHydratedSignal()` when you need a stub gate for tests or a store with no storage.
+Persist gives you one signal for this: has the saved state arrived? In its names, this is called *hydrated*. It has nothing to do with the hydration of server-rendered HTML.
+
+## Do I have to wait?
+
+| Storage | Answers | Wait? |
+| --- | --- | --- |
+| localStorage, sessionStorage, MMKV | At once | No, if you create the store when the app loads |
+| IndexedDB, AsyncStorage, Secure Store, files | Later | Yes |
+| Anything encrypted or compressed | Later | Yes |
+
+## Make the signal
+
+`persistStore` returns an object that knows the state of the storage. `toHydrationSignal` turns it into a signal for your framework:
+
+```ts
+import { toHydrationSignal } from "{{pkg}}";
+
+const saved = persistStore(store, { name: "app:prefs", storage });
+export const prefsReady = toHydrationSignal(saved);
+```
+
+## Use it in your framework
+
+<Tabs>
+<Tab title="React">
 
 ```tsx
-// React
 import { useHydrated } from "{{pkg}}/frameworks/react";
-const { hydrated } = useHydrated(prefsHydration);
-if (!hydrated) return <Skeleton />;
+
+const { hydrated } = useHydrated(prefsReady);
+if (!hydrated) return <Placeholder />;
 ```
 
-```ts
-// Preact — { hydrated: boolean }
-import { useHydrated } from "{{pkg}}/frameworks/preact";
-const { hydrated } = useHydrated(prefsHydration);
-```
+</Tab>
+<Tab title="Vue">
 
 ```ts
-// Solid — Accessor<boolean>
-import { useHydrated } from "{{pkg}}/frameworks/solid";
-const hydrated = useHydrated(prefsHydration);
-```
-
-```ts
-// Angular — Signal<boolean>
-import { useHydrated } from "{{pkg}}/frameworks/angular";
-const hydrated = useHydrated(prefsHydration);
-```
-
-```ts
-// Vue — Ref<boolean>
 import { useHydrated } from "{{pkg}}/frameworks/vue";
-const hydrated = useHydrated(prefsHydration);
+
+const hydrated = useHydrated(prefsReady); // Ref<boolean>
+// <Placeholder v-if="!hydrated" />
 ```
 
-```ts
-// Lit — ReactiveController
-import { HydrationController } from "{{pkg}}/frameworks/lit";
-// in LitElement: this.#hydration = new HydrationController(this, prefsHydration);
-// gate: this.#hydration.hydrated
-```
+</Tab>
+<Tab title="Svelte">
 
 ```ts
-// Alpine — reactive bag + plugin
-import persist, { useHydrated } from "{{pkg}}/frameworks/alpine";
-Alpine.plugin(persist);
-const { hydrated } = useHydrated(prefsHydration);
-// template: x-show="hydrated" / $hydrated(prefsHydration).hydrated
-```
-
-```ts
-// Svelte 5 runes
+// Svelte 5
 import { hydratedRune } from "{{pkg}}/frameworks/svelte";
-const hydrated = hydratedRune(prefsHydration);
-// hydrated.current
+const hydrated = hydratedRune(prefsReady); // hydrated.current
+
+// Svelte 3 and 4
+import { hydratedStore } from "{{pkg}}/frameworks/svelte-store";
+const hydrated = hydratedStore(prefsReady); // $hydrated
 ```
+
+</Tab>
+<Tab title="Solid">
 
 ```ts
-// Svelte store (Svelte 4 / store users)
-import { hydratedStore } from "{{pkg}}/frameworks/svelte-store";
-const hydrated = hydratedStore(prefsHydration);
+import { useHydrated } from "{{pkg}}/frameworks/solid";
+
+const hydrated = useHydrated(prefsReady); // hydrated()
 ```
 
-See [IndexedDB + React](/guides/idb-react) for the full async path, and [Writing a framework adapter](/adapters/framework-adapter) to author a new one.
+</Tab>
+<Tab title="Angular">
+
+```ts
+import { useHydrated } from "{{pkg}}/frameworks/angular";
+
+const hydrated = useHydrated(prefsReady); // Signal<boolean>
+```
+
+</Tab>
+<Tab title="Preact">
+
+```ts
+import { useHydrated } from "{{pkg}}/frameworks/preact";
+
+const { hydrated } = useHydrated(prefsReady);
+```
+
+</Tab>
+<Tab title="Lit">
+
+```ts
+import { HydrationController } from "{{pkg}}/frameworks/lit";
+
+// in your LitElement
+#ready = new HydrationController(this, prefsReady);
+// then: this.#ready.hydrated
+```
+
+</Tab>
+<Tab title="Alpine">
+
+```ts
+import persist, { useHydrated } from "{{pkg}}/frameworks/alpine";
+
+Alpine.plugin(persist);
+const { hydrated } = useHydrated(prefsReady);
+// in the template: x-show="$hydrated(prefsReady).hydrated"
+```
+
+</Tab>
+</Tabs>
+
+Another framework needs about twenty lines: [Write an adapter](/adapters/framework-adapter).
+
+## On the server
+
+There is no storage on the server, so `hydrated` is `true` there and the server renders your defaults. In the browser it is `false` until the storage has answered.
+
+If a store has no storage at all, pass `null` as the signal, or `alwaysHydratedSignal()`. Both count as ready.
+
+## What if someone changes the state while it loads?
+
+The saved state wins for the fields it has. A placeholder avoids the question, because nobody can click what isn't there yet. If you need something else, decide it in [`merge`](/recipes/options#decide-how-saved-and-current-state-are-combined).
+
+Don’t hold back writes yourself. Persist writes nothing until the saved state is in. [When Persist loads, saves and stops](/concepts/lifecycle) has every step.

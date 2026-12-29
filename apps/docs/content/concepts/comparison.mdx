@@ -1,39 +1,42 @@
 ---
-title: Comparison
-description: How Persist relates to zustand-persist, redux-persist, pinia-persist, and other store persist middlewares.
+title: "Persist and Zustand persist, redux-persist, the Pinia plugin"
+description: What each one saves, whether your UI can wait for it, and what you get on top. Checked against the code of each package.
+mode: center
+seo:
+  title: Compare with Zustand persist, redux-persist and Pinia
+sidebar:
+  label: Compare
 search:
   tags: ["concept", "comparison"]
+  boost: 2
+  keywords: ["alternatives", "vs", "zustand persist", "redux-persist", "pinia-plugin-persistedstate"]
+related:
+  - /guides/migrating
 ---
 
-## Relationship to store persist middlewares
+**Use Persist** when more than one of these is true: you have different stores, your storage answers later than the first paint, your saved data changes its shape, or people have your app open in several tabs.
 
-zustand-persist, redux-persist, and pinia-persist each wire **one store library** to storage with a flat options bag. `{{pkg}}` binds to a structural `PersistableSource` (`getState`/`setState`/`subscribe`), so the same call persists TanStack Store, zustand, Redux, Pinia, or a hand-rolled atom. Three seams — backend (`StateStorage`), codec (`StorageCodec`), source (`PersistableSource`) — make every backend × codec cell a one-line composition. The hydration lifecycle (`onHydrate` / `onFinishHydration` / `hasHydrated`, via `HydrationSignal` and framework adapters) gates UI flash without coupling to the store's read path; versioned `migrate`, `crossTab` + `onCrossTabRemove`, and `retryWrite` cover schema evolution, multi-tab sync, and quota errors.
+**Use the plugin of your store** when one Zustand or Pinia store goes into localStorage and that is all. It is already there, and you add nothing.
 
-## Comparison with other store persist libraries
+To keep the answers of your server, take the persister of that library, such as the one of TanStack Query.
 
-Every row is a seam or lifecycle concern — not a roadmap item. `{{pkg}}` treats each as composable; incumbents bake most of them into framework-specific middleware.
+## What differs
 
-| Capability                             | `{{pkg}}` | zustand-persist | redux-persist | pinia-persist |
-| -------------------------------------- | :-----------------------: | :-------------: | :-----------: | :-----------: |
-| Store-agnostic (structural source)     |            ✅             |       ❌        |      ❌       |      ❌       |
-| Codec seam (swap serialization)        |            ✅             |       🟡        |      ✅       |      🟡       |
-| Storage seam (swap backend)            |            ✅             |       ✅        |      ✅       |      ✅       |
-| Hydration signal (gate UI flash)       |            ✅             |       🟡        |      🟡       |      🟡       |
-| Cross-tab sync                         |            ✅             |       ❌        |      ❌       |      ❌       |
-| `migrate` (versioned)                  |            ✅             |       ✅        |      ✅       |      ❌       |
-| `retryWrite` (quota shrink-or-give-up) |            ✅             |       ❌        |      ❌       |      ❌       |
-| `throttleMs`                           |            ✅             |       ❌        |      ✅       |      ❌       |
-| `maxAge` / `buster` expiry             |            ✅             |       ❌        |      ❌       |      ❌       |
-| Schema validation (codec)              |            ✅             |       ❌        |      ❌       |      ❌       |
-| Framework hydration adapters           |            ✅             |       ❌        |      ❌       |      ❌       |
+| What | Persist | Zustand `persist` | redux-persist | pinia-plugin-persistedstate |
+| --- | --- | --- | --- | --- |
+| **Stores** | Seven, and your own | Zustand | Redux | Pinia |
+| **Storage that answers later** | Yes | Yes | Yes | No |
+| **Wait for the saved state** | Eight frameworks | You build it from `hasHydrated` and `onFinishHydration` | React, with `PersistGate` | Nothing to wait for |
+| **Bring old data up to date** | Yes | Yes | Yes | You write it yourself |
+| **Save a part** | Yes | Yes | Yes | Yes |
+| **Save less often** | Yes | You write it yourself | Yes | You write it yourself |
+| **Several tabs** | Yes | You write it yourself | You write it yourself | You write it yourself |
+| **Check with a schema** | Yes | In your own storage | In a transform | In your own serializer |
+| **Drop what is too old** | Yes | You write it yourself | You write it yourself | You write it yourself |
+| **When storage is full** | Try again with less | You write it yourself | A function hears about it | You write it yourself |
 
-Legend: ✅ full · 🟡 partial · ❌ none.
+We read the published code and types of `zustand` 5.1.1, `redux-persist` 6.0.0 and `pinia-plugin-persistedstate` 4.7.1 on 29 December 2026. If something here is wrong or out of date, [tell us](https://github.com/stainless-code/persist/issues).
 
-**Differentiator:** store-agnostic `PersistableSource`, a codec seam that includes schema validation, built-in cross-tab sync, and a hydration signal you can mount in any framework adapter — without rewriting when you swap zustand for TanStack Store or localStorage for IndexedDB.
+## Move over
 
-## When to skip Persist
-
-- One store + sync `localStorage` + no migrate / cross-tab / hydrate gate → zustand-persist (or the store's built-in middleware) is fewer moving parts.
-- Query/cache durability → that library's own persist client, not this middleware.
-
-Migrating from an incumbent: [Migrating from …](/guides/migrating).
+The options have the names you know from Zustand. [Move to Persist](/guides/migrating) has the code before and after, and says what happens to data that is already saved.

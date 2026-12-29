@@ -1,69 +1,56 @@
 ---
-title: Standard Schema–validated storage
-description: Schema-gate PersistStorage with any ~standard library — sync/async wraps or JSON factories.
+title: Check saved data with Zod, Valibot or ArkType
+description: Saved state can be broken or edited by hand. A schema checks it before it reaches your store, and before it is written.
+sidebar:
+  label: Check saved data
 search:
   tags: ["recipe", "standard-schema", "codec"]
+  keywords: ["zod", "valibot", "arktype", "yup", "effect schema", "typia", "validate", "standard schema"]
+related:
+  - /recipes/options
+  - /concepts/choosing-codec
 ---
 
-Invalid prefs must not survive a refresh. Pass any sync `~standard` schema — Persist validates on write and on read; `clearCorruptOnFailure` attempts to remove the key.
+What comes out of a storage was written by an older version of your app, or by a user with the developer tools open. With a schema, only what fits reaches your store.
 
 ```ts ts2js
 import { z } from "zod";
-// or: import * as v from "valibot"; // any ~standard schema works
 import { createStandardSchemaStorage } from "{{pkg}}/codecs/standard-schema";
 import { persistStore } from "{{pkg}}/sources/zustand";
 
-const prefs = z.object({
+const Prefs = z.object({
   theme: z.enum(["light", "dark"]),
   density: z.enum(["comfortable", "compact"]).default("comfortable"),
 });
-type Prefs = z.infer<typeof prefs>;
-
-const storage = createStandardSchemaStorage<Prefs>(() => localStorage, prefs, {
-  clearCorruptOnFailure: true,
-})!;
 
 persistStore(usePrefs, {
-  name: "app:prefs:v1",
-  storage,
-  onError: (error, { phase }) => {
-    // phase "write" = schema rejected outbound state
-    report({ error, phase });
-  },
+  name: "app:prefs",
+  storage: createStandardSchemaStorage(() => localStorage, Prefs, {
+    clearCorruptOnFailure: true,
+  }),
+  onError: (error, { phase }) => console.warn(phase, error),
 });
 ```
 
-`createStandardSchemaStorage` is JSON sugar over `withStandardSchema`. Wraps are the primitive — compose after any `PersistStorage` (don't stack wrap + `standardSchemaCodec`; that double-validates):
+- **Loading:** state that doesn't fit is not loaded, and the store keeps its defaults. With `clearCorruptOnFailure`, the broken entry is removed too.
+- **Saving:** state that doesn't fit is not written, and `onError` gets the reason.
+- **Defaults and changes in the schema** apply in both directions.
+
+## With another storage
+
+`withStandardSchema` puts the check around any storage:
 
 ```ts ts2js
 import { createIdbStorage } from "{{pkg}}/backends/idb";
 import { withStandardSchema } from "{{pkg}}/codecs/standard-schema";
 
-const storage = withStandardSchema(createIdbStorage<Prefs>()!, prefs, {
-  clearCorruptOnFailure: true,
-});
+const storage = withStandardSchema(createIdbStorage<Prefs>()!, Prefs);
 ```
 
-### Async lane (Yup / Promise-returning validate)
+Use one of the two, not both, or everything is checked twice.
 
-`~standard.validate` may return a `Promise` (Yup, async refine). Codecs stay sync — use the async wrap / factory:
+## Which libraries work
 
-```ts ts2js
-import { createStandardSchemaStorageAsync } from "{{pkg}}/codecs/standard-schema";
+Every library with a [Standard Schema](https://standardschema.dev/), among them Zod from 3.24, Valibot and ArkType. For Effect Schema, wrap yours with `Schema.standardSchemaV1`.
 
-const storage = createStandardSchemaStorageAsync(() => localStorage, yupSchema)!;
-// or: withStandardSchemaAsync(anyPersistStorage, yupSchema)
-```
-
-Async hydrate even over localStorage — gate UI like IDB (`useHydrated`). Prefer the sync wrap when validate is sync.
-
-Sync-lane implementers (fact-checked):
-
-- [ArkType](https://github.com/arktypeio/arktype), [Valibot](https://github.com/fabian-hiller/valibot), [Zod](https://github.com/colinhacks/zod) (v3.24+), [Raptor Validator](https://raptorjs.com/docs/validation) (v0.9.0+) — on the [official list](https://standardschema.dev/)
-- [Typia](https://typia.io/docs/validators/validate/) — `createValidate` / `createValidateEquals` (v9.2+)
-- [Effect Schema](https://effect.website/docs/schema/standard-schema/) — wrap with `Schema.standardSchemaV1`
-- [TypeMap](https://github.com/sinclairzx81/typemap) — `Compile(...)` for TypeBox (and others); TypeBox schematics alone do **not** implement `~standard`
-
-[Yup](https://github.com/jquense/yup) implements `~standard` as always-async — use the async lane (or wrap `validateSync` for sync hydrate).
-
-Encode writes the schema `value` (defaults/transforms). Date/Map/Set without a schema → [`./codecs/seroval`](/concepts/choosing-codec).
+Yup answers with a promise. Use `createStandardSchemaStorageAsync` or `withStandardSchemaAsync` for it. [Your UI then has to wait](/guides/hydration), with localStorage too.

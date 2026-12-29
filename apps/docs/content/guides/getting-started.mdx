@@ -1,63 +1,79 @@
 ---
-title: Getting started
-description: Install Persist and wire hydration-aware persistence into any reactive store.
+title: Save a store and wait for it after a reload
+description: Install Persist, connect your store to a storage, and show a placeholder until the saved state is back.
+sidebar:
+  label: Quickstart
 search:
   tags: ["guide", "install"]
   boost: 3
-  keywords: ["setup", "quickstart", "installation"]
+  keywords: ["setup", "quickstart", "installation", "getting started"]
 related:
   - /guides/hydration
-  - /guides/idb-react
-  - /concepts/three-seams
-  - /concepts/entry-points
+  - /recipes/wrapping-stores
+  - /concepts/choosing-storage
 ---
 
-You already have a store. You need durable state without a first-paint flash — and without rewriting when the storage backend or store library changes.
+This page takes a Zustand store in React and saves it in IndexedDB. With another store, storage or framework, only the lines that name them change.
 
 ## Install
 
 ```package-install
-npm i {{pkg}}
+npm i {{pkg}} idb-keyval
 ```
 
-Core is zero-dep. Each subpath is an optional peer — install only what you import. Full table: [Entry points](/concepts/entry-points).
+`idb-keyval` is the small library behind the IndexedDB storage. Persist itself has no dependencies. What each import needs is in [All imports](/concepts/entry-points).
 
-Peers for the quick-start imports below:
+## Connect your store
 
-```package-install
-npm i seroval idb-keyval @tanstack/store react
-```
-
-## Quick start
-
-```ts
-import { Store } from "@tanstack/store";
-import { createSerovalStorage } from "{{pkg}}/codecs/seroval";
-import { persistStore } from "{{pkg}}/sources/tanstack-store";
+```ts ts2js
+// cart.ts
+import { create } from "zustand";
 import { toHydrationSignal } from "{{pkg}}";
-import { useHydrated } from "{{pkg}}/frameworks/react";
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+import { persistStore } from "{{pkg}}/sources/zustand";
 
-const store = new Store({ theme: "light" });
-const persist = persistStore(store, {
-  name: "app:prefs:v1",
-  storage: createSerovalStorage(() => localStorage),
+type Cart = { items: string[] };
+
+export const useCart = create<Cart>(() => ({ items: [] }));
+
+const saved = persistStore(useCart, {
+  name: "shop:cart",
+  storage: createIdbStorage<Cart>(),
 });
-export const prefsHydration = toHydrationSignal(persist);
-
-// in a component:
-const { hydrated } = useHydrated(prefsHydration);
+export const cartReady = toHydrationSignal(saved);
 ```
 
-## Compatibility
+From now on, every change is saved under the name `shop:cart`. The store itself is the same as before.
 
-| Runtime | Supported range         |
-| ------- | ----------------------- |
-| Node    | ^20.19.0 \|\| >=22.12.0 |
-| Bun     | >=1.0.0                 |
+## Wait for the saved state
 
-## Next
+After a reload, IndexedDB answers a moment after the first paint. `useHydrated` tells you when:
 
-- [What does hydration-aware mean?](/guides/hydration)
-- [IndexedDB + React, end to end](/guides/idb-react)
-- [Choosing a storage](/concepts/choosing-storage) · [Choosing a codec](/concepts/choosing-codec)
-- [API reference](/reference/api)
+```tsx
+// CartPanel.tsx
+import { useHydrated } from "{{pkg}}/frameworks/react";
+import { cartReady, useCart } from "./cart";
+
+export function CartPanel() {
+  const { hydrated } = useHydrated(cartReady);
+  const items = useCart((cart) => cart.items);
+  if (!hydrated) return <p>Loading your cart…</p>;
+  return <p>{items.length} items</p>;
+}
+```
+
+Without this check, the page shows an empty cart first and then jumps to the saved one. Vue, Svelte, Solid and the others are in [Wait for the saved state](/guides/hydration).
+
+## Check that it works
+
+Add something to the cart and reload the page. In the developer tools of Chrome, the saved value is under **Application**, **IndexedDB**, `keyval-store`.
+
+## What it runs on
+
+| Runs with | Version |
+| --- | --- |
+| Node | 20.19 or newer, or 22.12 or newer |
+| Bun | 1.0 or newer |
+| React | 18 or 19 |
+
+The versions of the other stores and frameworks are in [All imports](/concepts/entry-points). If something doesn’t work, look at [Questions and problems](/guides/faq). Persist is before version 1.0, so a minor release can change an option. The [changelog](/changelog) says so when it does.

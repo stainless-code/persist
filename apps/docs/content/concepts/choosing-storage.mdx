@@ -1,24 +1,57 @@
 ---
-title: Choosing a storage
-description: Pick a Persist backend by sync-vs-async, cross-tab needs, and structured-clone support.
+title: Choose a storage
+description: localStorage, IndexedDB, React Native storage or files. What each one holds, whether it answers at once, and what you import.
+sidebar:
+  label: Choose a storage
 search:
   tags: ["concept", "storage", "backend"]
+  boost: 2
+  keywords: ["localStorage vs IndexedDB", "sessionStorage", "backend", "quota", "size limit"]
+related:
+  - /concepts/choosing-codec
+  - /guides/hydration
+  - /recipes/composition
 ---
 
-Pick by sync-vs-async (does it gate UI?), cross-tab needs, and whether you want structured-clone (Set/Map/Date natively).
+**In a browser,** start with localStorage. It answers before the first paint, so your UI has nothing to wait for. Take IndexedDB when you save more than a few megabytes, or `Set`, `Map` and `Date`.
 
-| Backend              | Sync? | Cross-tab | Structured-clone | Size               | Gate UI? | Subpath                                           |
-| -------------------- | ----- | --------- | ---------------- | ------------------ | -------- | ------------------------------------------------- |
-| IndexedDB            | ❌    | ❌        | ✅               | large              | ✅       | `./backends/idb`                                  |
-| AsyncStorage (RN)    | ❌    | ❌        | ❌               | large              | ✅       | `./backends/async-storage`                        |
-| MMKV (RN)            | ✅    | ❌        | ❌               | large              | ❌       | `./backends/mmkv`                                 |
-| Secure Store (Expo)  | ❌    | ❌        | ❌               | ~2KB/key           | ✅       | `./backends/secure-store`                         |
-| Node fs              | ❌    | ❌        | ❌               | disk               | ✅       | `./backends/node-fs`                              |
-| Encrypted (wrapper)  | ❌    | ❌        | ❌               | inherits           | ✅       | `./backends/encrypted`                            |
-| Compressed (wrapper) | ❌    | ❌        | ❌               | inherits (smaller) | ✅       | `./backends/compressed`                           |
-| localStorage         | ✅    | ✅        | ❌               | ~5MB               | ❌       | core `createJSONStorage`                          |
-| sessionStorage       | ✅    | ❌        | ❌               | ~5MB               | ❌       | core `createJSONStorage` / `createSessionStorage` |
+**In React Native,** MMKV answers at once and AsyncStorage doesn't. Secure Store is for small secrets, such as a token.
 
-IDB has no storage events — pair `./transport/crosstab` for cross-tab sync. Encrypted/compressed wrappers over `localStorage` also don't receive native `storage` events: `PersistStorage.raw` is the wrapper identity `crossTab` compares, not the inner `localStorage` — use `./transport/crosstab` (BroadcastChannel) for cross-tab there too.
+| Storage | Answers | Holds | Other tabs | You call |
+| --- | --- | --- | --- | --- |
+| localStorage | At once | About 5 MB for a site | [Yes](/recipes/crosstab) | `createJSONStorage(() => localStorage)` |
+| sessionStorage | At once | About 5 MB, for one tab | No | `createSessionStorage()` |
+| IndexedDB | Later | Much more, depends on the disk | [With a few lines](/recipes/crosstab#indexeddb) | `createIdbStorage()` |
+| [MMKV](/recipes/react-native#mmkv) | At once | Depends on the device | – | `createMmkvStorage({ id })` |
+| [AsyncStorage](/recipes/react-native#asyncstorage) | Later | Depends on the device | – | `createAsyncStorage()` |
+| [Secure Store](/recipes/react-native#secure-store) | Later | About 2 KB for each name | – | `createSecureStoreStorage()` |
+| [Files in Node](/recipes/node-fs) | Later | Your disk | – | `nodeFsStateStorage({ dir })` |
 
-React Native backends: [Recipes → React Native](/recipes/react-native). See also [Choosing a codec](/concepts/choosing-codec) and [Recipes](/recipes).
+Where each one comes from is in [All imports](/concepts/entry-points). When a storage answers later, [your UI has to wait](/guides/hydration).
+
+You can put [encryption or compression](/recipes/composition) around each one that keeps text.
+
+## Change the storage later
+
+You change the line that names it. The old data stays in the old storage, so read it once and put it into the store if your users should keep it.
+
+## A storage of your own
+
+Three functions are enough. They can answer at once or return a promise:
+
+```ts
+import { createJSONStorage } from "{{pkg}}";
+import type { StateStorage } from "{{pkg}}";
+
+const server: StateStorage = {
+  getItem: (name) => fetch(`/state/${name}`).then((r) => (r.ok ? r.text() : null)),
+  setItem: async (name, text) => {
+    await fetch(`/state/${name}`, { method: "PUT", body: text });
+  },
+  removeItem: async (name) => {
+    await fetch(`/state/${name}`, { method: "DELETE" });
+  },
+};
+
+const storage = createJSONStorage<Prefs>(() => server);
+```

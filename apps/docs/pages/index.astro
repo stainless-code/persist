@@ -1,55 +1,591 @@
 ---
-import PageLayout from "../components/blume/PageLayout.astro";
 import data from "blume:data";
-import Batteries from "./_home/Batteries.astro";
-import FinalCta from "./_home/FinalCta.astro";
-import Hero from "./_home/Hero.astro";
-import Seams from "./_home/Seams.astro";
-import UseCases from "./_home/UseCases.astro";
-import Footer from "../components/blume/Footer.astro";
+import { contentHref } from "blume/components/content/base-href.ts";
+import { withBase } from "blume/components/islands/base-path.ts";
+
+import PageLayout from "../components/blume/PageLayout.astro";
+import {
+  asks,
+  facts,
+  problem,
+  promises,
+  steps,
+  works,
+} from "./_home/content.ts";
+import Copy from "./_home/Copy.astro";
+import Drum from "./_home/Drum.astro";
+import Frames from "./_home/Frames.astro";
+import Picker from "./_home/Picker.astro";
 
 const { config } = data;
-const pageTitle = `${config.title} — any store, any storage, one middleware`;
-
-const copyScript = `(()=>{if(document.documentElement.dataset.persistCopyBound==="true")return;document.documentElement.dataset.persistCopyBound="true";const CHECK='<svg class="size-4" fill="none" height="16" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="16"><path d="M20 6 9 17l-5-5"/></svg>';document.addEventListener("click",async(e)=>{const t=e.target instanceof Element?e.target:null;const b=t?.closest("[data-blume-copy-install]");if(!(b instanceof HTMLElement))return;try{await navigator.clipboard.writeText(b.dataset.command);}catch{return;}const o=b.innerHTML;b.innerHTML=CHECK;setTimeout(()=>{b.innerHTML=o;},1500);});})();`;
+// The server sends /persist to /persist/. Every other address has no slash at the end.
+const homeUrl = `${config.site}${import.meta.env.BASE_URL.replace(/\/?$/, "/")}`;
+const headline = ["Will my state", "survive a reload?"];
+/** For search results: what kind of tool it is. A shared link asks the question. */
+const title = "Persist: save any store to localStorage, IndexedDB and more";
+const install = "npm i @stainless-code/persist";
+const docs = contentHref("/guides/getting-started");
+const to = (href: string) => (href.startsWith("/") ? contentHref(href) : href);
 ---
 
 <PageLayout
   analytics={config.analytics}
-  banner={config.banner}
-  favicon={config.favicon}
   appleIcon={config.appleIcon}
+  banner={config.banner}
+  canonical={homeUrl}
+  favicon={config.favicon}
   fontCssVars={data.fontCssVars}
   logo={config.logo}
   navigation={data.navigation}
-  ogEnabled={config.og.enabled}
-  page={{ description: config.description, route: "/", title: pageTitle }}
+  ogImage="/home.png"
+  ogImageAlt={`${headline.join(" ")} Above it, a steel drum with lit holes: the bytes of the saved state.`}
+  ogImageSize={{ width: 1200, height: 630 }}
+  ogTitle={`Persist: ${headline.join(" ").replace(/^W/, "w")}`}
+  page={{ description: config.description, route: "/", title }}
   searchEnabled={config.search.enabled}
   site={{ description: config.description, title: config.title }}
   siteUrl={config.site}
   themeMode={config.theme.mode}
   x={config.x}
 >
-  <div
-    class="grid gap-16 py-20 sm:py-24 lg:gap-24 xl:gap-32"
-  >
-    <Hero />
-    <UseCases />
-    <Seams />
-    <Batteries />
-    <FinalCta />
+  <Drum>
+    <h1 class="headline">{headline[0]} <span>{headline[1]}</span></h1>
+    <p class="lead">
+      Persist saves any store to any storage, and tells your UI when the saved
+      state is back. So nobody sees an empty cart first.
+    </p>
+    <div class="go">
+      <Copy text={install} />
+      <a class="ps-key" href={docs}>Read the docs</a>
+    </div>
+  </Drum>
+
+  <section class="address">
+    <h2>The same reload, twice</h2>
+    <Frames />
+  </section>
+  <span aria-hidden="true" class="wordmark">Persist</span>
+
+  <div class="sheet">
+    <ul class="plates first">
+      {
+        promises.map(({ title: promise, text }) => (
+          <li class="ps-plate">
+            <h3>{promise}</h3>
+            <p>{text}</p>
+          </li>
+        ))
+      }
+    </ul>
+
+    <section>
+      <h2>The problem</h2>
+      <div class="two">
+        <div class="ps-plate">
+          <h3>With saving alone</h3>
+          <p>{problem.before}</p>
+        </div>
+        <div class="ps-plate ink">
+          <h3>With Persist</h3>
+          <p>{problem.after}</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Change one side, keep the other</h2>
+      <Picker />
+    </section>
+
+    <section>
+      <h2>What else you can ask</h2>
+      <ul class="asks ps-plate">
+        {
+          asks.map(({ question, code, text, href }) => (
+            <li>
+              <h3>{question}</h3>
+              <p>
+                <a href={contentHref(href)}>
+                  <code>{code}</code>
+                </a>{" "}
+                {text}
+              </p>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section>
+      <h2>How it works</h2>
+      <ol class="plates steps">
+        {
+          steps.map(({ title: step, text, code }) => (
+            <li class="ps-plate">
+              <h3>{step}</h3>
+              <p>{text}</p>
+              <code>{code}</code>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <section>
+      <h2>Works with</h2>
+      <dl class="ps-plate">
+        {
+          [...works, ...facts].map(({ title: fact, text, href, link }) => (
+            <div>
+              <dt>{fact}</dt>
+              <dd>
+                {text} <a href={to(href)}>{link}</a>
+              </dd>
+            </div>
+          ))
+        }
+        <div class="beside">
+          <dt>Coming from another library?</dt>
+          <dd>
+            The options have the names you know from Zustand, and there is a table
+            for redux-persist and the Pinia plugin.{" "}
+            <a href={contentHref("/guides/migrating")}>Move to Persist</a> or{" "}
+            <a href={contentHref("/concepts/comparison")}>compare them first</a>.
+          </dd>
+        </div>
+      </dl>
+    </section>
   </div>
-  <script is:inline set:html={copyScript} />
-  <Footer
-    navigation={data.navigation}
-    site={{ description: config.description, title: config.title }}
-    slot="footer"
-    ui={data.ui}
-  />
+
+  <section class="end">
+    <div>
+      <div>
+        <h2>{headline[0]} <span>{headline[1]}</span></h2>
+        <div class="go">
+          <Copy text={install} />
+          <a class="ps-key" href={docs}>Read the docs</a>
+        </div>
+      </div>
+      <a class="steel" href={contentHref("/brand")}>
+        <img
+          alt="The Persist logo in black steel. Go to the brand page"
+          height="400"
+          loading="lazy"
+          src={withBase("/brand/steel/black.webp")}
+          width="400"
+        />
+      </a>
+    </div>
+  </section>
+  <p class="sr-only" data-copy-status role="status"></p>
 </PageLayout>
 
 <style>
-  :global(header[data-blume-header]) {
-    padding-inline: max(1.5rem, calc((100vw - 72.5rem) / 2));
+  .headline {
+    max-width: 11.5ch;
+    margin: 0;
+    font-size: clamp(min(2.875rem, 13.5vw), min(5vw, 8.8svh), 5.75rem);
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    line-height: 0.9;
+    text-wrap: balance;
+  }
+
+  .headline span,
+  .end h2 span {
+    display: block;
+    color: var(--ps-ghost);
+  }
+
+  .lead {
+    max-width: 33rem;
+    margin: 1.125rem 0 1.25rem;
+    color: var(--ps-label-strong);
+    font-size: 1.125rem;
+    line-height: 1.42;
+    text-wrap: pretty;
+  }
+
+  .go {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .go a {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.8125rem 1.125rem;
+    font-weight: 650;
+  }
+
+  h2 {
+    display: flex;
+    align-items: center;
+    gap: 1.125rem;
+    margin: 0 0 1.875rem;
+    font-size: clamp(1.875rem, 3.6vw, 2.625rem);
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+  }
+
+  .address h2::after,
+  .sheet h2::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--ps-rule);
+  }
+
+  .address {
+    width: min(100% - 2 * var(--gutter), 85rem);
+    margin-inline: auto;
+    padding-top: 4rem;
+    scroll-margin-top: 4rem;
+  }
+
+  .wordmark {
+    display: block;
+    height: 0.9em;
+    margin-top: -0.17em;
+    overflow: hidden;
+    color: var(--ps-wordmark);
+    font-size: 22vw;
+    font-weight: 900;
+    letter-spacing: -0.065em;
+    line-height: 0.74;
+    text-align: center;
+    white-space: nowrap;
+    user-select: none;
+  }
+
+  .sheet {
+    width: min(100% - 2 * var(--gutter), 72.5rem);
+    margin-inline: auto;
+    padding-block: 3.5rem 6.25rem;
+  }
+
+  .sheet section {
+    padding-top: 5.75rem;
+  }
+
+  .sheet :is(ul, ol) {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .sheet p {
+    margin: 0;
+    color: var(--ps-label-strong);
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1.2;
+  }
+
+  .plates,
+  .two {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .ps-plate {
+    padding: 1.5rem 1.625rem;
+  }
+
+  .plates li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .first h3 {
+    font-size: 1.25rem;
+    letter-spacing: -0.03em;
+  }
+
+  .two {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .two > div {
+    padding: 2rem;
+  }
+
+  .two h3 {
+    margin-bottom: 1rem;
+    color: var(--ps-label);
+    font-size: 1rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+
+  .two p {
+    color: var(--ps-ink);
+    font-size: 1.375rem;
+    letter-spacing: -0.02em;
+    line-height: 1.38;
+  }
+
+  /* The one that stands out, in both themes: black on light paper, light on dark. */
+  .ink {
+    background: var(--ps-ink);
+    box-shadow: none;
+  }
+
+  .ink h3 {
+    color: #ffc53d;
+  }
+
+  :global(:root[data-theme="dark"]) .ink h3 {
+    color: #7d5400;
+  }
+
+  .ink p {
+    color: var(--ps-paper);
+  }
+
+  .asks li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    align-items: baseline;
+    gap: 0.375rem 2.5rem;
+    padding-block: 1.25rem;
+  }
+
+  .asks li + li {
+    border-top: 1px solid var(--ps-rule);
+  }
+
+  .asks h3 {
+    font-size: 1.375rem;
+    letter-spacing: -0.03em;
+  }
+
+  .asks code {
+    color: var(--ps-ink);
+    font: 700 0.9em var(--blume-font-mono);
+  }
+
+  .steps code {
+    margin-top: auto;
+    padding-top: 0.9375rem;
+    border-top: 1px solid var(--ps-rule);
+    font: 600 0.8125rem / 1.5 var(--blume-font-mono);
+    overflow-wrap: anywhere;
+  }
+
+  .steps p {
+    margin-bottom: 0.75rem;
+  }
+
+  /* One command in each row, all in one column and on one line. */
+  .sheet :is(.places, .asks, dl) {
+    padding: 0.375rem 1.625rem;
+  }
+
+  .places li {
+    display: grid;
+    grid-template-columns: 8.5rem minmax(0, 1fr) 35rem;
+    align-items: center;
+    gap: 0.5rem 1.5rem;
+    min-height: 5.75rem;
+    padding-block: 1.125rem;
+  }
+
+  .places li + li {
+    border-top: 1px solid var(--ps-rule);
+  }
+
+  .places h3 {
+    font-size: 1.25rem;
+    letter-spacing: -0.03em;
+  }
+
+  .sheet a {
+    text-decoration: underline;
+    text-decoration-color: var(--ps-ghost);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.25em;
+  }
+
+  .sheet a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 3rem;
+    margin: 0;
+  }
+
+  dl div {
+    padding-block: 1.375rem;
+  }
+
+  /* One line across for each row of two, and none above the first. */
+  dl div:nth-child(n + 3) {
+    border-top: 1px solid var(--ps-rule);
+  }
+
+  @media (min-width: 47.01rem) {
+    dl div:nth-child(2n + 1):not(.beside) {
+      margin-inline-end: -3rem;
+      padding-inline-end: 3rem;
+    }
+  }
+
+  .beside {
+    grid-column: 1 / -1;
+  }
+
+  .beside dd {
+    max-width: 46rem;
+  }
+
+  dt {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+  }
+
+  dd {
+    margin: 0.25rem 0 0;
+    color: var(--ps-label-strong);
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  dd a {
+    color: var(--ps-ink);
+  }
+
+  .end {
+    border-top: 1px solid var(--ps-rule);
+    background: #111111;
+    color: #ededea;
+  }
+
+  .end > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 20.625rem;
+    align-items: center;
+    gap: 2.5rem;
+    width: min(100% - 2 * var(--gutter), 72.5rem);
+    margin-inline: auto;
+    padding-block: 4.5rem;
+  }
+
+  .end h2 {
+    display: block;
+    margin-bottom: 1.625rem;
+    font-size: clamp(2.125rem, 5vw, 4rem);
+    text-wrap: balance;
+  }
+
+  .end h2 span {
+    text-wrap: balance;
+    color: #858580;
+  }
+
+  .end img {
+    width: 100%;
+    height: auto;
+    filter: drop-shadow(0 22px 26px #000000);
+  }
+
+  @media (max-width: 68rem) {
+    .places li {
+      grid-template-columns: 9.5rem minmax(0, 1fr);
+    }
+
+    .places .command {
+      grid-column: 1 / -1;
+      margin-top: 0.375rem;
+    }
+  }
+
+  @media (max-width: 60rem) {
+    .plates {
+      grid-template-columns: 1fr;
+    }
+
+    .end > div {
+      grid-template-columns: minmax(0, 1fr) 12.5rem;
+    }
+  }
+
+  @media (max-width: 47rem) {
+    .two,
+    dl,
+    .asks li,
+    .places li {
+      grid-template-columns: 1fr;
+    }
+
+    dl div + div {
+      border-top: 1px solid var(--ps-rule);
+    }
+
+    .sheet :is(.places, .asks, dl) {
+      padding-inline: 1.125rem;
+    }
+
+    .two p {
+      font-size: 1.1875rem;
+    }
+
+    .address {
+      padding-top: 3.75rem;
+    }
+
+    .sheet {
+      padding-block: 2.5rem 4rem;
+    }
+
+    .sheet section {
+      padding-top: 4.375rem;
+    }
+
+    .end > div {
+      grid-template-columns: 1fr;
+      padding-block: 3rem;
+    }
+
+    .steel {
+      order: -1;
+      width: 11rem;
+      margin-inline-start: -0.625rem;
+    }
   }
 </style>
+
+<script>
+  document.addEventListener("astro:page-load", () => {
+    const status = document.querySelector("[data-copy-status]");
+    for (const button of document.querySelectorAll<HTMLElement>("[data-copy]")) {
+      const state = button.querySelector("[data-copy-state]")!;
+      const say = (text: string): void => {
+        state.textContent = text;
+        if (status) status.textContent = text;
+        setTimeout(() => (state.textContent = "Copy"), 1500);
+      };
+      button.addEventListener("click", () => {
+        navigator.clipboard.writeText(button.dataset.copy!).then(
+          () => say("Copied"),
+          () => say("Couldn’t copy"),
+        );
+      });
+    }
+  });
+</script>

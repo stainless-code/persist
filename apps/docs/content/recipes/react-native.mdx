@@ -1,61 +1,71 @@
 ---
-title: React Native backends
-description: Wire AsyncStorage, MMKV, or Expo Secure Store — and know which ones need a hydration gate.
+title: Save state in React Native
+description: MMKV, AsyncStorage or Expo Secure Store. Which one to take, and which one makes your UI wait.
+sidebar:
+  label: React Native
 search:
   tags: ["recipe", "react-native", "async-storage", "mmkv", "secure-store"]
+  keywords: ["expo", "mobile", "AsyncStorage", "MMKV"]
+related:
+  - /guides/hydration
+  - /concepts/choosing-storage
 ---
 
-Pick by sync-vs-async (does it gate UI?) and threat model. All three are string-wire — pair a codec if you need Date/Map/Set or schema validation.
+| Storage | Answers | Good for | Install |
+| --- | --- | --- | --- |
+| MMKV | At once | Most state | `react-native-mmkv` |
+| AsyncStorage | Later | Most state | `@react-native-async-storage/async-storage` |
+| Secure Store | Later | A token or another small secret | `expo-secure-store` |
 
-| Backend      | Sync? | Gate UI? | Peer                                        | Subpath                    |
-| ------------ | ----- | -------- | ------------------------------------------- | -------------------------- |
-| AsyncStorage | ❌    | ✅       | `@react-native-async-storage/async-storage` | `./backends/async-storage` |
-| MMKV         | ✅    | ❌       | `react-native-mmkv`                         | `./backends/mmkv`          |
-| Secure Store | ❌    | ✅       | `expo-secure-store`                         | `./backends/secure-store`  |
-
-## AsyncStorage
-
-```ts ts2js
-import { createAsyncStorage } from "{{pkg}}/backends/async-storage";
-import { persistStore } from "{{pkg}}/sources/zustand";
-import { toHydrationSignal } from "{{pkg}}";
-import { useHydrated } from "{{pkg}}/frameworks/react";
-
-const storage = createAsyncStorage<Prefs>()!;
-const persist = persistStore(usePrefs, { name: "app:prefs:v1", storage });
-export const prefsHydration = toHydrationSignal(persist);
-
-// in UI — mandatory gate (async backend)
-const { hydrated } = useHydrated(prefsHydration);
-```
+All three keep text. For `Set`, `Map` and `Date`, see [Choose a format](/concepts/choosing-codec).
 
 ## MMKV
+
+There is nothing to wait for:
 
 ```ts ts2js
 import { createMmkvStorage } from "{{pkg}}/backends/mmkv";
 import { persistStore } from "{{pkg}}/sources/zustand";
 
-// Sync reads — hydrated is true immediately when the store is created at module load
-const storage = createMmkvStorage<Prefs>({ id: "app-prefs" })!;
-persistStore(usePrefs, { name: "app:prefs:v1", storage });
+persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createMmkvStorage<Prefs>({ id: "app" }),
+});
 ```
 
-## Expo Secure Store
+## AsyncStorage
+
+```ts ts2js
+import { toHydrationSignal } from "{{pkg}}";
+import { createAsyncStorage } from "{{pkg}}/backends/async-storage";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+const saved = persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createAsyncStorage<Prefs>(),
+});
+export const prefsReady = toHydrationSignal(saved);
+```
+
+In the screen, [wait for it](/guides/hydration):
+
+```tsx
+const { hydrated } = useHydrated(prefsReady);
+if (!hydrated) return <Placeholder />;
+```
+
+## Secure Store
+
+The system encrypts it and keeps about 2 KB for each name. Save only the secret:
 
 ```ts ts2js
 import { createSecureStoreStorage } from "{{pkg}}/backends/secure-store";
-import { persistStore } from "{{pkg}}/sources/zustand";
-import { toHydrationSignal } from "{{pkg}}";
 
-// ~2KB/key — keep slices small; async → gate UI
-type AuthToken = { token: string };
-const storage = createSecureStoreStorage<AuthToken>()!;
-const persist = persistStore(useAuth, {
-  name: "auth:token:v1",
-  storage,
-  partialize: (s) => ({ token: s.token }),
+persistStore(useAuth, {
+  name: "auth:token",
+  storage: createSecureStoreStorage<{ token: string }>(),
+  partialize: (state) => ({ token: state.token }),
 });
-export const secretHydration = toHydrationSignal(persist);
 ```
 
-See [Choosing a storage](/concepts/choosing-storage) for the full backend matrix and [Hydration](/guides/hydration) for the gate.
+It answers later, so wait for it as with AsyncStorage.

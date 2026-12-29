@@ -1,0 +1,169 @@
+---
+/**
+ * A steel drum that holds what this page saved with Persist: one byte in each column,
+ * and its character below it. Without scripts or WebGL the text and the field stay away
+ * and the headline stands alone.
+ */
+import { answerPath, bodyPath } from "../../components/brand/drawings.ts";
+import { FIRST, LONGEST_NOTE } from "./memory.ts";
+---
+
+<section
+  aria-label="Try it on this page"
+  class="drum"
+  data-answer={answerPath("persist")}
+  data-body={bodyPath("persist")}
+  data-drum
+>
+  <canvas
+    aria-label="A steel drum. Each column of eight holes is one byte of the state this page saved. A hole that is open and lit is a 1."
+    role="img"></canvas>
+  <div class="row">
+    <div class="words"><slot /></div>
+    <div class="desk">
+      <label>
+        You save
+        <input
+          autocomplete="off"
+          data-note
+          maxlength={LONGEST_NOTE}
+          name="note"
+          spellcheck="false"
+          value={FIRST.note}
+        />
+      </label>
+      <p class="where" data-where>An example. Type your own.</p>
+      <div class="sum">
+        <b data-reloads>0</b>
+        <p data-reloads-text>reloads survived. Try one.</p>
+      </div>
+      <div class="keys">
+        <button class="ps-key" data-reload type="button">Reload this page</button>
+        <button class="ps-key" data-clear hidden type="button">Clear</button>
+      </div>
+      <p class="sr-only" data-status role="status"></p>
+    </div>
+  </div>
+</section>
+
+<style>
+  .drum {
+    --edge: max(var(--gutter), (100vw - 85rem) / 2);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    min-height: max(100svh, 46rem);
+    margin-top: -4rem;
+    overflow: clip;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: pan-y;
+  }
+
+  canvas:active {
+    cursor: grabbing;
+  }
+
+  .row {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    align-items: end;
+    gap: 2rem 4rem;
+    padding: 0 var(--edge) 2.25rem;
+    pointer-events: none;
+  }
+
+  .row > div {
+    pointer-events: auto;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--ps-label-strong);
+    white-space: nowrap;
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 2.625rem;
+    padding-inline: 0.875rem;
+    border-radius: 0.625rem;
+    background: var(--ps-well);
+    box-shadow: var(--ps-well-shadow);
+    color: var(--ps-ink);
+    font: 650 0.9375rem var(--blume-font-mono);
+  }
+
+  .where {
+    margin: 0.5rem 0 0;
+    color: var(--ps-label);
+    font: 0.8125rem / 1.5 var(--blume-font-mono);
+  }
+
+  .sum {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    margin-block: 0.5rem 1rem;
+  }
+
+  .sum b {
+    font-size: 4.5rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    letter-spacing: -0.06em;
+    line-height: 1;
+  }
+
+  .sum p {
+    max-width: 11rem;
+    margin: 0;
+    color: var(--ps-label-strong);
+    line-height: 1.35;
+  }
+
+  .keys {
+    display: flex;
+    gap: 0.75rem;
+  }
+
+  .keys button {
+    padding: 0.8125rem 1.125rem;
+    font-weight: 650;
+  }
+
+  @media (max-width: 60rem) {
+    .drum {
+      min-height: 0;
+      padding-top: calc(6rem + min(70vw, 29rem));
+    }
+
+    .row {
+      grid-template-columns: 1fr;
+    }
+
+    .desk {
+      max-width: 24rem;
+    }
+  }
+</style>
+
+<script>
+  import { startDrum } from "./start.ts";
+
+  document.addEventListener("astro:page-load", () => {
+    const section = document.querySelector<HTMLElement>("[data-drum]");
+    if (section) startDrum(section);
+  });
+</script>

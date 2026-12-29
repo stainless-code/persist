@@ -1,28 +1,28 @@
 ---
-title: Writing a framework adapter
-description: Bridge HydrationSignal into your UI framework — same shape as the shipped React, Preact, Solid, Angular, Vue, Lit, Alpine, and Svelte adapters.
+title: Write an adapter for another framework
+description: The signal has two functions. About twenty lines connect it to a framework that Persist doesn't know yet.
+sidebar:
+  label: Write an adapter
 search:
   tags: ["adapter", "framework"]
+related:
+  - /guides/hydration
 ---
 
-The React hook is ~20 lines over `HydrationSignal` — every adapter is that shape. Preact, Solid, Angular, Vue, Lit, Alpine, and Svelte ship the same contract (full text on `HydrationSignal`'s JSDoc).
+`toHydrationSignal` returns an object with two functions:
 
-Subscribe returns an idempotent unsubscribe; each call is an independent subscription. **No initial notification and no payload** — pull `isHydrated()` after attach and on every notification. Transitions while detached aren't replayed (re-read recovers). **Render `hydrated: true` on the server**; `null` signal = no persistence = hydrated.
+- `isHydrated()` says whether the saved state is in.
+- `subscribeHydrated(listener)` calls you when that changes, and returns a function to stop.
+
+This is the adapter for Svelte 5, complete:
 
 ```ts
+import { createSubscriber } from "svelte/reactivity";
 import type { HydrationSignal } from "{{pkg}}";
 
-// The shipped `./frameworks/svelte` adapter, in full — every adapter is this shape:
 export function hydratedRune(signal: HydrationSignal | null) {
-  if (!signal)
-    return {
-      get current() {
-        return true;
-      },
-    };
-  const subscribe = createSubscriber((update) =>
-    signal.subscribeHydrated(update),
-  );
+  if (!signal) return { get current() { return true; } };
+  const subscribe = createSubscriber((update) => signal.subscribeHydrated(update));
   return {
     get current() {
       subscribe();
@@ -31,3 +31,12 @@ export function hydratedRune(signal: HydrationSignal | null) {
   };
 }
 ```
+
+Yours has to do four things:
+
+1. **Ask after you subscribe.** The listener isn't called at the start and gets no value. Call `isHydrated()` then, and again each time it is called.
+2. **Say `true` on the server.** There is no storage to wait for.
+3. **Say `true` for `null`.** It means that nothing is saved.
+4. **Stop listening** when the component goes away.
+
+Built one that others could use? [Open a pull request](https://github.com/stainless-code/persist/pulls).

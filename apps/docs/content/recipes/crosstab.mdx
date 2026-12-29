@@ -1,42 +1,60 @@
 ---
-title: Cross-tab
-description: Sync Persist state across tabs with localStorage events or a BroadcastChannel bridge over IndexedDB.
+title: Keep several tabs in step
+description: A change in one tab shows up in the others. One option for localStorage, a few more lines for IndexedDB.
+sidebar:
+  label: Several tabs
 search:
   tags: ["recipe", "crosstab"]
+  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event"]
+related:
+  - /concepts/choosing-storage
+  - /recipes/options
 ---
+
+Someone has your app open twice and changes the theme. With `crossTab`, the other tab loads the change.
+
+You can try it on the [home page](/): open it in two tabs and type.
 
 ## localStorage
 
 ```ts
-import { persistStore } from "{{pkg}}/sources/tanstack-store";
-
-// Cross-tab sync (localStorage): pair crossTab with onCrossTabRemove when using skipPersist
 persistStore(store, {
-  name,
-  storage,
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
   crossTab: true,
-  onCrossTabRemove: () => store.actions.reset(),
 });
 ```
 
-## Cross-tab over IndexedDB
+## IndexedDB
 
-IndexedDB fires no `storage` events — `crossTab: true` alone does nothing. Bridge a `BroadcastChannel` via `crossTabEventTarget`:
+The browser tells other tabs about localStorage, but not about IndexedDB. `createBroadcastCrossTab` does it instead:
 
 ```ts
 import { createBroadcastCrossTab } from "{{pkg}}/transport/crosstab";
 import { createIdbStorage } from "{{pkg}}/backends/idb";
 
-// IDB fires no storage events — bridge a BroadcastChannel as the transport.
-// storageArea: null in every posted event → key-only matching in every tab.
-const bridge = createBroadcastCrossTab({ channelName: "app:prefs" })!;
-persistStore(store, {
-  name: "app:prefs:v1",
-  storage: bridge.wrap(createIdbStorage()!),
+const tabs = createBroadcastCrossTab<Prefs>({ channelName: "app:prefs" })!;
+
+const saved = persistStore(store, {
+  name: "app:prefs",
+  storage: tabs.wrap(createIdbStorage<Prefs>()!),
   crossTab: true,
-  crossTabEventTarget: bridge.crossTabEventTarget,
+  crossTabEventTarget: tabs.crossTabEventTarget,
 });
-// teardown: persist.destroy(); bridge.close();
 ```
 
-Encrypted/compressed wrappers over `localStorage` also don't receive native `storage` events — use the same `./transport/crosstab` bridge. See [Choosing a storage](/concepts/choosing-storage).
+You need the same lines when you [encrypt or compress](/recipes/composition) localStorage.
+
+If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
+
+## When another tab clears it
+
+A tab that finds nothing in the storage keeps what it has. If a removed entry should reset the others too, say how:
+
+```ts
+persistStore(store, {
+  // …
+  crossTab: true,
+  onCrossTabRemove: () => store.setState(initial),
+});
+```

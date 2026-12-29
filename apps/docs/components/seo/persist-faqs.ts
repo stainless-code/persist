@@ -1,38 +1,43 @@
-/** Shared FAQ copy — guides/faq body + FAQPage JSON-LD stay in sync. */
+/** The questions of `guides/faq`, on the page and as FAQ data for search engines. */
 export const PERSIST_FAQS = [
   {
-    question: "Why does my UI flash?",
+    question: "Why does my page show the defaults for a moment?",
     answer:
-      "Async backend (IndexedDB, AsyncStorage, SecureStore, Node fs) without a hydration gate. Gate with your framework adapter — [`useHydrated`](/adapters/framework-adapter), `hydratedRune`, or `hydratedStore`. Don't manually defer writes — the middleware already gates them until hydrated; double-gating drops legitimate updates.",
+      "Your storage answers after the first paint. IndexedDB, AsyncStorage, Secure Store and files always do, and so does everything encrypted or compressed. Show a placeholder until `useHydrated` says that the state is in: [Wait for the saved state](/guides/hydration).",
   },
   {
-    question: "Why isn't IndexedDB syncing across tabs?",
+    question: "Why don’t my other tabs follow?",
     answer:
-      "IndexedDB fires no `storage` events. Use `@stainless-code/persist/transport/crosstab` (`createBroadcastCrossTab`) as the `crossTabEventTarget` + `bridge.wrap(...)`. See [Cross-tab over IndexedDB](/recipes/crosstab).",
+      "With localStorage, set `crossTab: true`. IndexedDB doesn’t tell other tabs about a change, so it needs `createBroadcastCrossTab` too: [Several tabs](/recipes/crosstab).",
   },
   {
-    question: "What do I do when storage quota is exceeded?",
+    question: "Why is my Set, Map or Date gone?",
     answer:
-      "`retryWrite: ({ state, errorCount }) => ...` — shrink to retry, `undefined` to give up. The write-generation guard ensures stale retries never clobber newer state. See [retryWrite](/recipes/options#retrywrite--shrink-or-give-up-on-quota).",
+      "JSON can’t hold them. Use `createSerovalStorage`, or IndexedDB with `createIdbStorage`, which keeps them as they are: [Choose a format](/concepts/choosing-codec).",
   },
   {
-    question: "Why don't Set / Map / Date round-trip?",
+    question: "What happens when storage is full?",
     answer:
-      "Use `@stainless-code/persist/codecs/seroval` for string-wire backends, or `@stainless-code/persist/backends/idb` (`createIdbStorage` — structured-clone, no codec). Never pair `identityCodec` with a string-only backend. See [Choosing a codec](/concepts/choosing-codec).",
+      "Your store keeps working, and `onError` gets the error. With `retryWrite` you can save a smaller state instead: [React to a full storage](/recipes/options#react-to-a-full-storage).",
   },
   {
-    question: "How do I clear all persisted keys on logout?",
+    question: "Why was my saved state not loaded?",
     answer:
-      "`createPersistRegistry()`; pass `registry` to each store; `await registry.clearAll()`. See [Clear-all on logout](/recipes/options#clear-all-on-logout).",
+      "Set `onError`, because without it production stays silent. Often the `version` changed and there is no `migrate`: [Bring old data up to date](/recipes/options#bring-old-data-up-to-date).",
   },
   {
-    question: "How do I encrypt at rest?",
+    question: "How do I clear everything at logout?",
     answer:
-      "`@stainless-code/persist/backends/encrypted` (`createEncryptedStorage`) — wraps any backend with AES-GCM. See [Recipes](/recipes) for compress-then-encrypt stacks.",
+      "Put your stores into one registry and call `clearAll`: [Clear everything at logout](/recipes/options#clear-everything-at-logout).",
   },
   {
-    question: "How do I clean up when the store is not a singleton?",
+    question: "Can I encrypt what I save?",
     answer:
-      "`persist.destroy()` on unmount. See [IndexedDB + React, end to end](/guides/idb-react).",
+      "Yes, with `createEncryptedStorage` around any storage that keeps text. You bring the key: [Encrypt or compress](/recipes/composition).",
+  },
+  {
+    question: "Do I have to clean up?",
+    answer:
+      "Not for a store that lives as long as your app. If it goes away before that, call `destroy()`: [A store that belongs to one component](/guides/idb-react#a-store-that-belongs-to-one-component).",
   },
 ] as const;

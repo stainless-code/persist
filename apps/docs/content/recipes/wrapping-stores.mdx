@@ -1,78 +1,51 @@
 ---
-title: Wrapping stores
-description: Persist zustand, jotai, valtio, mobx, pinia, redux, or any custom PersistableSource with thin source adapters.
+title: Connect your store
+description: The few lines for Zustand, Redux, Pinia, Jotai, Valtio, MobX and TanStack Store, and for a store of your own.
+sidebar:
+  label: Connect your store
 search:
-  tags: ["recipe", "zustand", "jotai", "valtio", "mobx", "pinia", "redux"]
+  tags: ["recipe", "zustand", "jotai", "valtio", "mobx", "pinia", "redux", "tanstack"]
+  keywords: ["persist zustand", "persist redux", "persist pinia", "persist jotai", "persist valtio", "persist mobx"]
+related:
+  - /concepts/choosing-storage
+  - /guides/hydration
 ---
 
-Same `getState`/`setState`/`subscribe` shape → same adapter name → same merge semantics, regardless of library. Naming is shape-based (`persistStore` / `persistAtom` / `persistProxy` / `persistObservable`); the subpath carries the library. Importing two same-shape adapters into one module? Alias one: `import { persistStore as persistZustand } from "{{pkg}}/sources/zustand"`. Escape hatch: pass a custom `PersistableSource` to `persistSource` directly.
+You make your store as always. Then you hand it to Persist, with a name and a storage. The examples save in localStorage. [Choose a storage](/concepts/choosing-storage) has the others.
 
-## zustand
+## Zustand
 
 ```ts
 import { create } from "zustand";
 import { createJSONStorage } from "{{pkg}}";
 import { persistStore } from "{{pkg}}/sources/zustand";
 
-const usePrefs = create(() => ({ theme: "light" as const }));
-const persist = persistStore(usePrefs, {
-  name: "app:prefs:v1",
+const usePrefs = create(() => ({ theme: "light" }));
+
+persistStore(usePrefs, {
+  name: "app:prefs",
   storage: createJSONStorage(() => localStorage),
 });
 ```
 
-Or pass a custom `PersistableSource` to `persistSource` directly — the adapter is a thin wrapper over `getState`/`setState`/`subscribe`.
+## Redux
 
-## jotai
+Works with Redux and Redux Toolkit. Wrap the root reducer, not each slice, so that the saved state can be put back:
 
 ```ts
-import { atom, createStore } from "jotai";
+import { createStore } from "redux";
 import { createJSONStorage } from "{{pkg}}";
-import { persistAtom } from "{{pkg}}/sources/jotai";
+import { persistableReducer, persistStore } from "{{pkg}}/sources/redux";
 
-const store = createStore();
-const themeAtom = atom<"light" | "dark">("light");
-const persist = persistAtom(store, themeAtom, {
-  name: "app:theme:v1",
+const store = createStore(persistableReducer(rootReducer));
+
+persistStore(store, {
+  name: "app:root",
   storage: createJSONStorage(() => localStorage),
 });
 ```
 
-Or pass a custom `PersistableSource` to `persistSource` directly — the adapter is a thin wrapper over `getState`/`setState`/`subscribe`.
-
-## valtio
-
-```ts
-import { proxy } from "valtio";
-import { createJSONStorage } from "{{pkg}}";
-import { persistProxy } from "{{pkg}}/sources/valtio";
-
-const prefs = proxy({ theme: "light" as const });
-const persist = persistProxy(prefs, {
-  name: "app:prefs:v1",
-  storage: createJSONStorage(() => localStorage),
-});
-```
-
-Or pass a custom `PersistableSource` to `persistSource` directly — the adapter is a thin wrapper over `getState`/`setState`/`subscribe`.
-
-## mobx
-
-```ts
-import { observable } from "mobx";
-import { createJSONStorage } from "{{pkg}}";
-import { persistObservable } from "{{pkg}}/sources/mobx";
-
-const prefs = observable.object({ theme: "light" as const });
-const persist = persistObservable(prefs, {
-  name: "app:prefs:v1",
-  storage: createJSONStorage(() => localStorage),
-});
-```
-
-Or pass a custom `PersistableSource` to `persistSource` directly — the adapter is a thin wrapper over `getState`/`setState`/`subscribe`.
-
-## pinia
+## Pinia
 
 ```ts
 import { defineStore } from "pinia";
@@ -80,49 +53,105 @@ import { createJSONStorage } from "{{pkg}}";
 import { persistStore } from "{{pkg}}/sources/pinia";
 
 const usePrefs = defineStore("prefs", {
-  state: () => ({ theme: "light" as const }),
+  state: () => ({ theme: "light" }),
 });
-const persist = persistStore(usePrefs(), {
-  name: "app:prefs:v1",
+
+// once, after app.use(pinia)
+persistStore(usePrefs(), {
+  name: "app:prefs",
   storage: createJSONStorage(() => localStorage),
 });
 ```
 
-## redux
-
-Wrap the root reducer with `persistableReducer` (not each slice) so hydrate can replace state. Alias if you also import redux-persist's `persistStore`.
+## Jotai
 
 ```ts
-import { createStore } from "redux";
+import { atom, createStore } from "jotai";
 import { createJSONStorage } from "{{pkg}}";
-import {
-  persistStore,
-  persistableReducer,
-} from "{{pkg}}/sources/redux";
+import { persistAtom } from "{{pkg}}/sources/jotai";
 
-const store = createStore(persistableReducer(rootReducer));
-const persist = persistStore(store, {
-  name: "app:root:v1",
+const store = createStore();
+const themeAtom = atom("light");
+
+persistAtom(store, themeAtom, {
+  name: "app:theme",
   storage: createJSONStorage(() => localStorage),
 });
 ```
 
-## Any other store
+## Valtio
+
+```ts
+import { proxy } from "valtio";
+import { createJSONStorage } from "{{pkg}}";
+import { persistProxy } from "{{pkg}}/sources/valtio";
+
+const prefs = proxy({ theme: "light" });
+
+persistProxy(prefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+```
+
+## MobX
+
+```ts
+import { observable } from "mobx";
+import { createJSONStorage } from "{{pkg}}";
+import { persistObservable } from "{{pkg}}/sources/mobx";
+
+const prefs = observable({ theme: "light" });
+
+persistObservable(prefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+```
+
+Persist watches the fields of the object itself. A change deeper inside is saved with the next change of a field.
+
+## TanStack Store
+
+```ts
+import { Store } from "@tanstack/store";
+import { createJSONStorage } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/tanstack-store";
+
+const prefs = new Store({ theme: "light" });
+
+persistStore(prefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+```
+
+For a single atom, the same import has `persistAtom`.
+
+## A store of your own
+
+Anything you can read, change and listen to works. Pass those three functions:
 
 ```ts
 import { createJSONStorage, persistSource } from "{{pkg}}";
 
-const persist = persistSource(
+persistSource(
   {
-    getState: () => myStore.getState(),
-    setState: (updater) => myStore.setState(updater),
-    subscribe: (listener) => ({
-      unsubscribe: myStore.subscribe(() => listener()),
-    }),
+    getState: () => myStore.get(),
+    setState: (update) => myStore.set(update(myStore.get())),
+    subscribe: (listener) => ({ unsubscribe: myStore.onChange(listener) }),
   },
   {
-    name: "app:custom:v1",
+    name: "app:mine",
     storage: createJSONStorage(() => localStorage),
   },
 );
+```
+
+## Two kinds of stores in one file
+
+Several imports have a function called `persistStore`. Give one of them another name:
+
+```ts
+import { persistStore as persistZustand } from "{{pkg}}/sources/zustand";
 ```

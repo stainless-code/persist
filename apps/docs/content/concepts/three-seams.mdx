@@ -1,68 +1,49 @@
 ---
-title: The three seams
-description: Backend, codec, and PersistableSource — compose any storage × serialization × store without rewriting.
+title: How Persist fits together
+description: A store, a storage and a format between them. You choose each one, and change one without touching the others.
+sidebar:
+  label: How it fits together
 search:
   tags: ["concept", "seams"]
-  boost: 2
-  keywords: ["overview", "architecture", "how it works"]
+  keywords: ["overview", "architecture", "how it works", "seam"]
+related:
+  - /concepts/lifecycle
+  - /concepts/entry-points
 ---
 
-**1. Backend (`StateStorage<TRaw = string>`)** — anything with `getItem`/`setItem`/`removeItem`, sync or Promise-returning, string-wire by default, generic for structured backends.
-
-```ts
-import { createSerovalStorage } from "{{pkg}}/codecs/seroval";
-import { createIdbStorage } from "{{pkg}}/backends/idb";
-import { createJSONStorage } from "{{pkg}}";
-
-createSerovalStorage(() => localStorage); // durable prefs
-createSerovalStorage(() => sessionStorage); // per-visit state (dies with the tab)
-createIdbStorage(); // IndexedDB, structured-clone mode
-createAsyncStorage(); // RN AsyncStorage — async → gate UI (./backends/async-storage)
-createMmkvStorage({ id: "app-prefs" }); // RN MMKV — sync, no gate
-createSecureStoreStorage(); // expo-secure-store — ~2KB/key, async → gate
-// custom: in-memory for tests, remote KV, encrypted wrapper — implement 3 methods
+```text
+your store  ⇄  Persist  ⇄  format  ⇄  storage
+ Zustand                    JSON       localStorage
+ Redux                      seroval    IndexedDB
+ …                          …          …
 ```
 
-**2. Codec (`StorageCodec<S, TRaw = string>`)** — pure `encode`/`decode` between the persisted envelope and the backend's wire type.
+Persist sits in the middle and knows only a few functions of each side. So every store works with every storage, and you can write each part yourself.
+
+| Part | What it has to do | In the API |
+| --- | --- | --- |
+| Store | Give its state, take a new one, say when it changes | [`PersistableSource`](/recipes/wrapping-stores#a-store-of-your-own) |
+| Format | Turn state into text and back | [`StorageCodec`](/concepts/choosing-codec#a-format-of-your-own) |
+| Storage | Get, set and remove a value by name | [`StateStorage`](/concepts/choosing-storage#a-storage-of-your-own) |
+
+`createStorage` puts a storage and a format together:
 
 ```ts
-import {
-  jsonCodec,
-  identityCodec,
-  createStorage,
-} from "{{pkg}}";
-import { serovalCodec } from "{{pkg}}/codecs/seroval";
-import { standardSchemaCodec } from "{{pkg}}/codecs/standard-schema";
+import { createStorage } from "{{pkg}}";
 import { idbStateStorage } from "{{pkg}}/backends/idb";
-import { z } from "zod";
+import { serovalCodec } from "{{pkg}}/codecs/seroval";
 
-const prefs = z.object({ theme: z.enum(["light", "dark"]) });
-
-jsonCodec(); // core default — plain JSON
-serovalCodec(); // Set / Map / Date / cycles, inert JSON-shaped output
-standardSchemaCodec(prefs); // schema-gated (~standard) — invalid writes throw; corrupt reads discard via createStorage
-// or wrap after createStorage: withStandardSchema(storage, prefs) / withStandardSchemaAsync (Yup / async ~standard)
-identityCodec(); // structured-clone backends only — zero serialization
-// custom — any pair of pure functions:
-const superjsonCodec = { encode: superjson.stringify, decode: superjson.parse }; // class instances via registerCustom
-const encryptedCodec = {
-  encode: (v) => encrypt(JSON.stringify(v)),
-  decode: (raw) => JSON.parse(decrypt(raw)),
-}; // sync cipher — for WebCrypto (async) use ./backends/encrypted
+const storage = createStorage<Prefs>(() => idbStateStorage(), serovalCodec());
 ```
 
-**3. Store source (`PersistableSource`)** — structural, so the middleware persists anything reactive:
+Functions such as `createJSONStorage` and `createIdbStorage` do this for you.
 
-```ts
-import {
-  persistStore,
-  persistAtom,
-} from "{{pkg}}/sources/tanstack-store";
-import { persistSource } from "{{pkg}}";
+## What is saved
 
-persistStore(store, opts); // @tanstack/store Store
-persistAtom(atom, opts); // writable Atom (replace-merge default)
-persistSource({ getState, setState, subscribe }, opts); // zustand-like, redux, hand-rolled
+One entry for each name, with your state and two more fields:
+
+```json
+{ "state": { "theme": "dark" }, "version": 0, "timestamp": 1798476155000 }
 ```
 
-Every backend × codec cell composes via `createStorage(backend, codec, options)`. Escape hatch: skip a source adapter and call `persistSource` with a hand-rolled `{ getState, setState, subscribe }`. **Factory policy:** codec factories take the backend as an argument; a backend earns its own factory only when it needs real adaptation (IndexedDB); everything else composes — no factory-per-combination.
+`version` is for [`migrate`](/recipes/options#bring-old-data-up-to-date), and `timestamp` for [`maxAge`](/recipes/options#drop-what-is-too-old). The drum on the [home page](/) shows this text for the page itself.

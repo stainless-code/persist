@@ -1,153 +1,164 @@
 ---
-title: Options
-description: Persist option recipes — clear-all, partialize, merge, retryWrite, throttleMs, maxAge, buster, migrate, skipPersist, sessionStorage.
+title: Save a part, bring old data along, clear it
+description: Save only some fields, update data in an old shape, drop what is too old, react to a full storage, and clear everything at logout.
+sidebar:
+  label: Everyday options
 search:
   tags: ["recipe", "options"]
+  boost: 2
+  keywords: ["partialize", "migrate", "version", "maxAge", "buster", "retryWrite", "throttleMs", "skipPersist", "clearAll", "logout", "quota"]
+related:
+  - /concepts/lifecycle
+  - /recipes/standard-schema
 ---
 
-## Clear-all on logout
+Each part shows one option of `persistStore`. They work the same with every store and storage.
+
+## Save only a part
+
+What `partialize` returns is saved. The rest, such as an open menu, stays in memory:
 
 ```ts
-import { createPersistRegistry } from "{{pkg}}";
-import { createSerovalStorage } from "{{pkg}}/codecs/seroval";
-import { persistStore } from "{{pkg}}/sources/tanstack-store";
-
-// One registry for every persisted store — clearAll() at logout wipes all keys
-// (allSettled; first rejection rethrows; destroy() unregisters each store)
-const registry = createPersistRegistry();
-const storage = createSerovalStorage(() => localStorage);
-
-persistStore(prefsStore, { name: "app:prefs", storage, registry });
-persistStore(cartStore, { name: "app:cart", storage, registry });
-persistStore(sessionStore, { name: "app:session", storage, registry });
-
-async function logout() {
-  await registry.clearAll();
-}
-```
-
-## Partialize
-
-```ts
-// Persist only prefs — ephemeral fields (scroll, modal) are excluded from the payload
 persistStore(store, {
   name: "app:state",
   storage,
-  partialize: (state) => state.prefs,
+  partialize: (state) => ({ theme: state.theme, language: state.language }),
 });
 ```
 
-## Merge
+## Bring old data up to date
+
+Raise `version` when the shape of your state changes. `migrate` gets what is saved and the version it was saved with. `createMigrationChain` runs one step for each version in between:
 
 ```ts
-// Deep-merge nested settings on hydrate — default is shallow spread (persisted over current)
+import { createMigrationChain } from "{{pkg}}";
+
 persistStore(store, {
-  name: "app:settings",
+  name: "app:prefs",
   storage,
-  merge: (persisted, current) => ({
-    ...current,
-    settings: {
-      ...current.settings,
-      ...(persisted as typeof current).settings,
+  version: 2,
+  migrate: createMigrationChain<Prefs>({
+    version: 2,
+    steps: {
+      0: (old) => ({ ...old, theme: "light" }), // from 0 to 1
+      1: (old) => ({ ...old, filters: [] }), // from 1 to 2
     },
   }),
 });
 ```
 
-## retryWrite — shrink-or-give-up on quota
+Keep the `name`. With a new name, Persist looks in another place and finds nothing.
+
+Without `migrate`, data from another version is not loaded, and `onError` hears about it.
+
+## Drop what is too old
+
+`maxAge` is in milliseconds. Older data is removed when it would be loaded, before `migrate` runs:
 
 ```ts
-// Quota exceeded: shrink state to retry, return undefined to give up.
-// errorCount is the aggressiveness dial; stale retries never clobber newer state.
+persistStore(store, {
+  name: "app:draft",
+  storage,
+  maxAge: 7 * 24 * 60 * 60 * 1000, // seven days
+});
+```
+
+## Start over for everyone
+
+Change `buster`, and everything saved with another value is removed instead of loaded. For the case that old data is simply wrong:
+
+```ts
+persistStore(store, {
+  name: "app:layout",
+  storage,
+  buster: "grid-2",
+});
+```
+
+## React to a full storage
+
+When a write fails, `retryWrite` gets the state and may return a smaller one. Return nothing to give up. `onError` then gets the last error:
+
+```ts
 persistStore(store, {
   name: "app:history",
   storage,
   retryWrite: ({ state, errorCount }) => {
-    if (errorCount === 1)
-      return { ...state, history: state.history.slice(-50) };
+    if (errorCount === 1) return { ...state, history: state.history.slice(-50) };
     if (errorCount === 2) return { ...state, history: [] };
-    return; // give up — last error goes to onError
+    return undefined;
   },
 });
 ```
 
-## throttleMs — trailing throttle
+Always give up at some point. Persist asks as long as you return something.
+
+## Save less often
+
+While someone draws or types, a write for each change is too much. This saves at most every 250 ms, always the latest state:
 
 ```ts
-// Coalesce a write burst into one trailing write with flush-time state; destroy() flushes pending
+persistStore(store, { name: "app:canvas", storage, throttleMs: 250 });
+```
+
+What waits in that time is lost if the tab is closed. `destroy()` saves it first.
+
+## Clear everything at logout
+
+Put the stores into one registry. `clearAll` removes what each of them saved:
+
+```ts
+import { createPersistRegistry } from "{{pkg}}";
+
+const registry = createPersistRegistry();
+
+persistStore(prefs, { name: "app:prefs", storage, registry });
+persistStore(cart, { name: "app:cart", storage, registry });
+
+export async function logout() {
+  await registry.clearAll();
+}
+```
+
+This clears the storage. The stores keep their state in memory until you reset them or load the page again.
+
+For one store, `saved.clearStorage()` does the same.
+
+## Don't save the defaults
+
+When `skipPersist` returns true, the saved entry is removed instead of written. So someone who goes back to the defaults has nothing saved:
+
+```ts
 persistStore(store, {
-  name: "app:canvas",
+  name: "app:prefs",
   storage,
-  throttleMs: 250,
+  skipPersist: (state) => state.theme === "light" && state.filters.length === 0,
 });
 ```
 
-## maxAge — payload expiry
+With [several tabs](/recipes/crosstab), add `onCrossTabRemove`, so that the others go back too.
+
+## Decide how saved and current state are combined
+
+Saved fields go over the current ones, one level deep. For nested settings, say it yourself:
 
 ```ts
-// Discard payloads older than 7 days (by timestamp); missing timestamp = expired; key removed before migrate runs
-const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-
 persistStore(store, {
-  name: "app:draft",
+  name: "app:settings",
   storage,
-  maxAge: SEVEN_DAYS,
+  merge: (saved, current) => ({
+    ...current,
+    settings: { ...current.settings, ...(saved as State).settings },
+  }),
 });
 ```
 
-## buster — cache-busting
+## Load it later
+
+`skipHydration` waits until you ask, for example until you know who is logged in:
 
 ```ts
-// Format changed completely — bust stale keys instead of migrating wrong values (checked before migrate)
-persistStore(store, {
-  name: "app:layout",
-  storage,
-  buster: "grid-v2",
-});
-```
+const saved = persistStore(store, { name: "app:prefs", storage, skipHydration: true });
 
-## Migration chain
-
-```ts
-import { createMigrationChain } from "{{pkg}}";
-
-// steps[N] takes vN → v(N+1). Start at a higher key to drop support for
-// old versions (onOlder discards by default).
-const migrate = createMigrationChain<Prefs>({
-  version: 3,
-  steps: {
-    0: (s) => ({ ...s, theme: "light" }),
-    1: (s) => ({ ...s, filters: [] }),
-    2: (s) => ({ ...s, layout: "grid" }),
-  },
-});
-persistStore(store, { name: "app:prefs:v3", version: 3, storage, migrate });
-```
-
-## skipPersist — reset-to-default removes the key
-
-Evaluated against the **partialized** slice. When true, the key is removed instead of written (immediate — not throttled). With `crossTab`, also wire `onCrossTabRemove` so peer tabs reset instead of keeping stale state.
-
-```ts
-const initial = { theme: "light" as const, filters: [] as string[] };
-
-persistStore(store, {
-  name: "app:prefs:v1",
-  storage,
-  crossTab: true,
-  skipPersist: (s) => s.theme === initial.theme && s.filters.length === 0,
-  onCrossTabRemove: () => {
-    store.setState(initial);
-  },
-});
-```
-
-## createSessionStorage
-
-```ts
-import { createSessionStorage } from "{{pkg}}";
-
-// Per-tab only — crossTab is meaningless here
-const storage = createSessionStorage<Prefs>()!;
-persistStore(store, { name: "app:draft:v1", storage });
+await saved.rehydrate();
 ```
