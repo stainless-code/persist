@@ -30,7 +30,7 @@ export async function onLogin(userId: string) {
 
 Until then, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
 
-Another name [doesn't empty your store](/concepts/load-and-save#change-options-later). For a guest who logs in and keeps the cart, that is what you want. When somebody else logs in, reset your store first, or load the page anew.
+Another name [doesn't empty your store](/concepts/load-and-save#change-options-later). For a guest who logs in and keeps the cart, that is what you want. When somebody else logs in after that, load the page anew. Don't empty the store before you change the name: Persist would save the empty state for the last user.
 
 ## Clear everything at logout
 
