@@ -21,7 +21,9 @@ const lead = [
   ...(states.includes("made")
     ? ["Where the holes light up one by one, someone is at work."]
     : []),
-  "Pencil lines are ideas, and you can say which one should become steel.",
+  states.includes("idea")
+    ? "Pencil lines are ideas, and you can say which one should become steel."
+    : "What comes next isn’t drawn yet, and you can say what it should be.",
 ].join(" ");
 const linkOf = ({ page, work, question }: Part) =>
   page

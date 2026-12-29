@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "jsxImportSource": "preact",
+    "paths": {
+      "@stainless-code/persist": ["../../src/core/index.ts"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "tests-dom/**/*.ts",
+    "tsdown.config.ts"
+  ]
+}

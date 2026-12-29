@@ -318,6 +318,44 @@ export interface PersistOptions<TState, TPersistedState = TState> {
 type PersistListener<S> = (state: S) => void;
 
 /**
+ * A store as `@stainless-code/persist-devtools` sees it.
+ * @internal
+ */
+export interface InspectedStore {
+  source: PersistableSource<any>;
+  api: PersistApi<any, any>;
+  /** The state before anything was loaded. */
+  initial: unknown;
+  /** The storage in use, or `undefined` when the browser has none. */
+  getStorage: () => PersistStorage<any> | undefined;
+  /** Write the state of now, also when the last write failed. */
+  save: () => void;
+}
+
+/** @internal */
+export interface InspectEvent {
+  at: number;
+  /** The name of the store. */
+  name: string;
+  what: string;
+  error?: unknown;
+  /** The same thing in a row is one event. */
+  times: number;
+}
+
+/**
+ * Where the stores of a page meet the devtools. It lives on `globalThis` and outlasts
+ * both sides, so it doesn't matter who loads first, or how often Persist is bundled.
+ * @internal
+ */
+export interface InspectHub {
+  stores: Set<InspectedStore>;
+  /** The latest ones, newest last. */
+  log: InspectEvent[];
+  listeners: Set<() => void>;
+}
+
+/**
  * Whether the latest change is in the storage. `saving` covers a change that waits for
  * {@link PersistOptions.throttleMs} or for loading, too.
  */
@@ -713,6 +751,76 @@ function mergeDefined<T extends object>(base: T, patch: Partial<T>): T {
   return result;
 }
 
+const INSPECT_LOG_LENGTH = 200;
+
+interface Inspection {
+  tell: (what: string, error?: unknown) => void;
+  leave: () => void;
+}
+
+function joinInspectHub(store: InspectedStore): Inspection {
+  // The number is the version of `InspectHub`, which two packages share.
+  const key = Symbol.for("@stainless-code/persist/inspect/1");
+  const world = globalThis as { [key: symbol]: InspectHub | undefined };
+  const hub = (world[key] ??= {
+    stores: new Set(),
+    log: [],
+    listeners: new Set(),
+  });
+  const changed = () => {
+    for (const listener of hub.listeners) listener();
+  };
+  hub.stores.add(store);
+  changed();
+  return {
+    tell(what, error) {
+      const { name } = store.api.getOptions();
+      const last = hub.log.at(-1);
+      if (last && last.name === name && last.what === what && !error) {
+        last.times++;
+        last.at = Date.now();
+      } else {
+        hub.log.push({ at: Date.now(), name, what, error, times: 1 });
+        if (hub.log.length > INSPECT_LOG_LENGTH) hub.log.shift();
+      }
+      changed();
+    },
+    leave() {
+      hub.stores.delete(store);
+      changed();
+    },
+  };
+}
+
+/**
+ * Show a store to the devtools. Only in development and only in a browser: a server
+ * would collect the stores of every request. A bundler drops all of it for production.
+ */
+function inspect(
+  source: PersistableSource<any>,
+  api: PersistApi<any, any>,
+  rest?: Pick<InspectedStore, "getStorage" | "save">,
+): Inspection | undefined {
+  try {
+    if (
+      process.env.NODE_ENV === "development" &&
+      typeof document !== "undefined"
+    ) {
+      return joinInspectHub({
+        source,
+        api,
+        initial: source.getState(),
+        getStorage: () => undefined,
+        save() {},
+        ...rest,
+      });
+    }
+  } catch {
+    // A page without a bundler has no `process`. It has no devtools either.
+  }
+  return undefined;
+}
+
 function createNoopApi<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
@@ -765,6 +873,7 @@ export function persistSource<TState, TPersistedState = TState>(
   );
 
   let storage = resolveDefaultStorage(options);
+  let inspection: Inspection | undefined;
 
   // Error sink — full contract on the `onError` option JSDoc (dev-only
   // console fallback, silent prod by design). Errors never reach the
@@ -773,6 +882,7 @@ export function persistSource<TState, TPersistedState = TState>(
     error: unknown,
     phase: "write" | "hydrate" | "migrate" | "crossTab",
   ) => {
+    inspection?.tell(phase, error);
     if (options.onError) {
       options.onError(error, { name: options.name, phase });
     } else if (process.env.NODE_ENV !== "production") {
@@ -793,7 +903,9 @@ export function persistSource<TState, TPersistedState = TState>(
     } else if (process.env.NODE_ENV !== "production") {
       console.warn(message);
     }
-    return createNoopApi(options);
+    const noopApi = createNoopApi(options);
+    inspection = inspect(source, noopApi);
+    return { ...noopApi, destroy: () => inspection?.leave() };
   }
 
   let hasHydratedFlag = false;
@@ -961,6 +1073,7 @@ export function persistSource<TState, TPersistedState = TState>(
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
           setSaveStatus(isSaved ? "saved" : "failed");
+        if (isSaved) inspection?.tell("saved");
       }
       return isSaved;
     };
@@ -1269,6 +1382,9 @@ export function persistSource<TState, TPersistedState = TState>(
 
       if (currentVersion !== hydrationVersion) return;
 
+      // A version nobody can migrate says nothing here: its error is told already.
+      if (resolved.state !== undefined) inspection?.tell("loaded");
+      else if (!live) inspection?.tell(expired ? "expired" : "empty");
       settleHydration(postRehydrationCallback);
       // Re-schedule the write this hydrate cancelled on entry, OR a user
       // setState that the subscribe gate dropped during the async window: the
@@ -1293,10 +1409,6 @@ export function persistSource<TState, TPersistedState = TState>(
       }
     }
   };
-
-  if (!options.skipHydration) {
-    void hydrate();
-  }
 
   // Register the clear callback only when a `registry` is wired. The closure
   // reads `api` (declared just below) only when invoked during
@@ -1342,6 +1454,7 @@ export function persistSource<TState, TPersistedState = TState>(
       latestWrite = undefined;
       writeOnItsWay = undefined;
       setSaveStatus("saved");
+      inspection?.tell("cleared");
       return storage?.removeItem(options.name);
     },
     rehydrate: hydrate,
@@ -1356,6 +1469,7 @@ export function persistSource<TState, TPersistedState = TState>(
     },
     getOptions: () => options,
     destroy() {
+      inspection?.leave();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
       if (crossTabListener && crossTabTarget) {
@@ -1377,6 +1491,18 @@ export function persistSource<TState, TPersistedState = TState>(
       writeGeneration++;
     },
   };
+
+  inspection = inspect(source, api, {
+    getStorage: () => storage,
+    save() {
+      if (hasHydratedFlag) writeSafe();
+    },
+  });
+
+  // After the devtools know the store, so that they hear of the first load too.
+  if (!options.skipHydration) {
+    void hydrate();
+  }
 
   return api;
 }

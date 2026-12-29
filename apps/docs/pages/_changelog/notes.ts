@@ -10,6 +10,21 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.7.0": {
+    headline: "See what is saved, in TanStack Devtools",
+    points: [
+      "The new package `@stainless-code/persist-devtools` answers one question first: will it survive a reload?",
+      "Try what your app does when the storage is full or blocked.",
+      "Every store shows up by itself, in development only.",
+    ],
+  },
+  "0.6.0": {
+    headline: "Keep a half-written form",
+    points: [
+      "`persistForm` saves a draft with React Hook Form and TanStack Form, and forgets it once it was sent.",
+      "Only the fields you name are saved, so a password never gets into the storage by accident.",
+    ],
+  },
   "0.5.0": {
     headline: "Save at once, and know when it is done",
     points: [

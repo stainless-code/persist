@@ -86,8 +86,9 @@ export const parts: Part[] = [
   {
     id: "inspect",
     name: "Inspect",
-    state: "idea",
+    state: "today",
     question: "What is saved right now?",
-    text: "A panel for TanStack Devtools. It shows each entry with its size and version, and lets you try a full or blocked storage.",
+    text: "A panel for TanStack Devtools shows what a reload would bring back. And it lets you try what your app does when the storage is full.",
+    page: "/guides/inspect",
   },
 ];

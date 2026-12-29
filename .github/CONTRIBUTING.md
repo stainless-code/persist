@@ -48,6 +48,14 @@ Match Oxfmt/Oxlint; prefer **straight-line code** and extracted helpers over lon
 
 [@changesets/cli](https://github.com/changesets/changesets) — run **`bunx changeset`** when your PR should bump the version, and commit the `.changeset/*.md` file. The Release workflow opens a "Version packages" PR and publishes to npm on merge via trusted publishing (GitHub OIDC; no `NPM_TOKEN`); Sigstore provenance is auto-generated.
 
+**A new package** can't start with trusted publishing: npm only lets you set it up for a package that exists. Before the first "Version packages" PR with it is merged, someone with access publishes a placeholder by hand and adds the publisher:
+
+```bash
+cd packages/<name>
+npm publish --provenance=false   # the 0.0.0 in package.json
+npm trust github <package> --repo stainless-code/persist --file release.yml --env release --allow-publish
+```
+
 Release git uses a **GitHub App** install token (Contents + Pull requests + Workflows) so tag push works after workflow edits — `GITHUB_TOKEN` cannot.
 
 **One-time App setup** (org owner):

@@ -22,17 +22,30 @@ function typecheckStagedFiles(filenames) {
     ),
   };
   fs.writeFileSync(TEMP_TSCONFIG, JSON.stringify(tsconfig));
-  return `bun run typecheck -p ${TEMP_TSCONFIG}`;
+  return `tsgo --noEmit -p ${TEMP_TSCONFIG}`;
+}
+
+/** The devtools read the types of the core, so a change in either checks them whole. */
+function typecheckDevtools(filenames) {
+  const concerns = filenames
+    .map(toPosixRel)
+    .some((f) => /^(packages\/devtools|src\/core)\//.test(f));
+  return concerns
+    ? "bun run --filter @stainless-code/persist-devtools typecheck"
+    : "true";
 }
 
 function toPosixRel(file) {
   return path.relative(process.cwd(), file).replace(/\\/g, "/");
 }
 
+/** Where tests for bun:test live, next to their source. */
+const UNIT_TESTED = /^(packages\/devtools\/)?src\//;
+
 /** Staged `src/` source `.ts` / `.tsx` (not `*.test.*`). */
 function isSourceTsFile(file) {
   const rel = toPosixRel(file);
-  if (!rel.startsWith("src/")) return false;
+  if (!UNIT_TESTED.test(rel)) return false;
   if (/\.test\.tsx?$/.test(rel)) return false;
   return /\.tsx?$/.test(rel);
 }
@@ -70,8 +83,8 @@ function relatedTests(filenames) {
  * array of matching files, so split by location and run both if needed. */
 function runStagedTest(filenames) {
   const files = filenames.map(toPosixRel);
-  const dom = files.some((f) => f.startsWith("tests-dom/"));
-  const src = files.filter((f) => f.startsWith("src/"));
+  const dom = files.some((f) => /^(packages\/devtools\/)?tests-dom\//.test(f));
+  const src = files.filter((f) => UNIT_TESTED.test(f));
   const tasks = [];
   if (dom) tasks.push("bun run test:dom");
   if (src.length) tasks.push(`bun test --isolate ${src.join(" ")}`);
@@ -84,7 +97,7 @@ export default {
   // `mdx` so docs commits hit format:check; `apps/docs/content/**` ignored in
   // nested oxfmtrc (oxfmt collapses `:::` fences — see Blume FAQ / lessons).
   "*.{css,json,md,mdc,mdx,html,yaml,yml}": "bun run format:check",
-  "*.{ts,tsx}": [typecheckStagedFiles, relatedTests],
+  "*.{ts,tsx}": [typecheckStagedFiles, typecheckDevtools, relatedTests],
   "*.test.ts": runStagedTest,
   "*.test.tsx": runStagedTest,
 };

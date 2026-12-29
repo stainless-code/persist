@@ -51,7 +51,8 @@
   },
   "workspaces": [
     ".",
-    "apps/*"
+    "apps/*",
+    "packages/*"
   ],
   "files": [
     "dist",
@@ -183,10 +184,10 @@
   },
   "scripts": {
     "audit:check": "bun scripts/check-audit/index.ts",
-    "build": "tsdown",
+    "build": "tsdown && bun run --filter '@stainless-code/persist-devtools' build",
     "check": "bun run build && bun run --parallel format:check lint:ci test test:dom typecheck dedupe:check",
     "check-updates": "bun update -i --latest",
-    "check:pack": "attw --pack . --profile esm-only && publint && knip",
+    "check:pack": "attw --pack . --profile esm-only && publint && bun run --filter '@stainless-code/persist-devtools' check:pack && knip",
     "clean": "git clean -xdf -e .env",
     "dedupe:check": "bun dedupe --check",
     "docs:api": "bun apps/docs/scripts/rewrite-api-links.ts --clean && typedoc && bun apps/docs/scripts/rewrite-api-links.ts",
@@ -213,12 +214,12 @@
     "prepublishOnly": "bun run check && bun run intent:validate && bun run check:pack && bun run size && bun run test:coverage",
     "release": "changeset publish",
     "size": "size-limit",
-    "test": "bun test --isolate ./src scripts/upgrade-packages scripts/check-audit",
-    "test:coverage": "bun test ./src --coverage --coverage-threshold=0.90",
+    "test": "bun test --isolate ./src ./packages/devtools/src scripts/upgrade-packages scripts/check-audit",
+    "test:coverage": "bun test ./src --coverage --coverage-threshold=0.90 && bun test --isolate ./packages/devtools/src",
     "test:dom": "vitest run",
-    "typecheck": "tsgo --noEmit",
+    "typecheck": "tsgo --noEmit && bun run --filter '@stainless-code/persist-devtools' typecheck",
     "upgrade-packages:evidence": "bun run scripts/upgrade-packages/evidence.ts",
-    "version": "changeset version && bun scripts/sync-skill-versions.ts && bun run format CHANGELOG.md"
+    "version": "changeset version && bun scripts/sync-skill-versions.ts && bun install --lockfile-only && bun run format CHANGELOG.md packages/devtools/CHANGELOG.md"
   },
   "devDependencies": {
     "@angular/core": "22.1.0",

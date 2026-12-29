@@ -1,0 +1,140 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+
+import { MemoryStorage } from "../testing/memory-storage";
+import { createMockSource } from "../testing/mock-source";
+import { waitForHydration } from "../testing/wait-for-hydration";
+import { createJSONStorage, persistSource } from "./persist-core";
+import type { InspectHub } from "./persist-core";
+
+const KEY = Symbol.for("@stainless-code/persist/inspect/1");
+const world = globalThis as { [key: symbol]: unknown; document?: unknown };
+const hub = () => world[KEY] as InspectHub | undefined;
+const heard = () => hub()?.log.map(({ name, what }) => `${name} ${what}`);
+
+const environment = process.env.NODE_ENV;
+const setUp = (nodeEnv: string | undefined, hasDocument: boolean) => {
+  process.env.NODE_ENV = nodeEnv;
+  if (hasDocument) world.document = {};
+};
+
+describe("what the devtools see", () => {
+  let memory: MemoryStorage;
+  const save = (name = "cart", more = {}) => {
+    const source = createMockSource({ count: 0 });
+    const storage = createJSONStorage<{ count: number }>(() => memory);
+    const api = persistSource(source, { name, storage, ...more });
+    return { source, api };
+  };
+
+  beforeEach(() => {
+    memory = new MemoryStorage();
+    delete world[KEY];
+  });
+  afterEach(() => {
+    process.env.NODE_ENV = environment;
+    delete world.document;
+    delete world[KEY];
+  });
+
+  it("is nothing in production, in tests, or on a server", () => {
+    for (const [nodeEnv, hasDocument] of [
+      ["production", true],
+      ["test", true],
+      ["development", false],
+    ] as const) {
+      setUp(nodeEnv, hasDocument);
+      save();
+      expect(hub()).toBeUndefined();
+      delete world.document;
+    }
+  });
+
+  it("is every store, with what happened from the first load on", async () => {
+    setUp("development", true);
+    const { source, api } = save();
+    await waitForHydration(api.hasHydrated);
+    source.setState(() => ({ count: 1 }));
+    source.setState(() => ({ count: 2 }));
+    await api.clearStorage();
+    expect(heard()).toEqual(["cart empty", "cart saved", "cart cleared"]);
+    expect(hub()?.log[1]?.times).toBe(2);
+    const [store] = hub()!.stores;
+    expect(store?.initial).toEqual({ count: 0 });
+    expect(store?.source).toBe(source);
+
+    api.destroy();
+    expect(hub()?.stores.size).toBe(0);
+  });
+
+  it("says whether something was loaded or was too old", async () => {
+    setUp("development", true);
+    const first = save();
+    await waitForHydration(first.api.hasHydrated);
+    first.source.setState(() => ({ count: 1 }));
+    await waitForHydration(save("cart").api.hasHydrated);
+    await waitForHydration(save("cart", { maxAge: -1 }).api.hasHydrated);
+    expect(heard()?.slice(-2)).toEqual(["cart loaded", "cart expired"]);
+  });
+
+  it("is the error too, and `save` tries again", async () => {
+    setUp("development", true);
+    const errors: unknown[] = [];
+    const { source, api } = save("cart", {
+      onError: (error: unknown) => errors.push(error),
+    });
+    await waitForHydration(api.hasHydrated);
+    const { setItem } = memory;
+    const full = new Error("full");
+    memory.setItem = () => {
+      throw full;
+    };
+    source.setState(() => ({ count: 1 }));
+    expect(api.getSaveStatus()).toBe("failed");
+    expect(hub()?.log.at(-1)).toMatchObject({ what: "write", error: full });
+    expect(errors).toEqual([full]);
+
+    memory.setItem = setItem;
+    const [store] = hub()!.stores;
+    store?.save();
+    expect(api.getSaveStatus()).toBe("saved");
+    expect(JSON.parse(memory.getItem("cart")!).state).toEqual({ count: 1 });
+  });
+
+  it("is a store without a storage too", () => {
+    setUp("development", true);
+    const source = createMockSource({ count: 0 });
+    const api = persistSource(source, {
+      name: "blocked",
+      storage: undefined,
+      onError() {},
+    });
+    const [store] = hub()!.stores;
+    expect(store?.getStorage()).toBeUndefined();
+    expect(store?.api.getSaveStatus()).toBe("failed");
+    api.destroy();
+    expect(hub()?.stores.size).toBe(0);
+  });
+
+  it("is the storage in use after `setOptions`", () => {
+    setUp("development", true);
+    const { api } = save();
+    const other = createJSONStorage<{ count: number }>(
+      () => new MemoryStorage(),
+    )!;
+    api.setOptions({ storage: other });
+    const [store] = hub()!.stores;
+    expect(store?.getStorage()).toBe(other);
+  });
+
+  it("keeps only the latest events", async () => {
+    setUp("development", true);
+    const one = save("one");
+    const two = save("two");
+    await waitForHydration(two.api.hasHydrated);
+    for (let count = 0; count < 150; count++) {
+      one.source.setState(() => ({ count }));
+      two.source.setState(() => ({ count }));
+    }
+    expect(hub()?.log).toHaveLength(200);
+  });
+});
