@@ -77,7 +77,38 @@ A per-entry self-check test pins the invariant: every adapter's relative imports
 
 ## Hydration lifecycle
 
-`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes on every `setState` (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes when what is saved has changed (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+
+## What counts as a change
+
+A store says only _that_ something has changed. So the core remembers what the storage has, as far as this tab knows (`known` in `persist-core.ts`): the form of the entry and its time. Each notification takes one of three ways:
+
+| The slice, compared with `known`             | What happens                                            |
+| -------------------------------------------- | ------------------------------------------------------- |
+| Different, or nobody can say                 | Written at once, as if there was no comparison.         |
+| The same, and the store is telling of a load | Nothing. That is no change of the app.                  |
+| The same otherwise                           | One look at the storage (`look`), and usually no write. |
+
+**The form** is the text that the codec has made. The slice is encoded with the time of the known entry, and the same characters mean that a write would store the same. A codec that makes no text, as for IndexedDB, has a flat list of everything in the entry instead. `listAll` makes it, and gives back the old list itself when nothing in it is different, so `===` is the whole comparison for both. An object that nobody can look into, such as one of a class, or a list with gaps, makes the slice "nobody can say". A wrapper such as the Standard Schema wraps passes on how the storage encodes, and the text of what it has read (`passText`). References are never asked: a store may change its objects in place, and Zustand saves a `push` inside `set` too.
+
+**`known` changes** in these places only:
+
+- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is.
+- A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives.
+- A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
+- A migration, another storage or another name make it `undefined`.
+
+**Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
+
+**The look** (`isMissing`) is for what no store tells:
+
+- The entry is gone, because the app or a person has deleted it, or older than the known one: write.
+- It is newer: another tab has saved. There is no news here to replace it with, so it stays.
+- It is the known one: write only if `merge`, a codec or a schema has changed what was loaded, or if a hundredth of `maxAge` has passed. The second one keeps the promise that each change starts the time again. A hundredth means a write every 1.7 hours at most for seven days, and an entry lives for 99 % of `maxAge` or more after the last change.
+
+The look asks at the moment of the change, never later: an app that closes a menu and then deletes everything at logout doesn't want its data back. An async storage may answer later. If there was a write, a load or a `clearStorage()` in the meantime, the answer doesn't count. If it leads to a write, the storage is asked once more right before, since another tab may have saved, or the app may have deleted the entry, while the first answer was on its way. A storage without locks leaves a gap of one call after that. `destroy()` doesn't stop a look, since the change came before it. But the look writes only the state that it was started for, and tries once. What the store becomes after `destroy()` is never saved. Each write of a tab gets a later time than its last one, so the time alone says which entry is there.
+
+**A change that couldn't be saved is still news.** If its write has failed, and another tab saves something newer, the next notification writes the change all the same, also one from the load of another part. "Newer wins" is only for a tab that has nothing new to say. Otherwise a full storage would lose a change that the person can see on the screen.
 
 ## Sync vs async
 
@@ -104,7 +135,7 @@ What the core deliberately does **not** do — the seams exist for these, but no
 - **Async detection is native same-realm `Promise` only** — cross-realm / custom-thenable backends aren't supported (deliberate, so a stored value with a `then` property isn't mistaken for a pending read).
 - **Cross-tab `onCrossTabRemove` is the only removal primitive** — no symmetric "another tab wrote" callback distinct from `rehydrate()`.
 - **No telemetry / observability beyond `onError`** — no write-success / hydrate-success / retry-attempt events.
-- **`partialize` runs on every `setState`** — no memoization hook for expensive projections (consumer's responsibility).
+- **`partialize` runs on every `setState`**, and once around each load — no memoization hook for expensive projections (consumer's responsibility).
 - **No time-travel** — the devtools show the state of now and what is saved, not a history of states.
 
 ## Publishing & API docs
