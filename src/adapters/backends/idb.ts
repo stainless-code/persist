@@ -1,6 +1,6 @@
 // IndexedDB backend — peer `idb-keyval` >=4.0.0.
 import type { UseStore } from "idb-keyval";
-import { createStore, del, get, set } from "idb-keyval";
+import { del, get, set } from "idb-keyval";
 
 import type {
   CreateStorageOptions,
@@ -12,84 +12,122 @@ import { createStorage, identityCodec } from "../../core/persist-core";
 
 export interface IdbStorageOptions extends CreateStorageOptions {
   /**
-   * Custom `idb-keyval` store (`createStore(dbName, storeName)`) — e.g. to
-   * namespace persisted state away from other idb-keyval users.
-   * Its connection can be opened again once a load, save or removal has used it.
+   * Where to save, e.g. to namespace persisted state away from other idb-keyval
+   * users: `[databaseName, storeName]`, or an `idb-keyval` store
+   * (`createStore(dbName, storeName)`).
+   *
+   * Persist opens a lost connection again for names and for the default store.
+   * A function is yours: it is called as it is, and has to do that itself.
    * @default idb-keyval's shared default store (`keyval-store` / `keyval`)
    */
-  store?: UseStore;
+  store?: UseStore | readonly [databaseName: string, storeName: string];
 }
+
+interface WaitingCall {
+  turn: number;
+  start: (db: IDBDatabase) => void;
+  reject: (error: unknown) => void;
+}
+
+/** Counts the calls, to start them in this order after a loss. */
+let turns = 0;
+
+/** No transaction could start, so nothing was done and the call can be repeated. */
+const isLost = (error: unknown) =>
+  (error as Error | null)?.name === "InvalidStateError";
 
 /**
- * A `UseStore` that opens its database again when the browser has closed the
- * connection, which can happen without a `close` event. A call is repeated
- * once, and only if its transaction never started, so nothing is done twice.
- *
- * Calls start one after another. A newer save can't overtake an older one that
- * waits for the new connection, and that connection is opened once for all.
+ * A connection of Persist's own. It is opened by the first call, and again by
+ * the next one after it was lost. Calls wait only while it opens.
  */
-function reopening(
-  store: UseStore | undefined,
-  names?: [dbName: string, storeName: string],
-): UseStore {
-  let current = store;
-  let lastStart: Promise<unknown> = Promise.resolve();
+function connect(databaseName: string, storeName: string) {
+  let db: IDBDatabase | undefined;
+  let waiting: WaitingCall[] = [];
 
-  return (txMode, callback) =>
-    new Promise((resolve, reject) => {
-      const start = () =>
-        new Promise<void>((started, notStarted) => {
-          let running = false;
-          const onStart = (objectStore: IDBObjectStore) => {
-            running = true;
-            // The only way to learn the names of a custom store.
-            names = [objectStore.transaction.db.name, objectStore.name];
-            started();
-          };
-          // Opened here and not earlier: a server has no IndexedDB. `async`, so
-          // that everything thrown is a rejection.
-          const run = async () =>
-            (current ??= createStore(...names!))(
-              txMode,
-              // idb-keyval 4 passes no callback, and resolves to the object store.
-              callback &&
-                ((objectStore) => {
-                  onStart(objectStore);
-                  return callback(objectStore);
-                }),
-            );
-          run().then(
-            (result) => {
-              if (!callback) onStart(result as IDBObjectStore);
-              resolve(result);
-            },
-            (error) => (running ? reject(error) : notStarted(error)),
-          );
-        });
+  const settle = (end: (call: WaitingCall) => void) => {
+    const calls = waiting.sort((a, b) => a.turn - b.turn);
+    waiting = [];
+    for (const call of calls) {
+      try {
+        end(call);
+      } catch (error) {
+        call.reject(error);
+      }
+    }
+  };
 
-      lastStart = lastStart
-        .then(start)
-        .catch((error) => {
-          // The connection is fine, the object store isn't there.
-          if (error?.name === "NotFoundError") throw error;
-          if (names) current = undefined;
-          return start();
-        })
-        .catch(reject);
-    });
+  const open = () => {
+    const request = indexedDB.open(databaseName);
+    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    request.onerror = () => settle((call) => call.reject(request.error));
+    request.onsuccess = () => {
+      const opened = (db = request.result);
+      // Another tab may want to delete or upgrade the database.
+      opened.onversionchange = () => opened.close();
+      settle((call) => call.start(opened));
+    };
+  };
+
+  return (turn = ++turns): UseStore =>
+    (txMode, callback) =>
+      new Promise((resolve, reject) => {
+        const start = (from: IDBDatabase) => {
+          const objectStore = from
+            .transaction(storeName, txMode)
+            .objectStore(storeName);
+          // idb-keyval 4 passes no callback, and wants the object store.
+          resolve(callback ? callback(objectStore) : (objectStore as never));
+        };
+        try {
+          if (db) return start(db);
+        } catch (error) {
+          if (!isLost(error)) throw error;
+          db = undefined;
+        }
+        if (waiting.length === 0) open();
+        waiting.push({ turn, start, reject });
+      });
 }
 
-// One for each store, so that everything using it shares a connection and an order.
-const custom = new WeakMap<UseStore, UseStore>();
-// Not idb-keyval's own default store: that one can't be opened again.
-const shared = reopening(undefined, ["keyval-store", "keyval"]);
+type Connection = ReturnType<typeof connect>;
 
-function reopeningFor(store: UseStore | undefined): UseStore {
-  if (!store) return shared;
-  let found = custom.get(store);
-  if (!found) custom.set(store, (found = reopening(store)));
-  return found;
+const connections = new Map<string, Connection>();
+
+/** One connection for everything that is saved under the same names. */
+function sharedConnection(names: readonly [string, string]): Connection {
+  const key = JSON.stringify(names);
+  const connection = connections.get(key) ?? connect(...names);
+  connections.set(key, connection);
+  return connection;
 }
+
+/** Runs a call of idb-keyval on a store. */
+type Run = <T>(call: (store?: UseStore) => Promise<T>) => Promise<T>;
+
+let hasWorked = false;
+let replacement: Connection | undefined;
+
+/**
+ * idb-keyval's default store, until its connection is lost. Nobody can open that
+ * one again, so a connection of Persist's own takes over. It takes a task to
+ * open, and all calls that failed together are back by then.
+ */
+const runOnDefault: Run = (call) => {
+  const turn = ++turns;
+  if (replacement) return call(replacement(turn));
+  return call().then(
+    (result) => {
+      hasWorked = true;
+      return result;
+    },
+    (error) => {
+      // Never worked: the browser refuses to open it, as some do in private mode.
+      if (!hasWorked || !isLost(error)) throw error;
+      replacement ??= connect("keyval-store", "keyval");
+      return call(replacement(turn));
+    },
+  );
+};
 
 /**
  * `StateStorage` over idb-keyval — fully async; maps idb-keyval's
@@ -100,17 +138,24 @@ function reopeningFor(store: UseStore | undefined): UseStore {
  * rejection on first use — reported via `onError` phase `"hydrate"` — not at
  * construction (`createStorage`'s sync try-guard can't see it).
  *
- * A connection that the browser has closed is opened again. Only a save that was
- * under way at that moment is rejected.
+ * A forced close rejects what is under way. The next call opens the connection
+ * again, unless `store` is a function (see {@link IdbStorageOptions}).
  */
 export function idbStateStorage<TRaw = string>(
-  store?: UseStore,
+  store?: UseStore | readonly [databaseName: string, storeName: string],
 ): StateStorage<TRaw> {
-  const use = reopeningFor(store);
+  let run: Run = runOnDefault;
+  if (typeof store === "function") {
+    run = (call) => call(store);
+  } else if (store) {
+    const connection = sharedConnection(store);
+    run = (call) => call(connection());
+  }
   return {
-    getItem: (name) => get<TRaw>(name, use).then((value) => value ?? null),
-    setItem: (name, value) => set(name, value, use),
-    removeItem: (name) => del(name, use),
+    getItem: (name) =>
+      run((use) => get<TRaw>(name, use)).then((value) => value ?? null),
+    setItem: (name, value) => run((use) => set(name, value, use)),
+    removeItem: (name) => run((use) => del(name, use)),
   };
 }
 

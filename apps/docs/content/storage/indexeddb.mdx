@@ -64,13 +64,15 @@ IndexedDB refuses functions. If your store has actions in it, name the fields to
 
 ## A database of its own
 
-All entries are in the database `keyval-store`. To keep yours apart:
+All entries are in the database `keyval-store`. To keep yours apart, give the names of a database and of an object store in it:
 
 ```ts
-import { createStore } from "idb-keyval";
-
-createIdbStorage<Library>({ store: createStore("my-app", "state") });
+createIdbStorage<Library>({ store: ["my-app", "state"] });
 ```
+
+Persist creates them with the first load or save. Use one object store for each database, because a second one isn't created.
+
+`store` also takes a store from `createStore` of `idb-keyval`, or a function of your own that works like one.
 
 ## When the browser closes the connection
 
@@ -78,10 +80,10 @@ A browser can close the connection to IndexedDB while your page is open, for exa
 
 It has limits:
 
-- **A save that is being written at that moment** fails, and [`onError`](/help) gets the error. The next change saves everything.
+- **What is under way at that moment** fails, and [`onError`](/help) gets the error of a load or a save. The next change saves everything.
 - **Data that the browser has deleted** is gone. The next change saves what is on the page now.
-- **With a database of its own,** Persist has to have used it once. If the connection is lost before the first load, that load can fail.
-- **Your own calls** to `idb-keyval` with the same `store` are not repaired.
+- **A function as `store`** is yours, also one from `createStore`. Persist calls it as it is, and it has to open its connection again itself. Give the names if Persist should do it.
+- **If your app calls `idb-keyval` directly too,** and that connection is lost before Persist has loaded or saved anything in the default database, Persist can't use it until a reload.
 
 ## Other tabs
 
