@@ -1134,6 +1134,9 @@ const RENEW_AFTER = 1 / 100;
 /** The stores that are telling of a load right now. */
 const loading = /* @__PURE__ */ new WeakSet<object>();
 
+/** The store that a load is changing at this very moment. */
+let merging: object | undefined;
+
 /** What a write ends in. `unchanged`: there was nothing to write. */
 type WriteResult = boolean | "unchanged";
 
@@ -1247,6 +1250,8 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** `undefined` when nobody can say what the storage has. Then the next change is saved. */
   let known: Known | undefined;
+  /** While `knowStart` isn't sure yet. */
+  let starting: object | undefined;
   let lastTime = 0;
   const store = source.store ?? source;
   /** Each write is later than the one before, so that the time tells which one is there. */
@@ -1664,12 +1669,14 @@ export function persistSource<TState, TPersistedState = TState>(
     // Nor is the load of another part of this store, or one that the store tells of later.
     // It must not save what this tab has, since another tab may have saved something newer.
     if (
-      loading.has(store) &&
-      known &&
-      !known.isOnItsWay &&
-      formOfState(getPersistedSlice, known) === known.form
+      (starting ? merging === store : loading.has(store)) &&
+      (known
+        ? !known.isOnItsWay &&
+          formOfState(getPersistedSlice, known) === known.form
+        : starting)
     )
       return;
+    if (starting) known = starting = undefined;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.
@@ -1828,20 +1835,39 @@ export function persistSource<TState, TPersistedState = TState>(
     // Mark this as persist-core's own setState so the subscribe gate doesn't
     // record it as a user write to re-schedule (the merge is not a write event).
     internalSetState = true;
+    merging = store;
     loading.add(store);
     try {
       source.setState(() => merge(migratedState, source.getState()));
     } finally {
       internalSetState = false;
+      merging = undefined;
       // Some stores, such as Valtio, tell it only after this.
       setTimeout(() => loading.delete(store), 0);
     }
   };
 
-  /** At the start and after `clearStorage`, nobody has changed anything that isn't saved. */
+  /**
+   * At the start and after `clearStorage`, nobody has changed anything that isn't saved.
+   * That state is read a moment later: an effect of Vue, MobX or signals that attaches a
+   * store or clears its storage would run again with each change of what is read in it.
+   *
+   * The state may have changed until then, and some stores tell that a moment later still.
+   * So whatever is told before the second moment is over is a change, except for what
+   * a store tells while another part of it loads.
+   */
   const knowStart = (at: number) => {
-    const form = formOfState(getPersistedSlice, { at, form: null });
-    known = form === undefined ? form : { at, form };
+    known = undefined;
+    const mine = (starting = {});
+    void Promise.resolve()
+      .then(() => {
+        if (starting !== mine) return;
+        const form = formOfState(getPersistedSlice, { at, form: null });
+        known = form === undefined ? form : { at, form };
+      })
+      .then(() => {
+        if (starting === mine) starting = undefined;
+      });
   };
 
   /** What a load has found. Asked before the merge, which may change it in place. */
