@@ -2429,6 +2429,8 @@ export function persistSource<TState, TPersistedState = TState>(
     } finally {
       internalSetState = false;
       merging = undefined;
+      // Also after an error, since the store may have changed all the same.
+      if (writeAfterLoad) keepWaiting();
       // Some stores, such as Valtio, tell it only after this.
       setTimeout(() => loading.delete(store), 0);
     }
@@ -2697,7 +2699,10 @@ export function persistSource<TState, TPersistedState = TState>(
         resolved.migrated = false;
       }
       // The report of a change from before may come only now.
-      if (at === place && hasUntold() && isRealChange()) writeAfterLoad = true;
+      if (at === place && hasUntold() && isRealChange()) {
+        writeAfterLoad = true;
+        keepWaiting();
+      }
       const loaded = live ? readKnown(live, of) : undefined;
       const apply = () =>
         changeStore(() => applyResolvedState(resolved.state, at.options));
@@ -2714,7 +2719,6 @@ export function persistSource<TState, TPersistedState = TState>(
         );
         return;
       }
-      if (writeAfterLoad) keepWaiting();
       // The app may have gone to another place, and taken this state along.
       if (at !== place) knowStart(NOTHING.at, { isUnsaved: true });
       else if (resolved.migrated) at.known = undefined;
