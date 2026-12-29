@@ -1199,6 +1199,89 @@ describe("what still writes", () => {
     expect(parse(disk)).toMatchObject({ version: 3, buster: "b" });
   });
 
+  for (const later of [false, true]) {
+    it(`is a change right after a load and a clear, told ${later ? "later" : "at once"}`, async () => {
+      const disk = createDisk(new Map([["app", save({ theme: "dark" })]]));
+      const store = createSource({}, { later });
+      const api = await open(store, { storage: text(disk.sync) });
+      await api.rehydrate();
+      void api.clearStorage();
+      store.set({ theme: "red" });
+      await settle();
+      expect(parse(disk)?.state.theme).toBe("red");
+    });
+  }
+
+  // The loads of both parts end somewhere in these steps.
+  for (const parts of [1, 2]) {
+    it(`is a change right after a clear, at any moment of the start of ${parts} parts`, async () => {
+      for (let steps = 0; steps < 9; steps++) {
+        const disk = createDisk();
+        const other = createDisk(new Map([["ids", save({ id: "new" })]]));
+        const store = createSource({}, { later: true });
+        const partialize = ({ theme }: State) => ({ theme });
+        // So that the load of the other part comes on its own.
+        const storage = text(disk.slow());
+        const api = persistSource(store.source, {
+          name: "app",
+          storage,
+          partialize,
+        });
+        if (parts === 2)
+          persistSource(store.source, {
+            name: "ids",
+            storage: text(other.sync),
+            partialize: ({ id }): Part => ({ id }),
+          });
+        for (let i = 0; i < steps; i++) await null;
+        void api.clearStorage();
+        store.set({ theme: "red" });
+        await settle(10);
+        expect(parse(disk)?.state.theme, `${steps}`).toBe("red");
+      }
+    });
+  }
+
+  it("isn’t one from before a clear, once the start has loaded", async () => {
+    const disk = createDisk();
+    const store = createSource();
+    const storage = text(disk.sync);
+    const api = persistSource(store.source, { name: "app", storage });
+    store.set({ theme: "red" });
+    await null;
+    void api.clearStorage();
+    await settle();
+    expect(disk.entries.size).toBe(0);
+  });
+
+  it("isn’t an answer that arrives together with a clear", async () => {
+    const disk = createDisk();
+    const store = createSource();
+    const answers: (() => void)[] = [];
+    let isSlow = false;
+    const plain = text(disk.sync)!;
+    const storage: PersistStorage<Part> = {
+      ...plain,
+      peek: (name) =>
+        isSlow
+          ? new Promise((resolve) => {
+              answers.push(() => resolve(plain.getItem(name) as null));
+            })
+          : plain.peek!(name),
+    };
+    const api = await open(store, { storage });
+    store.set({ theme: "red" });
+    disk.entries.clear();
+    isSlow = true;
+    store.touch();
+    answers.shift()!();
+    await settle();
+    answers.shift()!();
+    void api.clearStorage();
+    await settle();
+    expect(disk.entries.size).toBe(0);
+  });
+
   it("is what `clearStorage` came too early for", async () => {
     const disk = createDisk();
     const store = createSource();
@@ -1224,6 +1307,7 @@ describe("what still writes", () => {
     api.setOptions({ throttleMs: 5 });
     store.set({ theme: "red" });
     void api.clearStorage();
+    await settle(1);
     // Another tab goes on, and this one takes its last change back.
     const newer = save({ theme: "blue" }, { timestamp: Date.now() + 5 });
     disk.entries.set("app", newer);
@@ -1248,6 +1332,7 @@ describe("what still writes", () => {
 
     // But not over what another tab has saved since.
     await api.clearStorage();
+    await settle(1);
     const newer = save({ theme: "blue" }, { timestamp: Date.now() + 5 });
     disk.entries.set("app", newer);
     store.touch();

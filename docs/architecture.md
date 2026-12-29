@@ -93,19 +93,21 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **`known` changes** in these places only:
 
-- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is. After `clearAll()`, a change of something else isn't either (`isGone`): at a logout, one part of a store must not come back because another one changes.
+- At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is. After `clearAll()`, a change of something else isn't either (`isGone`): at a logout, one part of a store must not come back because another one changes. That state is read one microtask later, never in the call: Vue, MobX and signals would make an effect that attaches a store or clears its storage run again with each change. Valtio and Vue tell a change one microtask late. So whatever is told before a second microtask is over makes `known` `undefined`, and is written, except for what a store tells at the very moment when another part of it loads (`merging`).
 - A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives. `isUnsaved` says so.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
 - A migration makes it `undefined`: nobody can say.
 - In a new place, it is the state of that moment too, but `isUnsaved`: the next notification writes.
 
+**No call reads the store,** since an effect around it would run again with each change. A change that waits, for the throttle or a load, was told already. So its slice is kept at that moment (`waiting`), and `setOptions` with another place and `flush` save that one. For most stores, this is only a reference. A source with `toPlain` pays with one copy for each change that waits. The adapters of Valtio, Pinia and MobX need no copy. They have `readNow`, an internal function that reads the store without the effect noticing. It isn't public: a source of an app works without it, except for a change that it hasn't told yet. `destroy()` still reads if something waits, and so do the listeners of a load that an app has set.
+
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
 
-**Stores that tell later.** Valtio and Vue tell a change a microtask after it. No store has to say that it is one of them:
+**Stores that tell later.** Valtio and Vue tell a change a microtask after it:
 
-- `hasUntold` compares the slice with `known` when nobody has told of a change: before another name or user, before a load goes into the store, and in `flush()`. Something different is a change that would be lost.
-- `late` is `known` for one microtask after a clear, or after another name if a change was still untold. A notification that finds the same slice then is the report of a change from before. It must not bring back what was cleared, or save it under the next name. The same goes for the `reset` of `switchTo`.
-- `typed` is the state at the start of the first load, if that is not the one of `known`. Changes from before that aren't saved, so they aren't untold either.
+- `hasUntold` compares the slice with `known` when nobody has told of a change: before another name or user (with `readNow`), before another one resets, and before a load goes into the store. Something different is a change that would be lost.
+- `late` is `known` for one microtask after a clear or another name, with `readNow`, and after the `reset` of `switchTo`. A notification that finds the same slice then is the report of a change from before. It must not bring back what was cleared, or save it under the next name.
+- What changed before the first load isn't saved. So if the store has told such a change, `known` is read again when that load begins.
 
 **The look** (`isMissing`) is for what no store tells:
 

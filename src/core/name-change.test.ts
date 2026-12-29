@@ -306,6 +306,17 @@ describe("another name", () => {
     expect(saved("a")).toMatchObject({ notes: ["x"], theme: "typed" });
   });
 
+  it("saves what waited for a load, also when a listener of its end throws", async () => {
+    save("a", { notes: ["x"] });
+    const { api, source } = await open({ backend: slowReads(5) });
+    source.setState((all) => ({ ...all, theme: "typed" }));
+    api.onFinishHydration(() => {
+      throw new Error("no way");
+    });
+    await settle(30);
+    expect(saved("a")).toMatchObject({ notes: ["x"], theme: "typed" });
+  });
+
   it("saves what waited for a load when its end brings another name", async () => {
     for (const where of ["onFinishHydration", "onRehydrateStorage"]) {
       const { backend } = createSlow();
@@ -1550,6 +1561,7 @@ describe("a change of something that isn’t saved", () => {
       partialize: ({ notes, theme }) => ({ notes, theme }),
       source: {
         ...inner,
+        ...(isLater && { readNow: (read: () => unknown) => read() }),
         subscribe: (listener) =>
           inner.subscribe(() =>
             isLater ? queueMicrotask(listener) : listener(),

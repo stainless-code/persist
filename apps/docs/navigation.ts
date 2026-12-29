@@ -58,6 +58,7 @@ export const sidebar = [
     label: "Guides",
     items: [
       "/guides/save-a-part",
+      "/guides/two-storages",
       "/guides/drafts",
       "/guides/inspect",
       "/guides/change-the-shape",
@@ -65,6 +66,7 @@ export const sidebar = [
       "/guides/old-data",
       "/guides/several-tabs",
       "/guides/several-users",
+      "/guides/theme-without-flash",
       "/guides/server",
       "/guides/set-map-date",
       "/guides/encrypt",

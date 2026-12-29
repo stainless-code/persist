@@ -362,6 +362,36 @@ it("stops watching when it is destroyed", async () => {
   expect(setItem).toHaveBeenCalledTimes(1);
 });
 
+/** What an app does with it: attach once a user is there, clear when nobody is. */
+describe("in an `autorun`", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+  for (const call of ["persistObservable", "clearStorage"] as const) {
+    it(`\`${call}\` doesn’t make it run again with each change`, async () => {
+      const memory = new MemoryStorage();
+      const store = observable({ count: 0 });
+      const options = { name: "app", storage: createJSONStorage(() => memory) };
+      const saved =
+        call === "clearStorage" && persistObservable(store, options);
+      await settle();
+      let runs = 0;
+      const stop = autorun(() => {
+        if (++runs > 9) return; // Or it would never end.
+        if (saved) void saved.clearStorage();
+        else persistObservable(store, options);
+      });
+      await settle();
+      for (let i = 0; i < 3; i++) {
+        runInAction(() => store.count++);
+        await settle();
+      }
+      expect(runs).toBe(1);
+      expect(memory.getItem("app")).toContain('"count":3');
+      stop();
+    });
+  }
+});
+
 describe("mobx dependency isolation", () => {
   itImportsOnlyFromCore(new URL("./mobx.ts", import.meta.url));
 });

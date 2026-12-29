@@ -1,7 +1,11 @@
 // mobx source adapter — peer `mobx` >=6.0.0.
-import { observe, runInAction, toJS } from "mobx";
+import { observe, runInAction, toJS, untracked } from "mobx";
 
-import type { PersistApi, PersistOptions } from "../../core/persist-core";
+import type {
+  PersistApi,
+  PersistOptions,
+  ReadableSource,
+} from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
 
 /**
@@ -56,34 +60,33 @@ export function persistObservable<
 ): PersistApi<TState, TPersistedState> {
   // The fields of the copy that a merge got, as they were then.
   let given = {} as TState;
-  return persistSource(
-    {
-      store: observable,
-      getState: () => {
-        const copy = toJS(observable);
-        given = { ...copy };
-        return copy;
-      },
-      setState: (updater) => {
-        // runInAction — Object.assign on an observable throws under
-        // `configure({ enforceActions: "always" })` outside an action.
-        runInAction(() => {
-          const next = updater(toJS(observable));
-          // A field that the merge gave back as it was stays the object it is, such
-          // as a store that this one refers to.
-          const now = toJS(observable);
-          for (const key of Object.keys(next) as (keyof TState)[]) {
-            const isBack =
-              next[key] === given[key] && isUntouched(next[key], now[key]);
-            if (!isBack) observable[key] = next[key];
-          }
-        });
-      },
-      subscribe: (listener) => {
-        const unsub = observe(observable, () => listener());
-        return { unsubscribe: unsub };
-      },
+  const source: ReadableSource<TState> = {
+    store: observable,
+    readNow: untracked,
+    getState: () => {
+      const copy = toJS(observable);
+      given = { ...copy };
+      return copy;
     },
-    options,
-  );
+    setState: (updater) => {
+      // runInAction — Object.assign on an observable throws under
+      // `configure({ enforceActions: "always" })` outside an action.
+      runInAction(() => {
+        const next = updater(toJS(observable));
+        // A field that the merge gave back as it was stays the object it is, such
+        // as a store that this one refers to.
+        const now = toJS(observable);
+        for (const key of Object.keys(next) as (keyof TState)[]) {
+          const isBack =
+            next[key] === given[key] && isUntouched(next[key], now[key]);
+          if (!isBack) observable[key] = next[key];
+        }
+      });
+    },
+    subscribe: (listener) => {
+      const unsub = observe(observable, () => listener());
+      return { unsubscribe: unsub };
+    },
+  };
+  return persistSource(source, options);
 }

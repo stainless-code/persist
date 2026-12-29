@@ -1,7 +1,11 @@
 // valtio source adapter — peer `valtio` >=1.0.0.
 import { snapshot, subscribe } from "valtio/vanilla";
 
-import type { PersistApi, PersistOptions } from "../../core/persist-core";
+import type {
+  PersistApi,
+  PersistOptions,
+  ReadableSource,
+} from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
 
 type Parts = Record<PropertyKey, unknown>;
@@ -68,27 +72,27 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
   proxyObject: TState,
   options: PersistOptions<TState, TPersistedState>,
 ): PersistApi<TState, TPersistedState> {
-  return persistSource(
-    {
-      store: proxyObject,
-      getState: () => snapshot(proxyObject) as TState,
-      setState: (updater) => {
-        const before = snapshot(proxyObject) as TState;
-        const next = updater(before);
-        const revive = withLiveParts(before, proxyObject);
-        const live = proxyObject as Parts;
-        for (const key of enumerableKeys(next)) {
-          const value = (next as Parts)[key];
-          if (!Object.is(value, (before as Parts)[key])) {
-            live[key] = revive(value);
-          }
+  const source: ReadableSource<TState> = {
+    store: proxyObject,
+    // No effect notices who reads a proxy.
+    readNow: (read) => read(),
+    getState: () => snapshot(proxyObject) as TState,
+    setState: (updater) => {
+      const before = snapshot(proxyObject) as TState;
+      const next = updater(before);
+      const revive = withLiveParts(before, proxyObject);
+      const live = proxyObject as Parts;
+      for (const key of enumerableKeys(next)) {
+        const value = (next as Parts)[key];
+        if (!Object.is(value, (before as Parts)[key])) {
+          live[key] = revive(value);
         }
-      },
-      subscribe: (listener) => {
-        const unsub = subscribe(proxyObject, () => listener());
-        return { unsubscribe: unsub };
-      },
+      }
     },
-    options,
-  );
+    subscribe: (listener) => {
+      const unsub = subscribe(proxyObject, () => listener());
+      return { unsubscribe: unsub };
+    },
+  };
+  return persistSource(source, options);
 }

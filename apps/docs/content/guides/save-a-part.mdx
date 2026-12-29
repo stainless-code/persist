@@ -7,6 +7,7 @@ search:
   boost: 1
   keywords: ["partialize", "skipPersist", "whitelist", "blacklist", "pick fields"]
 related:
+  - /guides/two-storages
   - /guides/change-the-shape
   - /reference/options
 ---
@@ -25,6 +26,7 @@ After a reload, the saved fields go over the defaults of your store. Everything 
 
 ## When you need it
 
+- **Two parts belong in two storages,** such as the settings for good and a filter for this tab. [Save them one by one](/guides/two-storages).
 - **Your store has actions in it and you save in IndexedDB.** It refuses functions. [Zustand](/stores/zustand#actions-and-indexeddb) has the example.
 - **A part of your state belongs to this visit only,** such as the scroll position.
 - **A part is secret,** such as a token. Leave it out, or save it [somewhere safer](/storage/react-native#secure-store).

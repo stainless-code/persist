@@ -12,6 +12,7 @@ import type {
   PersistableSource,
   PersistApi,
   PersistOptions,
+  ReadableSource,
   StateStorage,
 } from "./persist-core";
 
@@ -36,6 +37,15 @@ beforeEach(() => {
 });
 afterEach(() => {
   world.window = before;
+});
+
+/** As Valtio and Pinia do, with their adapters. */
+const tellLater = (
+  source: PersistableSource<Notes>,
+): ReadableSource<Notes> => ({
+  ...source,
+  readNow: (read) => read(),
+  subscribe: (listener) => source.subscribe(() => queueMicrotask(listener)),
 });
 
 /** What is saved under a name. */
@@ -371,11 +381,7 @@ describe("switchTo", () => {
     for (const isLast of [true, false]) {
       const source = createMockSource<Notes>({ notes: [] });
       const all = await open({
-        source: {
-          ...source,
-          subscribe: (listener) =>
-            source.subscribe(() => queueMicrotask(listener)),
-        },
+        source: tellLater(source),
       });
       if (!isLast) save("b", { notes: ["old b"] });
       const rawB = memory.getItem("b");
@@ -392,11 +398,7 @@ describe("switchTo", () => {
   it("keeps what a listener of the last save changes in such a store", async () => {
     const source = createMockSource<Notes>({ notes: [] });
     const all = await open({
-      source: {
-        ...source,
-        subscribe: (listener) =>
-          source.subscribe(() => queueMicrotask(listener)),
-      },
+      source: tellLater(source),
       throttleMs: 1000,
     });
     all.type("by a");
@@ -570,11 +572,7 @@ describe("switchTo", () => {
     const source = createMockSource<Notes>({ notes: [] });
     const all = await open({
       backend: slowReads(5, 20),
-      source: {
-        ...source,
-        subscribe: (listener) =>
-          source.subscribe(() => queueMicrotask(listener)),
-      },
+      source: tellLater(source),
     });
     all.source.setState((state) => ({ ...state, notes: ["one"] }));
     await settle(1);
@@ -598,11 +596,7 @@ describe("switchTo", () => {
       onRehydrateStorage: () => {
         if (isBroken) throw new Error("broken");
       },
-      source: {
-        ...source,
-        subscribe: (listener) =>
-          source.subscribe(() => queueMicrotask(listener)),
-      },
+      source: tellLater(source),
     });
     all.type("early");
     await Promise.resolve();
@@ -797,11 +791,7 @@ describe("switchTo", () => {
     const all = await open({
       onError: () => all.api.destroy(),
       backend: full((name) => name === "a"),
-      source: {
-        ...source,
-        subscribe: (listener) =>
-          source.subscribe(() => queueMicrotask(listener)),
-      },
+      source: tellLater(source),
     });
     await settle();
     all.type("by a");
@@ -884,11 +874,7 @@ describe("switchTo", () => {
         },
       },
       // The change by `reset` is told only when the load has failed already.
-      source: {
-        ...source,
-        subscribe: (listener) =>
-          source.subscribe(() => queueMicrotask(listener)),
-      },
+      source: tellLater(source),
     });
     all.type("by a");
     await all.api.switchTo("b", emptyOf(all));
@@ -901,14 +887,7 @@ describe("switchTo", () => {
 });
 
 describe("`switchTo` after a clear", () => {
-  const openLater = () => {
-    const source = createMockSource<Notes>({ notes: [] });
-    return {
-      ...source,
-      subscribe: (listener: () => void) =>
-        source.subscribe(() => queueMicrotask(listener)),
-    };
-  };
+  const openLater = () => tellLater(createMockSource<Notes>({ notes: [] }));
 
   it("saves what was typed when the clear was over long ago", async () => {
     for (const source of [

@@ -542,6 +542,15 @@ export interface PersistableSource<TState> {
   store?: object;
 }
 
+/** @internal */
+export interface ReadableSource<TState> extends PersistableSource<TState> {
+  /**
+   * Reads the state in a call, so that an effect around the call doesn't notice. Valtio and
+   * Pinia tell a change a moment later, and without this, nobody would know of it yet.
+   */
+  readNow: <T>(read: () => T) => T;
+}
+
 /**
  * Clear-callback registry for persisted stores. The core has no ambient
  * module state and never auto-registers: a store joins a registry only via
@@ -1332,8 +1341,6 @@ interface Known {
   isUnsaved?: boolean;
   /** By `clearAll`, as at a logout. Only a change of this brings it back. */
   isGone?: boolean;
-  /** The state when the first load began. What was typed before that is no change. */
-  typed?: Form;
   /** `merge`, a codec or a schema has changed what was loaded, and that isn't saved yet. */
   isOwed?: boolean;
 }
@@ -1346,6 +1353,9 @@ const RENEW_AFTER = 1 / 100;
 
 /** The stores that are telling of a load right now. */
 const loading = /* @__PURE__ */ new WeakSet<object>();
+
+/** The store that a load is changing at this very moment. */
+let merging: object | undefined;
 
 /** What a write ends in. `unchanged`: there was nothing to write. */
 type WriteResult = boolean | "unchanged";
@@ -1450,8 +1460,14 @@ export function persistSource<TState, TPersistedState = TState>(
   let isFresh = false;
   /** To see whether something was saved since the clear. */
   let clearedCount = 0;
-  /** For a moment, the state of a clear or of a new place: a store may tell it only now. */
-  let late: Known | undefined;
+  /** Most stores don't have it. See `waiting`. */
+  const { readNow } = source as Partial<ReadableSource<TState>>;
+  /**
+   * What the store has told, and what isn't saved yet. For a call that leaves this place or
+   * saves it now: it must not read the store, since an effect of Vue, MobX or signals around
+   * it would run again with each change. `typed` is all of the state, during a first load.
+   */
+  let waiting: { slice?: TPersistedState; typed?: TState } | undefined;
   /** Goes up with each change that the store tells. */
   let changeCount = 0;
 
@@ -1474,6 +1490,8 @@ export function persistSource<TState, TPersistedState = TState>(
     leaves: number;
     /** What it writes, or `null` when it removes. */
     entry?: StorageValue<TPersistedState> | null;
+    /** What it wrote first, before `retryWrite` made something else of it. */
+    slice?: TPersistedState;
     /** `retryWrite` has it now, so a newer generation ends it. */
     isRetry?: boolean;
     promise?: Promise<WriteResult>;
@@ -1495,7 +1513,7 @@ export function persistSource<TState, TPersistedState = TState>(
     /** The latest one, as long as it is on its way. */
     save?: Save;
     /** The latest change isn't in the storage, and nothing tries to save it any more. */
-    hasFailed?: boolean;
+    failed?: Save;
     /** Goes up when nothing older may be saved here: after a clear, or a save of now. */
     saveCount: number;
     /** See `finishLoad`. */
@@ -1524,7 +1542,7 @@ export function persistSource<TState, TPersistedState = TState>(
   let isLeaving = false;
 
   /** Another place comes. What waits is saved in the old one first. */
-  const leavePlace = (hasFailed = false) => {
+  const leavePlace = (untold = hasUntoldNow, isLast = false) => {
     const at = place;
     isLeaving = true;
     try {
@@ -1533,14 +1551,15 @@ export function persistSource<TState, TPersistedState = TState>(
         if (
           throttleTimer === undefined &&
           !(writeAfterLoad && at.isLoaded) &&
-          !(hasFailed && pass === 0) &&
-          !((hasHydratedFlag || at.isLoaded) && hasUntold())
+          !(at.failed && isLast && pass === 0) &&
+          !((hasHydratedFlag || at.isLoaded) && untold())
         )
           break;
         cancelPendingWrite();
         // Something has changed since a clear, also if the store hasn't told it yet.
         writeAfterLoad = isCleared = false;
-        writeSafe();
+        if (pass === 0) waiting ??= at.failed && (at.save ?? at.failed);
+        writeSafe(writeWaiting);
         // It may also have gone to another place itself.
         if (at !== place) return;
       }
@@ -1573,7 +1592,6 @@ export function persistSource<TState, TPersistedState = TState>(
   const enterPlace = (
     newOptions: PersistOptions<TState, TPersistedState>,
     newStorage: PersistStorage<TPersistedState>,
-    isTold: boolean,
   ) => {
     leaveCount++;
     leftPlaces.add(place);
@@ -1590,9 +1608,10 @@ export function persistSource<TState, TPersistedState = TState>(
     if (place.options.version !== options.version) place.start = {};
     place.options = options;
     place.storage = newStorage;
-    place.isLoaded = place.hasFailed = false;
+    place.isLoaded = false;
+    place.failed = undefined;
     place.isBack = true;
-    rememberState(0, true, isTold);
+    knowStart(NOTHING.at, { isUnsaved: true });
   };
   /** Whether a save from before the app came back is still on its way. */
   const followSave = () => {
@@ -1621,10 +1640,17 @@ export function persistSource<TState, TPersistedState = TState>(
   // generation and abandons SILENTLY on mismatch: a stale shrunk state must
   // never clobber fresher state (or resurrect a removed key).
 
+  /** While `knowStart` isn't sure yet. */
+  let starting: Partial<Known> | undefined;
+  /** With `readNow`, the state of `knowStart` for a moment: the store may tell it only now. */
+  let late: Known | undefined;
   let lastTime = 0;
   const store = source.store ?? source;
   /** Each write is later than the one before, so that the time tells which one is there. */
   const nextTime = () => (lastTime = Math.max(Date.now(), lastTime + 1));
+
+  const toPlain = <T>(value: T): T =>
+    source.toPlain ? source.toPlain(value) : value;
 
   // Envelope built fresh per attempt (retry included): always stamp
   // `timestamp` (cheap, backward compatible) so `maxAge` expiry has a basis;
@@ -1635,17 +1661,17 @@ export function persistSource<TState, TPersistedState = TState>(
     { buster, version }: PersistOptions<TState, TPersistedState>,
     timestamp = nextTime(),
   ): StorageValue<TPersistedState> => ({
-    state: source.toPlain ? source.toPlain(state) : state,
+    state: toPlain(state),
     version,
     timestamp,
     ...(buster !== undefined ? { buster } : {}),
   });
 
-  const attemptWrite = (at: Place, save: Save, state: TPersistedState) =>
-    at.storage.setItem(
-      at.options.name,
-      (save.entry = buildEnvelope(state, save.options)),
-    );
+  const attemptWrite = (at: Place, save: Save, state: TPersistedState) => {
+    save.entry = buildEnvelope(state, save.options);
+    if (!save.isRetry) save.slice = save.entry.state;
+    return at.storage.setItem(at.options.name, save.entry);
+  };
 
   /**
    * What the storage has for this entry. It is `old` itself, if that is the same, and
@@ -1682,36 +1708,16 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
-  /** After a clear, or in a new place: what is there isn't the state, but no news either. */
-  const rememberState = (at: number, isUnsaved?: boolean, isTold?: boolean) => {
-    const form = formOfState({ at, form: null });
-    const mine: Known | undefined =
-      form === undefined ? form : { at, form, isUnsaved, of: options };
-    place.known = mine;
-    if (isTold) return;
-    late = mine;
-    // The report of a change from before comes before this.
-    void Promise.resolve().then(() => {
-      if (late === mine) late = undefined;
-    });
-  };
-
-  /** Persist has changed it, here or in another store. What `clearAll` has removed stays gone. */
-  const rememberMoved = () => {
-    const isGone = place.known?.isGone;
-    rememberState(NOTHING.at);
-    if (place.known) place.known.isGone = isGone;
-  };
-
   /** Whether a change is there that the store hasn't told yet, as Valtio and Vue do later. */
   const hasUntold = () => {
     const { known } = place;
     if (!known || needsReset || internalSetState || isDestroyed) return false;
-    const last = known.typed === undefined ? known.form : known.typed;
     // With the options of then: another `version` is no change by the app.
-    const form = formOfState({ ...known, form: last }, known.of);
-    return form !== undefined && form !== last;
+    const form = formOfState(known, known.of);
+    return form !== undefined && form !== known.form;
   };
+  /** The same in a call. Most stores have told everything by then. */
+  const hasUntoldNow = () => !!readNow?.(hasUntold);
 
   // The `retryWrite` loop, entered only after a first failure with the
   // option configured (contract on the `retryWrite` option JSDoc). Generation
@@ -1826,12 +1832,14 @@ export function persistSource<TState, TPersistedState = TState>(
     save: Save,
     before?: Save,
     canRetry?: boolean,
+    state = getPersistedSlice(save.options),
   ): WriteResult | Promise<WriteResult> => {
-    const state = getPersistedSlice(save.options);
     const { known } = at;
     const form = formOfState(known, save.options, () => state);
     at.isBack = false;
     at.isLoaded = true;
+    // The one that `migrate` writes back comes before a change that waits for the load.
+    if (at === place && !writeAfterLoad) waiting = undefined;
     if (known && !known.isUnsaved && form === known.form && isSure(form)) {
       // An older save may still be on its way.
       at.save = before;
@@ -1841,6 +1849,30 @@ export function persistSource<TState, TPersistedState = TState>(
     at.saveCount++;
     at.known = undefined;
     return saveSlice(at, save, state, canRetry, form);
+  };
+
+  const getPlainSlice = () => toPlain(getPersistedSlice());
+  const getPlainState = () => toPlain(source.getState());
+  /** In a call. */
+  const writeWaiting = (at: Place, save: Save, before?: Save) =>
+    saveMemory(
+      at,
+      save,
+      before,
+      true,
+      readNow ? readNow(getPlainSlice) : waiting?.slice,
+    );
+  const keepWaiting = () => {
+    waiting = undefined;
+    if (readNow) return;
+    try {
+      waiting = {
+        slice: getPlainSlice(),
+        typed: place.isLoaded ? undefined : getPlainState(),
+      };
+    } catch {
+      // Saving it reports that.
+    }
   };
 
   const saveSlice = (
@@ -1857,6 +1889,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // loop must not resurrect a key the removal just deleted.
     if (save.options.skipPersist?.(state)) {
       save.entry = null;
+      save.slice = toPlain(state);
       const removal = at.storage.removeItem(at.options.name);
       return know(at, save, null, removal, (error) => {
         throw error;
@@ -2056,7 +2089,7 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       const isNews = save === latestWrite || at !== place;
       if (save === latestWrite) {
-        at.hasFailed = !result;
+        at.failed = result ? undefined : save;
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
           setSaveStatus(result ? "saved" : "failed");
@@ -2149,6 +2182,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // must not wait for a timer that ends in the next place. See `leavePlace`.
     if (isLeaving) {
       writeAfterLoad = true;
+      keepWaiting();
       return;
     }
     if (options.throttleMs === undefined || isOutdated) {
@@ -2165,6 +2199,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // in-flight retry loop") must hold even while the newer state sits in
     // the timer, or a stale shrunk payload could land mid-window.
     place.writeGeneration++;
+    if (!waiting) keepWaiting();
     // Before the status, whose listeners may leave this place: then it is saved here.
     // Later calls coalesce into the pending flush.
     throttleTimer ??= setTimeout(() => {
@@ -2184,7 +2219,8 @@ export function persistSource<TState, TPersistedState = TState>(
   /** Something has changed. `false` if that is only an answer to what Persist has changed. */
   const isRealChange = (): boolean => {
     if (!isCleared) return true;
-    if (ownChanges > ownChangesHere) {
+    // Right after a clear, only what comes at the very moment of a load is one.
+    if (ownChanges > ownChangesHere && (!starting || merging || moves.size)) {
       rememberMoved();
       return false;
     }
@@ -2201,27 +2237,34 @@ export function persistSource<TState, TPersistedState = TState>(
   const sourceSubscription = source.subscribe(() => {
     // The persist-core-driven merge is not a user write.
     if (internalSetState || needsReset) return;
+    // A change of now takes the place of one that waits, also if it takes that back.
+    if (waiting) keepWaiting();
     // Nor is the load of another part of this store, or what the store tells only later. It
     // must not save what this tab has, since another tab may have saved something newer.
     const { known } = place;
     const isMoved = moves.size > 0 && isMovedBy(neighbour);
     if (
-      known &&
-      (known === late ||
-        isMoved ||
-        known.isGone ||
-        (loading.has(store) && !known.isUnsaved && isSure(known.form))) &&
-      formOfState(known) === known.form
+      starting
+        ? merging === store
+        : known &&
+          (known === late ||
+            isMoved ||
+            known.isGone ||
+            (loading.has(store) && !known.isUnsaved && isSure(known.form))) &&
+          formOfState(known) === known.form
     )
       return;
     if (isMoved) return beMoved();
     changeCount++;
     if (!isRealChange()) return;
+    if (starting) place.known = starting = undefined;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.
-      if (known && isSure(known.form) && !hasUntold()) return;
+      const now = place.known;
+      if (now && isSure(now.form) && !hasUntold()) return;
       writeAfterLoad = true;
+      if (!waiting) keepWaiting();
       if (isLoading && !isOutdated) setSaveStatus("saving");
       return;
     }
@@ -2379,14 +2422,56 @@ export function persistSource<TState, TPersistedState = TState>(
     // Mark this as persist-core's own setState so the subscribe gate doesn't
     // record it as a user write to re-schedule (the merge is not a write event).
     internalSetState = true;
+    merging = store;
     loading.add(store);
     try {
       source.setState(() => merge(migratedState, source.getState()));
     } finally {
       internalSetState = false;
+      merging = undefined;
       // Some stores, such as Valtio, tell it only after this.
       setTimeout(() => loading.delete(store), 0);
     }
+  };
+
+  /** Nobody has changed anything since. Not in a call, see `knowStart`. */
+  const knowNow = (at: number, more?: Partial<Known>) => {
+    starting = undefined;
+    readKnownState(at, more);
+    const mine = (late = place.known);
+    void Promise.resolve().then(() => {
+      if (late === mine) late = undefined;
+    });
+  };
+  /** Persist has changed it, here or in another store. What `clearAll` has removed stays gone. */
+  const rememberMoved = () =>
+    knowNow(NOTHING.at, { isGone: (starting ?? place.known)?.isGone });
+  const readKnownState = (at: number, more?: Partial<Known>) => {
+    const form = formOfState({ at, form: null });
+    place.known =
+      form === undefined ? form : { at, form, of: options, ...more };
+  };
+
+  /**
+   * At the start, after a clear and in a new place, nobody has changed anything yet. That
+   * state is read a moment later: an effect of Vue, MobX or signals that attaches a store,
+   * clears its storage or sets a name would run again with each change of what is read in it.
+   *
+   * The state may have changed until then, and some stores tell that a moment later still.
+   * So whatever is told before the second moment is over is a change, except for what
+   * a store tells while another part of it loads.
+   */
+  const knowStart = (at: number, more?: Partial<Known>) => {
+    if (readNow) return readNow(() => knowNow(at, more));
+    place.known = undefined;
+    const mine = (starting = { ...more });
+    void Promise.resolve()
+      .then(() => {
+        if (starting === mine) readKnownState(at, more);
+      })
+      .then(() => {
+        if (starting === mine) starting = undefined;
+      });
   };
 
   /** What a load has found. Asked before the merge, which may change it in place. */
@@ -2488,9 +2573,9 @@ export function persistSource<TState, TPersistedState = TState>(
     // A change from before the first load. After one, it is a change that still waits for
     // the listeners of its end, and one of them has called this.
     if (!isLoading && !hasHydratedFlag) {
+      const { at: time = NOTHING.at, isUnsaved, isGone } = place.known ?? {};
+      if (writeAfterLoad && !starting) knowStart(time, { isUnsaved, isGone });
       writeAfterLoad = false;
-      const { known } = place;
-      if (known) known.typed = formOfState(known, known.of);
     }
     isLoadedTwice = writeAfterLoad && (hasHydratedFlag || isLoadedTwice);
     hasHydratedFlag = isWritingBack = false;
@@ -2576,9 +2661,7 @@ export function persistSource<TState, TPersistedState = TState>(
                 unsaved &&
                 passText(unsaved, {
                   ...unsaved,
-                  state: source.toPlain
-                    ? source.toPlain(unsaved.state)
-                    : unsaved.state,
+                  state: toPlain(unsaved.state),
                 }),
             };
       if (expired && !isOutdated && !isStale()) {
@@ -2631,8 +2714,9 @@ export function persistSource<TState, TPersistedState = TState>(
         );
         return;
       }
+      if (writeAfterLoad) keepWaiting();
       // The app may have gone to another place, and taken this state along.
-      if (at !== place) rememberState(0, true);
+      if (at !== place) knowStart(NOTHING.at, { isUnsaved: true });
       else if (resolved.migrated) at.known = undefined;
       else if (live && resolved.state !== undefined) {
         knowLoaded(loaded);
@@ -2681,7 +2765,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // invocation's settled-sentinel (the version guard above excludes a
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
-      if (hasHydratedFlag) return;
+      if (hasHydratedFlag) return scheduleWaitingWrite();
       try {
         settleHydration(at, postRehydrationCallback, { error });
       } catch (settleError) {
@@ -2760,16 +2844,17 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /**
    * Saves what waits. What was typed before the first load is over needs that load, too. So
-   * for that, it returns what to do if the state is about to go.
+   * for that, it returns what to do if the state is about to go. A call must not read the
+   * store, see `waiting`.
    */
-  const saveWaiting = (): (() => void) | undefined => {
+  const saveWaiting = (untold = hasUntoldNow): (() => void) | undefined => {
     const at = place;
     const of = options;
     if (
       clearing ||
       isFresh ||
       (isAllCleared && openClears > 0) ||
-      (isCleared && !hasUntold())
+      (isCleared && !untold())
     ) {
       // It was saved since, and must go again.
       if (clearedCount !== at.saveCount) {
@@ -2780,10 +2865,11 @@ export function persistSource<TState, TPersistedState = TState>(
     } else if (isOutdated) {
       // This tab saves nothing.
     } else if (hasHydratedFlag || at.isLoaded) {
-      leavePlace(at.hasFailed);
-    } else if (isLoading && (writeAfterLoad || hasUntold())) {
-      const state = source.getState();
-      const typed = source.toPlain ? source.toPlain(state) : state;
+      leavePlace(untold, true);
+    } else if (isLoading && (writeAfterLoad || untold())) {
+      const typed = readNow
+        ? readNow(getPlainState)
+        : (waiting?.typed ?? getPlainState());
       return () => {
         const finishing = finishLoad(at, of, typed)
           .catch(throwLater)
@@ -2834,7 +2920,9 @@ export function persistSource<TState, TPersistedState = TState>(
     const isReset = kind === "reset";
     let finish: typeof finishTyped;
     try {
-      finish = saveWaiting();
+      // The state of now, whatever the store has told.
+      if (hasUntold()) waiting = undefined;
+      finish = saveWaiting(hasUntold);
     } catch (error) {
       throwLater(error);
     }
@@ -2906,7 +2994,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (isOver()) return;
     isDeparting = false;
     isLoading = true;
-    enterPlace({ ...options, name }, storage!, true);
+    enterPlace({ ...options, name }, storage!);
     const before = source.getState();
     // Some stores make a new object each time, and this says nothing then.
     const isStable = before === source.getState();
@@ -2938,7 +3026,7 @@ export function persistSource<TState, TPersistedState = TState>(
     needsReset = isCleared = isAllCleared = isFresh = false;
     clearing = undefined;
     isBroughtBack = undefined;
-    rememberState(NOTHING.at);
+    knowNow(NOTHING.at);
     if (inspection) {
       const state = source.getState();
       if (!source.toPlain && state === before && state !== emptyState) {
@@ -3014,8 +3102,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
       writeAfterLoad = false;
-      rememberState(nextTime());
-      if (at.known) at.known.isGone = openClears > 0;
+      knowStart(nextTime(), { isGone: openClears > 0 });
       isCleared = true;
       isFresh = isAllCleared = false;
       clearing = undefined;
@@ -3024,7 +3111,7 @@ export function persistSource<TState, TPersistedState = TState>(
       leftPlaces.add(at);
     }
     endSaves(at);
-    at.hasFailed = false;
+    at.failed = undefined;
     if (isHere) clearedCount = at.saveCount;
     // A listener of the status may go on to another place before this one is done. And
     // whoever comes back to it before the end must not read what is being removed.
@@ -3060,7 +3147,6 @@ export function persistSource<TState, TPersistedState = TState>(
       const isElsewhere =
         name !== options.name || !isSameStorage(next, storage!);
       const before = options;
-      const isTold = !hasUntold();
       try {
         if (isElsewhere) leavePlace();
       } finally {
@@ -3076,10 +3162,11 @@ export function persistSource<TState, TPersistedState = TState>(
           // The code of a tab stays old, wherever it saves.
           if (isOtherVersion) isOutdated = false;
           if (isElsewhere) {
-            enterPlace(merged, next, isTold && !hasUntold());
+            enterPlace(merged, next);
             followSave();
           } else {
             if (isOtherVersion) place.start = {};
+            if (merged.partialize !== options.partialize) waiting = undefined;
             place.options = options = merged;
             place.storage = storage = next;
           }
@@ -3117,15 +3204,15 @@ export function persistSource<TState, TPersistedState = TState>(
           await loadEnd();
           continue;
         }
-        // The store tells it in a moment.
-        if (!hasWaited && !throttleTimer && hasHydratedFlag && hasUntold()) {
+        // A store may tell its last change only in a moment.
+        if (!hasWaited && throttleTimer === undefined) {
           hasWaited = true;
           await Promise.resolve();
           continue;
         }
         if (throttleTimer !== undefined) {
           cancelPendingWrite();
-          writeSafe();
+          writeSafe(writeWaiting);
         }
         if (looking) {
           const mine = looking;
@@ -3207,7 +3294,7 @@ export function persistSource<TState, TPersistedState = TState>(
   neighbours.add(asNeighbour);
   if (inspection) emptyState = source.getState();
   // Nobody has changed anything yet, so there is nothing to save.
-  rememberState(NOTHING.at);
+  knowStart(NOTHING.at);
   // After the devtools know the store, so that they hear of the first load too.
   if (!options.skipHydration) {
     void hydrate();
