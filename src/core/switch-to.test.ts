@@ -719,6 +719,22 @@ describe("switchTo", () => {
     expect(all.api.getOptions().name).toBe("a");
   });
 
+  it("rejects only where somebody waits, when a listener has switched too", async () => {
+    // An unhandled rejection would fail this test.
+    const all = await open({ throttleMs: 1000 });
+    all.type("by a");
+    let inner: Promise<void> | undefined;
+    all.api.onSaveStatus(() => {
+      inner ??= all.api.switchTo("c", emptyOf(all));
+      inner.catch(() => {});
+    });
+    const outer = all.api.switchTo("b", emptyOf(all));
+    all.api.destroy();
+    expect(outer).rejects.toThrow("`destroy`");
+    await settle();
+    expect(inner).toBeDefined();
+  });
+
   it("doesn’t start a stopped tab again, but shows what it can read", async () => {
     let outdated = 0;
     save("b", { notes: ["old b"] });
@@ -790,6 +806,166 @@ describe("switchTo", () => {
     expect(source.state).toEqual({ notes: [] });
     expect(saved("b")).toEqual({ notes: ["old b"] });
     expect(saved("a")).toEqual({ notes: ["by a"] });
+  });
+});
+
+describe("`switchTo` after a clear", () => {
+  const openLater = (tellsLater?: boolean) => {
+    const source = createMockSource<Notes>({ notes: [] });
+    return {
+      ...source,
+      subscribe: (listener: () => void) =>
+        source.subscribe(() => queueMicrotask(listener)),
+      tellsLater,
+    };
+  };
+
+  it("saves what was typed when the clear was over long ago", async () => {
+    for (const source of [
+      createMockSource<Notes>({ notes: [] }),
+      openLater(),
+    ]) {
+      const registry = createPersistRegistry();
+      const all = await open({ registry, source });
+      all.type("cleared");
+      await settle();
+      await registry.clearAll();
+      await settle();
+      source.setState(() => ({ notes: ["new"] }));
+      await all.api.switchTo("b", emptyOf(all));
+      expect(saved("a")).toEqual({ notes: ["new"] });
+      memory.clear();
+    }
+  });
+
+  it("saves a change right after `clearStorage`, but none from before", async () => {
+    for (const tellsLater of [undefined, true]) {
+      for (const isChanged of [false, true]) {
+        const all = await open({ source: openLater(tellsLater) });
+        all.type("before");
+        void all.api.clearStorage();
+        if (isChanged) all.source.setState(() => ({ notes: ["after"] }));
+        await all.api.switchTo("b", emptyOf(all));
+        await settle();
+        expect(saved("a")).toEqual(
+          isChanged ? { notes: ["after"] } : undefined,
+        );
+        memory.clear();
+      }
+    }
+  });
+
+  it("clears the entry of the last user, also in `reset` and after it has failed", async () => {
+    for (const isFailing of [false, true]) {
+      save("a", { notes: ["by a"] });
+      save("b", { notes: ["by b"] });
+      const all = await open();
+      await all.api
+        .switchTo("b", () => {
+          if (!isFailing) void all.api.clearStorage();
+          else throw new Error("no way");
+          emptyOf(all)();
+        })
+        .catch(() => {});
+      if (isFailing) await all.api.clearStorage();
+      expect(memory.getItem("a")).toBeNull();
+      expect(saved("b")).toEqual({ notes: ["by b"] });
+      memory.clear();
+    }
+  });
+
+  it("leaves a name alone that only came after the clear", async () => {
+    save("b", { notes: ["by b"] });
+    for (const isLoaded of [false, true]) {
+      const registry = createPersistRegistry();
+      const all = await open({ registry });
+      all.type("by a");
+      const cleared = registry.clearAll();
+      all.api.setOptions({ name: "b" });
+      const loaded = all.api.rehydrate();
+      if (isLoaded) await loaded;
+      await all.api.switchTo("c", emptyOf(all));
+      await cleared;
+      await settle();
+      expect(memory.getItem("a")).toBeNull();
+      expect(saved("b")).toEqual({ notes: ["by b"] });
+      all.api.destroy();
+    }
+  });
+
+  it("finds the untold change of a name, also after a told one under another", async () => {
+    const all = await open({
+      backend: slowReads(5),
+      skipHydration: true,
+      source: openLater(true),
+    });
+    void all.api.rehydrate();
+    all.type("early, for a");
+    await Promise.resolve();
+    all.api.setOptions({ name: "b" });
+    void all.api.rehydrate();
+    all.source.setState(() => ({ notes: ["by b"] }));
+    await all.api.switchTo("c", emptyOf(all));
+    await settle(20);
+    expect(saved("b")).toEqual({ notes: ["by b"] });
+  });
+
+  it("knows a name only once, also when it is cleared in the `reset` back to it", async () => {
+    const all = await open({ backend: slowReads(5, 20) });
+    await all.api.flush();
+    all.type("cleared");
+    await all.api.flush();
+    await all.api
+      .switchTo("b", () => {
+        throw new Error("no way");
+      })
+      .catch(() => {});
+    const back = () => {
+      void all.api.clearStorage();
+      emptyOf(all)();
+    };
+    void all.api.switchTo("a", back);
+    await settle(1);
+    all.type("early");
+    void all.api.switchTo("c", emptyOf(all));
+    await settle(1);
+    await all.api.switchTo("a", emptyOf(all));
+    expect(all.source.getState()).toEqual({ notes: ["early"] });
+    await settle(50);
+    expect(saved("a")).toEqual({ notes: ["early"] });
+  });
+
+  it("keeps a change after `clearStorage` when a listener switches again meanwhile", async () => {
+    const all = await open({
+      source: openLater(true),
+      backend: slowReads(1, 5),
+    });
+    await all.api.flush();
+    void all.api.clearStorage();
+    all.source.setState(() => ({ notes: ["after"] }));
+    const stop = all.api.onSaveStatus((status) => {
+      if (status !== "saving") return;
+      stop();
+      void all.api.switchTo("c", emptyOf(all));
+    });
+    await all.api.switchTo("b", emptyOf(all));
+    await settle(20);
+    expect(saved("a")).toEqual({ notes: ["after"] });
+  });
+
+  it("saves nothing when a listener switches in the middle of a load", async () => {
+    save("b", { notes: ["by b"] });
+    const raw = memory.getItem("b");
+    const all = await open();
+    const stop = all.source.subscribe(() => {
+      if (!all.source.getState().notes.includes("by b")) return;
+      stop.unsubscribe();
+      void all.api.switchTo("c", emptyOf(all));
+    });
+    await all.api.switchTo("b", emptyOf(all));
+    await settle();
+    expect(all.api.getOptions().name).toBe("c");
+    expect(memory.getItem("b")).toBe(raw);
   });
 });
 

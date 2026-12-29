@@ -550,6 +550,13 @@ export interface PersistRegistry {
   clearAll: () => Promise<void>;
 }
 
+/** Above zero while `clearAll` runs, and until whoever waited for it had a turn. */
+let openClears = 0;
+const endClear = async (): Promise<void> => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  openClears--;
+};
+
 /**
  * Build a `PersistRegistry`. `clearAll` uses `allSettled` +
  * rethrow-first-rejection semantics: one throwing backend can't skip the
@@ -563,10 +570,12 @@ export function createPersistRegistry(): PersistRegistry {
       return () => clears.delete(clearStorage);
     },
     async clearAll() {
+      openClears++;
       const results = await Promise.allSettled(
         // At once, as each clears the name of now. The app may go on to the next one.
         [...clears].map(async (clear) => clear()),
       );
+      void endClear();
       const rejected = results.find(
         (r): r is PromiseRejectedResult => r.status === "rejected",
       );
@@ -1340,13 +1349,14 @@ export function persistSource<TState, TPersistedState = TState>(
       for (let pass = 0; pass < 2; pass++) {
         if (
           throttleTimer === undefined &&
-          !(writeAfterLoad && !isCleared && at.isLoaded) &&
+          !(writeAfterLoad && at.isLoaded) &&
           !(hasFailed && pass === 0) &&
           !((hasHydratedFlag || at.isLoaded) && hasUntold())
         )
           break;
         cancelPendingWrite();
-        writeAfterLoad = false;
+        // Something has changed since a clear, also if the store hasn't told it yet.
+        writeAfterLoad = isCleared = false;
         writeSafe();
         // It may also have gone to another place itself.
         if (at !== place) return;
@@ -1371,27 +1381,33 @@ export function persistSource<TState, TPersistedState = TState>(
     at.saveCount++;
   };
 
+  const isAt = (
+    at: Place,
+    name: string,
+    from: PersistStorage<TPersistedState>,
+  ) => at.options.name === name && isSameStorage(at.storage, from);
+
   const enterPlace = (
     newOptions: PersistOptions<TState, TPersistedState>,
     newStorage: PersistStorage<TPersistedState>,
   ) => {
     leaveCount++;
     leftPlaces.add(place);
+    // Those are about the place that was cleared.
+    isCleared = isAllCleared = isFresh = false;
     forgetPlaces();
     options = newOptions;
     storage = newStorage;
     place =
-      [...leftPlaces].find(
-        (at) =>
-          at.options.name === options.name &&
-          isSameStorage(at.storage, newStorage),
-      ) ?? createPlace();
+      [...leftPlaces].find((at) => isAt(at, options.name, newStorage)) ??
+      createPlace();
     leftPlaces.delete(place);
     if (place.options.version !== options.version) place.start = {};
     place.options = options;
     place.storage = newStorage;
     place.isLoaded = place.hasFailed = false;
     place.isBack = true;
+    remember(true);
   };
   /** Whether a save from before the app came back is still on its way. */
   const followSave = () => {
@@ -1777,6 +1793,7 @@ export function persistSource<TState, TPersistedState = TState>(
     known !== undefined &&
     !isTold &&
     !needsReset &&
+    !internalSetState &&
     !isDestroyed &&
     !isKnown(known);
 
@@ -1873,7 +1890,7 @@ export function persistSource<TState, TPersistedState = TState>(
     else if (isLateReport()) return;
     if (!internalSetState && isCleared) {
       if (ownChanges > ownChangesHere) return remember(true);
-      isFresh = isAllCleared;
+      isFresh = isAllCleared && openClears > 0;
       isCleared = isAllCleared = false;
       void Promise.resolve().then(() => (isFresh = false));
     }
@@ -2299,7 +2316,10 @@ export function persistSource<TState, TPersistedState = TState>(
   let needsReset = false;
   /** The place of that user. */
   let lastPlace = place;
-  const placeOfState = () => (needsReset ? lastPlace : place);
+  const placeOfState = () =>
+    needsReset && !isAt(lastPlace, place.options.name, place.storage)
+      ? lastPlace
+      : place;
   /** `switchTo` was called, and goes in a moment. */
   let isDeparting = false;
   /** For the devtools only. */
@@ -2354,7 +2374,11 @@ export function persistSource<TState, TPersistedState = TState>(
     const at = place;
     const of = options;
     try {
-      if (isFresh || isAllCleared || (isCleared && !hasUntold())) {
+      if (
+        isFresh ||
+        (isAllCleared && openClears > 0) ||
+        (isCleared && !hasUntold())
+      ) {
         // It was saved since, and must go again.
         if (clearedCount !== at.saveCount) {
           Promise.resolve(clear(at)).catch((error) =>
@@ -2423,7 +2447,7 @@ export function persistSource<TState, TPersistedState = TState>(
       internalSetState = false;
     }
     if (isOver()) return;
-    needsReset = isCleared = isFresh = false;
+    needsReset = isCleared = isAllCleared = isFresh = false;
     isTellingLater = !isToldAtOnce && source.getState() !== before;
     remember(true);
     if (inspection) {
@@ -2455,15 +2479,24 @@ export function persistSource<TState, TPersistedState = TState>(
     for (const at of leftPlaces) endSaves(at);
     leftPlaces.clear();
     const at = placeOfState();
-    const removal = clear(at);
+    const leaves = leaveCount;
+    let removal = clear(at);
     isAllCleared = isCleared;
-    const generation = at.writeGeneration;
-    // The report of a change from before may come only now, and it was saved.
-    await Promise.resolve();
-    await Promise.all([
-      removal,
-      generation !== at.writeGeneration && clear(at),
-    ]);
+    let generation = at.writeGeneration;
+    // What changes until this is done goes with it: a store may tell a change from before
+    // only now, or answer one of another store. But not when somebody else is there.
+    let quiet = 0;
+    for (let i = 0; i < 20 && quiet < 5 && leaves === leaveCount; i++) {
+      quiet++;
+      await removal;
+      await Promise.resolve();
+      if (generation === at.writeGeneration || leaves !== leaveCount) continue;
+      removal = clear(at);
+      isAllCleared = isCleared;
+      generation = at.writeGeneration;
+      quiet = 0;
+    }
+    await removal;
   });
 
   const clear = (at: Place): void | Promise<void> => {
@@ -2473,6 +2506,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
+      writeAfterLoad = false;
       remember(true);
       isCleared = true;
       isFresh = isAllCleared = false;
@@ -2548,6 +2582,7 @@ export function persistSource<TState, TPersistedState = TState>(
       const going = goTo(name, reset, mine);
       // Unless a listener has gone on to yet another name by now.
       if (mine === switchCount) latestSwitch = going;
+      else going.catch(() => {});
       let last: Promise<void> | undefined;
       while (last !== latestSwitch) {
         last = latestSwitch;
