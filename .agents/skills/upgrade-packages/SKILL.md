@@ -54,7 +54,7 @@ A bumped codec/backend/source peer (zod / seroval / idb-keyval / store adapters)
 
 - `bun run check`
 - `bun run build` — **do not skip** — dep upgrades break the bundler/codegen far more often than types
-- `bun audit` — CI's audit job blocks on **high/critical**; treat a red high/critical audit as **blocking-with-triage**, lower severities as documented
+- `bun run audit:check` — CI's audit job blocks on **high/critical**, except those in `.github/audit-exceptions.json` (tools only, each with a reason and an end date); treat a red high/critical audit as **blocking-with-triage**, lower severities as documented
 
 ## Phase 6 — Report
 
