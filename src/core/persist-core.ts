@@ -485,13 +485,6 @@ export interface PersistableSource<TState> {
    * @default this source itself
    */
   store?: object;
-  /**
-   * Run `read` so that an effect around it doesn't hear of what it reads. You need it if
-   * reading your store inside an effect makes that run again, as with Vue, MobX or
-   * signals. Without it, an effect that attaches Persist or clears its storage would do
-   * that again with each change.
-   */
-  untracked?: <T>(read: () => T) => T;
 }
 
 /**
@@ -1054,10 +1047,6 @@ function joinInspectHub(store: InspectedStore): Inspection {
   };
 }
 
-/** For what is read at once, when the app attaches a store or clears its storage. */
-const untracked = <T>(source: PersistableSource<any>, read: () => T): T =>
-  source.untracked ? source.untracked(read) : read();
-
 /**
  * Show a store to the devtools. Only in development and only in a browser: a server
  * would collect the stores of every request. A bundler drops all of it for production.
@@ -1075,7 +1064,7 @@ function inspect(
       return joinInspectHub({
         source,
         api,
-        initial: untracked(source, () => copyPlain(source.getState())),
+        initial: copyPlain(source.getState()),
         getStorage: () => undefined,
         isOutdated: () => false,
         save() {},
@@ -1258,6 +1247,8 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** `undefined` when nobody can say what the storage has. Then the next change is saved. */
   let known: Known | undefined;
+  /** While `knowStart` isn't sure yet. */
+  let starting: object | undefined;
   let lastTime = 0;
   const store = source.store ?? source;
   /** Each write is later than the one before, so that the time tells which one is there. */
@@ -1676,11 +1667,13 @@ export function persistSource<TState, TPersistedState = TState>(
     // It must not save what this tab has, since another tab may have saved something newer.
     if (
       loading.has(store) &&
+      !starting &&
       known &&
       !known.isOnItsWay &&
       formOfState(getPersistedSlice, known) === known.form
     )
       return;
+    if (starting) known = starting = undefined;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.
@@ -1849,12 +1842,27 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
-  /** At the start and after `clearStorage`, nobody has changed anything that isn't saved. */
+  /**
+   * At the start and after `clearStorage`, nobody has changed anything that isn't saved.
+   * That state is read a moment later: an effect of Vue, MobX or signals that attaches a
+   * store or clears its storage would run again with each change of what is read in it.
+   *
+   * The state may have changed until then, and some stores tell that a moment later still.
+   * So whatever is told before the second moment is over is a change. Even a load of
+   * another part is then, since nobody can tell them apart.
+   */
   const knowStart = (at: number) => {
-    const form = untracked(source, () =>
-      formOfState(getPersistedSlice, { at, form: null }),
-    );
-    known = form === undefined ? form : { at, form };
+    known = undefined;
+    const mine = (starting = {});
+    void Promise.resolve()
+      .then(() => {
+        if (starting !== mine) return;
+        const form = formOfState(getPersistedSlice, { at, form: null });
+        known = form === undefined ? form : { at, form };
+      })
+      .then(() => {
+        if (starting === mine) starting = undefined;
+      });
   };
 
   /** What a load has found. Asked before the merge, which may change it in place. */

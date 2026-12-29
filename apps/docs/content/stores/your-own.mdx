@@ -42,7 +42,6 @@ export const prefsReady = toHydrationSignal(saved);
 - `subscribe` returns an object with `unsubscribe`, not a function.
 - Call the listeners after each change, also when the change came through `setState`.
 - If your store wraps its values in proxies, add `toPlain`. It gets what is about to be saved and returns it without them, because IndexedDB can't save a proxy.
-- If reading your store inside an effect makes that effect run again, as with Vue, MobX or signals, add `untracked`. It gets a function, runs it without that, and returns its result. MobX has `untracked` and Solid has `untrack` for it. Otherwise an effect that attaches Persist or calls `clearStorage()` does so again with each change.
 - If you [save one store in two places](/guides/save-a-part) and make a source for each, add `store: yourStore` to both. Then Persist doesn't take the load of one part for a change of the other. One source for both needs nothing.
 
 The [home page](/) saves its drum in this way.

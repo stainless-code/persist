@@ -1,6 +1,6 @@
 // pinia source adapter — peers `pinia` >=2.0.0 and its own peer `vue`.
 import type { Store, StoreState } from "pinia";
-import { effect, effectScope, toRaw, unref } from "vue";
+import { toRaw, unref } from "vue";
 
 import type { PersistApi, PersistOptions } from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
@@ -63,18 +63,6 @@ function withoutProxies(
   }
 }
 
-/** Vue has no function for this. What an effect of its own reads isn't told to the outer one. */
-function untracked<T>(read: () => T): T {
-  const scope = effectScope(true);
-  try {
-    let result!: T;
-    scope.run(() => effect(() => void (result = read())));
-    return result;
-  } finally {
-    scope.stop();
-  }
-}
-
 /**
  * Persist a Pinia store. Hydrate via `$state =` (shallow assign), not object
  * `$patch`. Subscribe with `{ detached: true }` so the listener outlives the
@@ -110,7 +98,6 @@ export function persistStore<
         unsubscribe: store.$subscribe(() => listener(), { detached: true }),
       }),
       toPlain: withoutProxies,
-      untracked,
     },
     options,
   );

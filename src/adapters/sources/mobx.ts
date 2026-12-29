@@ -1,5 +1,5 @@
 // mobx source adapter — peer `mobx` >=6.0.0.
-import { observe, runInAction, toJS, untracked } from "mobx";
+import { observe, runInAction, toJS } from "mobx";
 
 import type { PersistApi, PersistOptions } from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
@@ -59,7 +59,6 @@ export function persistObservable<
   return persistSource(
     {
       store: observable,
-      untracked,
       getState: () => {
         const copy = toJS(observable);
         given = { ...copy };

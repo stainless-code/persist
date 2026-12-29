@@ -13,4 +13,4 @@ What was deleted by hand, or couldn't be saved, is still written with the next c
 
 The comparison takes a moment for very large data: loading a list of 20,000 items from IndexedDB takes about 5 to 7 milliseconds longer.
 
-[A store of your own](https://stainless-code.com/persist/stores/your-own) can tell Persist two more things: `store`, if you save it in two parts, and `untracked`, if reading it inside an effect makes that effect run again.
+[A store of your own](https://stainless-code.com/persist/stores/your-own) can tell Persist one more thing: `store`, if you save it in two parts.

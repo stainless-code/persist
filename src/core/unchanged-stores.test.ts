@@ -366,6 +366,31 @@ for (const [store, createTab] of Object.entries(stores)) {
         }
       }
 
+      it.concurrent("saves a change in the same moment as the start or a clear", async () => {
+        const { close, saveBooks, saved } = await createPage(where);
+        const old = createTab();
+        saveBooks(old, { version: 1 });
+        await settle();
+        old.set({ books: [book("Emma")] });
+        await settle();
+        close();
+
+        // The load finds nothing that it can use, so the change is all there is.
+        const tab = createTab();
+        const api = saveBooks(tab, { version: 2 });
+        tab.set({ books: [book("Dune")] });
+        await settle();
+        expect(await saved()).toEqual([book("Dune")]);
+
+        for (const books of [[], [book("Ulysses")]]) {
+          void api.clearStorage();
+          tab.set({ books });
+          await settle();
+          expect(await saved()).toEqual(books);
+        }
+        close();
+      });
+
       it.concurrent("keeps the data of another version until something in it changes", async () => {
         const { close, place, saveBooks, saveTheme } = await createPage(where);
         const old = createTab();
