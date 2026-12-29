@@ -1,5 +1,11 @@
 # @stainless-code/persist
 
+## 0.4.2
+
+### Patch Changes
+
+- [#78](https://github.com/stainless-code/persist/pull/78) [`ea3e0d6`](https://github.com/stainless-code/persist/commit/ea3e0d6b1c176632e183f9f46bd7b177e9b72e3e) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - An app no longer crashes at startup when the browser blocks `localStorage` or `sessionStorage`, for example because the user blocks all site data. The store now works without saving, and `onError` gets the reason, as on a server.
+
 ## 0.4.1
 
 ### Patch Changes
