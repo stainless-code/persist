@@ -6,6 +6,7 @@ import {
   describe,
   expect,
   it,
+  mock,
   spyOn,
 } from "bun:test";
 
@@ -14,6 +15,7 @@ import {
   IDBFactory as FakeFactory,
   IDBObjectStore as FakeObjectStore,
 } from "fake-indexeddb";
+import * as idbKeyval from "idb-keyval";
 import { clear, createStore, get } from "idb-keyval";
 
 import { createStorage, persistSource } from "../../core/persist-core";
@@ -29,6 +31,36 @@ const connections: IDBDatabase[] = [];
 /** Close every connection without a `close` event, as a browser may do it. */
 function loseConnections(): void {
   for (const db of connections.splice(0)) db.close();
+}
+
+type IdbKeyval = Pick<typeof idbKeyval, "get" | "set" | "del">;
+const realIdbKeyval = { ...idbKeyval };
+let copies = 0;
+
+/** idb-keyval as after a page load: its default store isn't opened yet. */
+async function freshIdbKeyval(): Promise<typeof idbKeyval> {
+  return import(
+    `${Bun.resolveSync("idb-keyval", import.meta.dir)}?${++copies}`
+  );
+}
+
+/** Persist as after a page load, with that idb-keyval. */
+async function pageLoad(
+  kv?: IdbKeyval,
+): Promise<typeof import("./idb") & { kv: IdbKeyval }> {
+  kv ??= await freshIdbKeyval();
+  mock.module("idb-keyval", () => ({ ...realIdbKeyval, ...kv }));
+  return { ...(await import(`./idb.ts?${++copies}`)), kv };
+}
+
+/** What a call ends in: its value, its error, or "hangs". */
+async function outcome(call: () => unknown): Promise<unknown> {
+  const hangs = new Promise((resolve) => setTimeout(resolve, 100, "hangs"));
+  try {
+    return await Promise.race([call(), hangs]);
+  } catch (error) {
+    return error;
+  }
 }
 
 const originalIndexedDB = Object.getOwnPropertyDescriptor(
@@ -54,6 +86,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  mock.module("idb-keyval", () => realIdbKeyval);
   if (originalIndexedDB) {
     Object.defineProperty(globalThis, "indexedDB", originalIndexedDB);
   } else {
@@ -466,4 +499,186 @@ it("creates a storage without touching IndexedDB, for a server", async () => {
   } finally {
     globalThis.indexedDB = fake;
   }
+});
+
+describe("a function as `store` is the app's own", () => {
+  /** Encrypts and adds a prefix, and can be locked. */
+  function vault(database: string) {
+    const plain = createStore(database, "s");
+    const state = { locked: false, calls: 0 };
+    const store: idbKeyval.UseStore = async (mode, callback) => {
+      state.calls++;
+      if (state.locked) throw new Error("Vault is locked");
+      return plain(mode, (objectStore) =>
+        callback({
+          transaction: objectStore.transaction,
+          name: objectStore.name,
+          put: (value: string, key: string) =>
+            objectStore.put(`encrypted ${value.length}`, `tenant:${key}`),
+        } as never),
+      );
+    };
+    return { store, state };
+  }
+
+  it.failing("its error arrives, and nothing is written past it", async () => {
+    const database = newDatabase();
+    const { store, state } = vault(database);
+    const storage = idbStateStorage(store);
+    await storage.setItem("k", "secret");
+    state.locked = true;
+    expect(await outcome(() => storage.setItem("k", "secret 2"))).toEqual(
+      new Error("Vault is locked"),
+    );
+    expect(await get("k", createStore(database, "s"))).toBeUndefined();
+    expect(state.calls).toBe(2);
+  });
+
+  it.failing(
+    "a lost store for each tenant never gets another one's data",
+    async () => {
+      const [a, b] = [newDatabase(), newDatabase()];
+      const stores = { a: createStore(a, "s"), b: createStore(b, "s") };
+      let tenant: "a" | "b" = "b";
+      const storage = idbStateStorage((mode, callback) =>
+        stores[tenant](mode, callback),
+      );
+      await storage.setItem("k", "of b");
+      tenant = "a";
+      await storage.setItem("k", "of a");
+      loseConnections();
+      tenant = "b";
+      expect(
+        await outcome(() => storage.setItem("k", "new of b")),
+      ).toMatchObject({
+        name: "InvalidStateError",
+      });
+      expect(await get<string>("k", createStore(a, "s"))).toBe("of a");
+    },
+  );
+
+  it.failing("it needs no `transaction.db`", async () => {
+    const storage = idbStateStorage(async (_mode, callback) => {
+      const request = { result: "v" } as IDBRequest;
+      setTimeout(() => request.onsuccess?.({} as Event));
+      return callback({ get: () => request } as never);
+    });
+    expect(await outcome(() => storage.getItem("k"))).toBe("v");
+    expect(await outcome(() => storage.getItem("k"))).toBe("v");
+  });
+
+  it.failing("it may answer without calling the callback", async () => {
+    const storage = idbStateStorage(async () => "cached" as never);
+    expect(await outcome(() => storage.getItem("k"))).toBe("cached");
+    expect(await outcome(() => storage.getItem("k"))).toBe("cached");
+  });
+
+  it.failing("a call that hangs doesn't block the next one", async () => {
+    let calls = 0;
+    const storage = idbStateStorage(() =>
+      ++calls === 1 ? new Promise(() => {}) : Promise.resolve("v" as never),
+    );
+    expect(await outcome(() => storage.getItem("k"))).toBe("hangs");
+    expect(await outcome(() => storage.getItem("k"))).toBe("v");
+  });
+
+  it.failing("it is called once when it fails", async () => {
+    let calls = 0;
+    const lost = new DOMException("lost", "InvalidStateError");
+    const storage = idbStateStorage(() => {
+      calls++;
+      return Promise.reject(lost);
+    });
+    expect(await outcome(() => storage.getItem("k"))).toBe(lost);
+    expect(calls).toBe(1);
+  });
+});
+
+describe("the default store, as long as nothing is lost", () => {
+  it.failing(
+    "is the one of idb-keyval: one connection, and one order",
+    async () => {
+      const { idbStateStorage, kv } = await pageLoad();
+      const opened = spyOn(indexedDB, "open");
+      const storage = idbStateStorage();
+      for (let run = 0; run < 50; run++) {
+        await Promise.all([
+          storage.setItem("k", "persist first"),
+          kv.set("k", `direct second ${run}`),
+        ]);
+        expect(await kv.get<string>("k")).toBe(`direct second ${run}`);
+      }
+      expect(opened).toHaveBeenCalledTimes(1);
+      opened.mockRestore();
+    },
+  );
+
+  it.failing.each(["SecurityError", "InvalidStateError"])(
+    "opens as often as idb-keyval alone when opening fails with %s",
+    async (name) => {
+      const { idbStateStorage } = await pageLoad();
+      const direct = await freshIdbKeyval();
+      const refused = new DOMException("refused", name);
+      const opened = spyOn(indexedDB, "open").mockImplementation(() => {
+        const request = { error: refused } as unknown as IDBOpenDBRequest;
+        setTimeout(() => request.onerror?.({} as Event));
+        return request;
+      });
+      const opens = async (load: () => unknown) => {
+        const counts = [];
+        for (let i = 0; i < 3; i++) {
+          opened.mockClear();
+          expect(await outcome(load)).toBe(refused);
+          counts.push(opened.mock.calls.length);
+        }
+        return counts;
+      };
+      try {
+        const alone = await opens(() => direct.get("k"));
+        expect(await opens(() => idbStateStorage().getItem("k"))).toEqual(
+          alone,
+        );
+      } finally {
+        opened.mockRestore();
+      }
+    },
+  );
+
+  it.failing("fails on a server in the same way as idb-keyval", async () => {
+    const { idbStateStorage, kv } = await pageLoad();
+    /** Thrown at once, or a rejection. */
+    const how = (call: () => Promise<unknown> | unknown) => {
+      try {
+        void Promise.resolve(call()).catch(() => {});
+        return "rejects";
+      } catch (error) {
+        return (error as Error).name;
+      }
+    };
+    const fake = globalThis.indexedDB;
+    Reflect.deleteProperty(globalThis, "indexedDB");
+    try {
+      const direct = how(() => kv.get("k"));
+      expect(how(() => idbStateStorage().getItem("k"))).toBe(direct);
+    } finally {
+      globalThis.indexedDB = fake;
+    }
+  });
+});
+
+it.failing("a reopened connection doesn't block another tab", async () => {
+  const { idbStateStorage } = await pageLoad();
+  const storage = idbStateStorage();
+  await storage.setItem("k", "before");
+  loseConnections();
+  await storage.setItem("k", "after");
+
+  const deleted = () =>
+    new Promise((resolve) => {
+      indexedDB.deleteDatabase("keyval-store").onsuccess = () =>
+        resolve("deleted");
+    });
+  expect(await outcome(deleted)).toBe("deleted");
+  await storage.setItem("k", "again");
+  expect(await storage.getItem("k")).toBe("again");
 });
