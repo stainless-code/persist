@@ -1795,6 +1795,25 @@ describe("a change of something that isn’t saved", () => {
     expect(saved("b")).toBeUndefined();
   });
 
+  it("isn’t one that comes after a save which has failed at once", async () => {
+    let isFull = false;
+    const { api, type } = await openMenu(
+      { backend: full(() => isFull), retryWrite: tryAgain },
+      true,
+    );
+    isFull = true;
+    type("one");
+    await settle(1);
+    isFull = false;
+    await settle(20);
+    expect(saved("a")?.notes).toEqual(["one"]);
+    type("two");
+    api.setOptions({ name: "b" });
+    await settle();
+    expect(saved("a")?.notes).toEqual(["one", "two"]);
+    expect(saved("b")).toBeUndefined();
+  });
+
   it("doesn’t save what was typed before the first load began", async () => {
     let removals = 0;
     const { api, touch, type } = await openMenu({

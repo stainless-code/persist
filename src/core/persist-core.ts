@@ -1708,6 +1708,8 @@ export function persistSource<TState, TPersistedState = TState>(
     try {
       return know(at, save, form, attemptWrite(at, save, state), onFailure);
     } catch (error) {
+      know(at, save, form, undefined, onFailure);
+      if (at.known) at.known.isUnsaved = true;
       return onFailure(error);
     }
   };
