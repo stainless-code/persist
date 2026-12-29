@@ -89,34 +89,49 @@ export function persistFormSource<
   const start = form.read();
   let draft = pick(start.values);
   let defaults = pick(start.defaults);
-  /** The defaults of the form. Ahead of `defaults` while `elsewhere` is set. */
-  let newest = defaults;
+  /** All default values of the form, since two records can be the same in what is saved. */
+  let record = copy(start.defaults);
   let sentCount = start.sent;
-  let sending: Draft | undefined;
+  /** What is on its way, and whether it was changed since. */
+  let sending: { values: Draft; isChanged: boolean } | undefined;
   let sent: Draft | undefined;
   /** What the form shows after it moved on from an unsent draft. */
   let elsewhere: Draft | undefined;
+  let isLoading = false;
+  let isDetached = false;
+  /** The fields that somebody changed while the storage was answering. */
+  const changed = new Set<TField>();
 
   const isWorthSaving = (values: Draft): boolean =>
     !isSame(values, defaults) && !isSame(values, sent);
+
+  /** Remembers what was sent. */
+  const followSending = (
+    { isSubmitting, sent: count }: FormSnapshot<TValues>,
+    values: Draft,
+  ): void => {
+    if (isSubmitting) {
+      sending ??= { values, isChanged: false };
+      sending.isChanged ||= !isSame(values, sending.values);
+      return;
+    }
+    if (count !== sentCount) {
+      sentCount = count;
+      // With a change on the way, nobody can tell which text arrived. So it stays.
+      sent =
+        count > 0 && sending && !sending.isChanged ? sending.values : undefined;
+    }
+    sending = undefined;
+  };
 
   /** Returns whether there is something to save or to forget. */
   const follow = (next: FormSnapshot<TValues>): boolean => {
     const values = pick(next.values);
     const isSending = next.isSubmitting || sending !== undefined;
-    if (next.isSubmitting) {
-      sending ??= values;
-    } else {
-      if (next.sent !== sentCount) {
-        sent = next.sent > 0 ? (sending ?? values) : undefined;
-        sentCount = next.sent;
-      }
-      sending = undefined;
-    }
+    followSending(next, values);
 
-    const nextDefaults = pick(next.defaults);
-    if (!isSame(nextDefaults, newest)) {
-      newest = nextDefaults;
+    if (!isSame(next.defaults, record)) {
+      record = copy(next.defaults);
       if (!isSending && isWorthSaving(draft)) {
         // It shows something else now, such as the next record of a list. The draft stays
         // as it was, until somebody writes again.
@@ -125,35 +140,64 @@ export function persistFormSource<
     }
     if (elsewhere && isSame(values, elsewhere)) return false;
     elsewhere = undefined;
-    defaults = newest;
+    defaults = pick(record);
+    if (isLoading) {
+      for (const field of fields) {
+        if (!isSame(values[field], draft[field])) changed.add(field);
+      }
+    }
     draft = values;
     return true;
   };
 
-  return persistSource<Draft>(
+  const api = persistSource<Draft>(
     {
       getState: () => draft,
-      setState: (updater) => form.write(updater(draft) as Partial<TValues>),
+      setState: (updater) => {
+        const next = updater(draft);
+        if (elsewhere || isDetached) draft = next;
+        else form.write(next as Partial<TValues>);
+      },
       subscribe: (listener) => ({
         unsubscribe: form.subscribe((next) => {
-          if (follow(next)) listener();
+          if (!isDetached && follow(next)) listener();
         }),
       }),
     },
     {
       ...options,
       skipPersist: (values) => !isWorthSaving(values),
+      onRehydrateStorage: (values) => {
+        if (!isLoading) changed.clear();
+        isLoading = true;
+        const done = options.onRehydrateStorage?.(values);
+        return (...result) => {
+          isLoading = false;
+          done?.(...result);
+        };
+      },
       merge: (saved, values) => {
         const merged = { ...values };
         for (const field of fields) {
           const value = (saved as Partial<Draft> | null)?.[field];
-          // Whoever wrote while the storage was still answering keeps that.
-          if (value !== undefined && isSame(values[field], defaults[field])) {
-            merged[field] = value;
-          }
+          const isUntouched =
+            !changed.has(field) && isSame(values[field], defaults[field]);
+          if (value !== undefined && isUntouched) merged[field] = value;
         }
         return merged;
       },
     },
   );
+
+  return {
+    ...api,
+    destroy: () => {
+      if (isDetached) return;
+      isDetached = true;
+      // Written before the storage answered: it has to wait for the rest of the draft, or
+      // it would replace that.
+      if (isLoading && changed.size > 0) void api.flush().then(api.destroy);
+      else api.destroy();
+    },
+  };
 }

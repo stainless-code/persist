@@ -1,6 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, test } from "bun:test";
 
-import { FormApi } from "@tanstack/form-core";
+import { FieldApi, FormApi } from "@tanstack/form-core";
 import { createFormControl } from "react-hook-form";
 
 import { createJSONStorage } from "../../core/persist-core";
@@ -187,25 +187,105 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(saved()?.name).toBe("Ada");
   });
 
-  it("doesn't replace what somebody wrote while the storage was answering", async () => {
-    const { form, storage } = await setup();
-    form.set("name", "Ada");
-    form.set("letter", "Dear team");
-
+  /** A draft that was saved before, in a storage that takes its time. */
+  const setupSlow = async (name = "application") => {
+    const { form: before, saved, storage } = await setup();
+    before.persist({ name, storage });
+    await later();
+    before.set("name", "Ada");
+    before.set("letter", "Dear team");
     const slow: PersistStorage<Draft> = {
       ...storage,
-      getItem: async (name) => {
+      getItem: async (key) => {
         await later(20);
-        return storage.getItem(name);
+        return storage.getItem(key);
       },
     };
-    const next = makeForm();
-    next.persist({ storage: slow });
-    next.set("name", "Grace");
+    const form = makeForm();
+    const draft = form.persist({ name, storage: slow });
+    return { draft, form, saved: () => saved(name), storage };
+  };
+
+  it("doesn't replace what somebody wrote while the storage was answering", async () => {
+    const { form, saved } = await setupSlow();
+    form.set("name", "Grace");
     await later(40);
-    expect(next.values().name).toBe("Grace");
-    expect(next.values().letter).toBe("Dear team");
-    expect((await storage.getItem("application"))?.state.name).toBe("Grace");
+    expect(form.values().name).toBe("Grace");
+    expect(form.values().letter).toBe("Dear team");
+    expect(saved()?.name).toBe("Grace");
+  });
+
+  it("leaves a field empty that was cleared while the storage was answering", async () => {
+    const { form, saved } = await setupSlow();
+    form.set("name", "G");
+    form.set("name", "");
+    await later(40);
+    expect(form.values().name).toBe("");
+    expect(form.values().letter).toBe("Dear team");
+    expect(saved()?.name).toBe("");
+  });
+
+  it("takes a later change of another tab, also in a field that was cleared before", async () => {
+    const { draft, form, storage } = await setupSlow();
+    form.set("name", "G");
+    form.set("name", "");
+    await later(40);
+    await storage.setItem("application", {
+      state: { name: "Tab 2", letter: "Dear team", skills: [] },
+    });
+    await draft.rehydrate();
+    expect(form.values().name).toBe("Tab 2");
+  });
+
+  it("saves what was written before a slow storage answered, also after destroy", async () => {
+    const { draft, form, saved } = await setupSlow();
+    form.set("name", "Grace");
+    draft.destroy();
+    form.set("name", "Somebody else");
+    await later(60);
+    expect(saved()).toMatchObject({ name: "Grace", letter: "Dear team" });
+    expect(form.values().name).toBe("Somebody else");
+    expect(form.values().letter).toBe("");
+  });
+
+  it("doesn't come back into another record when the storage answers late", async () => {
+    const { form, saved } = await setupSlow("record-1");
+    form.set("letter", "Unsent");
+    form.reset({ ...EMPTY, name: "Record 2" });
+    await later(40);
+    expect(form.values()).toEqual({ ...EMPTY, name: "Record 2" });
+    expect(saved()).toMatchObject({ name: "Ada", letter: "Unsent" });
+  });
+
+  it("stays when the next record differs only in a field that isn't saved", async () => {
+    const { form, saved } = await setup();
+    form.set("name", "Unsent");
+    form.reset({ ...EMPTY, password: "of record 2" });
+    expect(saved()?.name).toBe("Unsent");
+    expect(form.values().name).toBe("");
+  });
+
+  it("saves the first change when it starts on a form that was sent before", async () => {
+    const { draft, form, saved, storage } = await setup();
+    form.set("name", "Ada");
+    await form.send(() => {});
+    draft.destroy();
+    form.persist({ storage });
+    await later();
+    form.set("name", "Ada L.");
+    expect(saved()?.name).toBe("Ada L.");
+  });
+
+  it("stays when it isn't clear which text was sent", async () => {
+    const { form, saved } = await setup();
+    form.set("name", "A");
+    await form.send(async () => {
+      await later();
+      form.set("name", "B");
+    });
+    expect(saved()?.name).toBe("B");
+    form.set("name", "A");
+    expect(saved()?.name).toBe("A");
   });
 
   it("isn't lost or mixed up when the form shows another record", async () => {
@@ -244,6 +324,30 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     form.set("name", "Grace");
     expect(saved("slow")?.name).toBe("Ada");
   });
+});
+
+test("a draft in TanStack Form comes back without waking the listeners of a field", async () => {
+  const memory = new MemoryStorage();
+  const storage = createJSONStorage<{ province: string; country: string }>(
+    () => memory,
+  )!;
+  await storage.setItem("address", {
+    state: { province: "Ontario", country: "CA" },
+  });
+  const form = new FormApi({ defaultValues: { province: "", country: "" } });
+  form.mount();
+  new FieldApi({
+    form,
+    name: "country",
+    listeners: { onChange: () => form.setFieldValue("province", "") },
+  }).mount();
+  persistTanStackForm(form, {
+    name: "address",
+    storage,
+    fields: ["province", "country"],
+  });
+  await later();
+  expect(form.state.values).toEqual({ province: "Ontario", country: "CA" });
 });
 
 describe.each(["react-hook-form", "tanstack-form"])("%s", (name) => {

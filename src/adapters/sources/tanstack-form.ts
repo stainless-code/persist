@@ -24,8 +24,12 @@ export interface TanStackForm<TValues> {
   setFieldValue: (field: any, value: any, options: typeof QUIET) => void;
 }
 
-/** Nobody has visited these fields yet, so they show no mistakes. */
-const QUIET = { dontUpdateMeta: true, dontValidate: true };
+/** Nobody has visited these fields yet: no mistakes to show, and nothing to react to. */
+const QUIET = {
+  dontRunListeners: true,
+  dontUpdateMeta: true,
+  dontValidate: true,
+};
 
 /**
  * Keep a half-written form. It is saved while it differs from its default values, and
