@@ -489,7 +489,8 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
 
   const refuse = (store: InspectedStore) => {
     const storage = store.getStorage();
-    if (!storage || real.has(storage)) return;
+    // An old tab has stopped already, and another storage would start it again.
+    if (!storage || real.has(storage) || store.isOutdated()) return;
     const wasLoaded = store.api.hasHydrated();
     let refusals = 0;
     let lastRefusal = 0;
@@ -497,8 +498,9 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
       if (mode !== "works") throw refusal(mode);
     };
     const pretended: PersistStorage<unknown> = {
-      // So that the core sees the same place behind it, also without a `raw`.
+      // The core compares it to see that this is no other place, also without a `raw`.
       raw: storage.raw ?? storage,
+      ...(storage.peek && { peek: (name) => storage.peek!(name) }),
       getItem(name) {
         if (mode === "blocked") {
           if (!wasLoaded) unloaded.add(store);

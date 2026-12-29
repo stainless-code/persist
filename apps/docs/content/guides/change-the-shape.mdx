@@ -60,8 +60,9 @@ persistStore(store, {
 Without `onOutdated`, `onError` hears about it once. Either way, `getSaveStatus()` says `failed`. If you set neither, the tab stops without a word, so set one of them.
 
 - **When it notices:** with localStorage, as soon as the other tab saves. With every other storage, when someone comes back to the tab. With IndexedDB it is at once too, if you use [`createBroadcastCrossTab`](/guides/several-tabs#indexeddb).
-- **If you go back to an older version of your app,** it starts with the newer data and goes on saving. Only a tab that was open already stops. That can be one of your older version too, when a tab with the newer one is still open and saves. After a reload, it works.
-- **What it can't see:** data that your old code can't read at all, for example because the new version compresses it. If you change how your state is written, and not only its shape, give the store a new `name`.
+- **Saving never waits for it.** So with a storage that answers later, such as IndexedDB, a change in the very moment someone comes back can still win.
+- **If you go back to an older version of your app,** it starts with the newer data and goes on saving. If a tab with the newer version is still open and saves after that, the older one stops and asks for a reload. Then it works again.
+- **What it can't see:** data that your old code can't read at all, for example because the new version compresses it. If you change how your state is written, and not only its shape, give the store a new `name`. A codec of your own that also checks the state needs [`peek`](/reference/api).
 - **From when on:** the old tab needs Persist 0.7 or newer. Tabs that run an older one can't be told.
 
 ## If you forget it

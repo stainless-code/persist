@@ -315,47 +315,105 @@ describe("a tab that is older than what is saved", () => {
     expect(memory.getItem("notes")).toBe("compressed");
   });
 
-  it("holds a change back while a slow storage still answers", async () => {
+  it("never makes a change wait, also while a slow storage still answers", async () => {
     const { api, heard, source } = await open(
       { skipHydration: true },
       slow(20),
     );
     await api.rehydrate();
-    source.setState(() => ({ notes: ["x"] }));
-    await api.flush();
     page.look();
     source.setState(() => ({ notes: ["y"] }));
-    expect(api.getSaveStatus()).toBe("saving");
+    expect(memory.getItem("notes")).toContain('["y"]');
     expect(await api.flush()).toBe(true);
-    expect(saved().state).toEqual({ notes: ["y"] });
-
-    await wait(110);
-    saveNewer();
-    page.look();
-    source.setState(() => ({ notes: ["z"] }));
-    expect(await api.flush()).toBe(false);
-    expect(saved().version).toBe(2);
-    expect(heard).toEqual(["outdated"]);
+    await wait(40);
+    expect(heard).toEqual([]);
+    expect(api.getSaveStatus()).toBe("saved");
   });
 
-  it("looks before the next write, and not before, while nobody sees it", async () => {
-    const { heard, source } = await open();
-    source.setState(() => ({ notes: ["x"] }));
+  it("stops a `retryWrite`, and a change that waits, in a tab nobody sees", async () => {
     world.document = { visibilityState: "hidden" };
-    let reads = 0;
-    const { getItem } = memory;
-    memory.getItem = (name) => {
-      reads++;
-      return getItem.call(memory, name);
+    const full = memory.setItem;
+    const { source } = await open({
+      onError: () => {},
+      retryWrite: async ({ state }) => {
+        await wait(20);
+        return state;
+      },
+    });
+    memory.setItem = () => {
+      throw new Error("full");
     };
+    source.setState(() => ({ notes: ["x"] }));
+    memory.setItem = full;
     saveNewer();
-    page.hear({ key: "notes", newValue: "", storageArea: memory });
-    await settle();
-    expect(reads).toBe(0);
-    source.setState(() => ({ notes: ["y"] }));
-    memory.getItem = getItem;
+    tell();
+    await wait(40);
     expect(saved().version).toBe(2);
+  });
+
+  const starts: [string, Partial<PersistOptions<Notes>>][] = [
+    ["no `migrate`", {}],
+    ["a schema that rejects it", { storage: undefined }],
+  ];
+  for (const [what, options] of starts) {
+    for (const time of [0, 5]) {
+      it(`saves after a rollback with ${what}${time ? " and a slow storage" : ""}, whatever it looks at first`, async () => {
+        const backend = time ? slow(time) : memory;
+        saveNewer();
+        const { api, heard, source } = await open({
+          skipHydration: true,
+          onError: () => {},
+          storage:
+            "storage" in options
+              ? createStandardSchemaStorage(() => backend, schema)
+              : createStorage<Notes>(() => backend, jsonCodec()),
+        });
+        const loading = api.rehydrate();
+        page.look();
+        await loading;
+        page.look();
+        await wait(110);
+        page.look();
+        await wait(20);
+        await api.rehydrate();
+        source.setState(() => ({ notes: ["mine"] }));
+        expect(await api.flush()).toBe(true);
+        expect(heard).toEqual([]);
+        expect(saved()).toMatchObject({
+          version: 1,
+          state: { notes: ["mine"] },
+        });
+      });
+    }
+  }
+
+  it("tells a tab after a rollback when a newer one saves before it does", async () => {
+    saveNewer();
+    const { heard, source } = await open({ onError: () => {} });
+    memory.setItem(
+      "notes",
+      '{"state":{"pages":["new"]},"version":2,"timestamp":2}',
+    );
+    tell();
+    source.setState(() => ({ notes: ["x"] }));
     expect(heard).toEqual(["outdated"]);
+    expect(saved().state).toEqual({ pages: ["new"] });
+  });
+
+  it("asks a storage without `peek` for the entry", async () => {
+    const entries = new Map<string, unknown>();
+    const storage: PersistStorage<Notes> = {
+      getItem: (name) => (entries.get(name) as never) ?? null,
+      setItem: (name, value) => void entries.set(name, value),
+      removeItem: (name) => void entries.delete(name),
+    };
+    const { heard, source } = await open({ storage });
+    source.setState(() => ({ notes: ["x"] }));
+    entries.set("notes", { state: { pages: [] }, version: 2 });
+    page.look();
+    source.setState(() => ({ notes: ["y"] }));
+    expect(heard).toEqual(["outdated"]);
+    expect(entries.get("notes")).toMatchObject({ version: 2 });
   });
 
   it("hears of a newer tab while its own `migrate` still runs", async () => {
@@ -374,6 +432,36 @@ describe("a tab that is older than what is saved", () => {
     });
     expect(saved().version).toBe(2);
     expect(heard).toEqual(["outdated"]);
+  });
+
+  it("stops the write-back of a `migrate` that is tried again and again", async () => {
+    memory.setItem("notes", '{"state":{"notes":["x"]},"version":0}');
+    const { setItem } = memory;
+    let tries = 0;
+    const { api, heard } = await open({
+      skipHydration: true,
+      migrate: (state) => state as Notes,
+      onError: () => {},
+      retryWrite: async ({ state }) => {
+        tries++;
+        await wait(10);
+        return state;
+      },
+    });
+    memory.setItem = () => {
+      throw new Error("full");
+    };
+    const loading = api.rehydrate();
+    await wait(5);
+    memory.setItem = setItem;
+    saveNewer();
+    tell();
+    await loading;
+    await wait(30);
+    expect(tries).toBe(1);
+    expect(saved().version).toBe(2);
+    expect(heard).toEqual(["outdated"]);
+    expect(api.hasHydrated()).toBe(true);
   });
 
   it("starts anew with another storage, and says nothing after `destroy`", async () => {
