@@ -1453,10 +1453,9 @@ export function persistSource<TState, TPersistedState = TState>(
   /** After a clear, or in a new place: what is there isn't the state, but no news either. */
   const rememberState = (at: number, isUnsaved?: boolean) => {
     const form = formOfState();
-    const mine =
-      (late =
-      place.known =
-        form === undefined ? form : { at, form, isUnsaved, of: options });
+    const mine: Known | undefined =
+      form === undefined ? form : { at, form, isUnsaved, of: options };
+    late = place.known = mine;
     // The report of a change from before comes before this.
     void Promise.resolve().then(() => {
       if (late === mine) late = undefined;

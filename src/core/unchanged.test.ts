@@ -338,6 +338,9 @@ describe("what counts as a change", () => {
       Object.assign([], { length: 2, 0: 1 }),
       Object.assign([], { length: 3, 0: 1 }),
       [1, undefined, undefined],
+      // As many keys as its length, and still not a plain one.
+      Object.assign([], { 1: 20, page: 1 }),
+      Object.assign([], { 1: 20, page: 2 }),
     ];
     for (const [i, list] of steps.entries()) {
       expect(
@@ -1142,6 +1145,25 @@ describe("what still writes", () => {
     }
     expect(disk.log).toEqual([]);
     expect(parse(disk)).toMatchObject({ version: 3, buster: "b" });
+  });
+
+  it("is a change after `clearStorage`, also back to what was saved before", async () => {
+    const disk = createDisk();
+    const store = createSource();
+    const api = await open(store, { storage: text(disk.sync) });
+    store.set({ theme: "dark" });
+    api.setOptions({ throttleMs: 5 });
+    store.set({ theme: "red" });
+    void api.clearStorage();
+    // Another tab goes on, and this one takes its last change back.
+    const newer = save({ theme: "blue" }, { timestamp: Date.now() + 5 });
+    disk.entries.set("app", newer);
+    store.touch();
+    await settle(10);
+    expect(disk.entries.get("app")).toBe(newer);
+    store.set({ theme: "dark" });
+    await settle(10);
+    expect(parse(disk).state.theme).toBe("dark");
   });
 
   it("is the next change of anything after `clearStorage`", async () => {

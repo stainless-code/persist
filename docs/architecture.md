@@ -93,11 +93,11 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **`known` changes** in these places only:
 
-- At the start, it is the start state, with a time older than any. So defaults alone are never news.
+- At the start and after `clearStorage()`, it is the state of that moment, with a time older than any. So defaults alone are never news, and a change after that is.
 - A write sets it. If the write fails, `isUnsaved` says so, and the next notification writes.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
 - A migration makes it `undefined`: nobody can say.
-- `clearStorage()` and another place set it to the state of now. In a new place, it is `isUnsaved`: the next notification writes. After a clear, the look finds nothing, and writes too.
+- In a new place, it is the state of that moment too, but `isUnsaved`: the next notification writes.
 
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loads` counts the loads that are being told, for all stores together, and until the next task, because Valtio tells later. A slice that is different is written even then.
 
