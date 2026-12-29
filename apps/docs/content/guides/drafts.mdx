@@ -133,10 +133,23 @@ useEffect(() => {
 }, [form, job.id]);
 ```
 
-When the form moves on to another record, the draft of the first one stays as it was.
+When the form moves on to another record, the draft of the first one stays as it was. Give the record to the form as its default values, not with `setValue`: a draft is what differs from them.
 
-**Load the record first**, and show the form after that. If its default values arrive later, they replace what the draft put there.
+## If your app saves by itself
+
+An autosave or a "Save" button that doesn't use the submit function has to say that the text is safe. Make it the new default values:
+
+```ts
+await save(form.getValues());
+form.reset(form.getValues());
+```
+
+If your server changes the text and you reset to its answer, call `draft.clearStorage()` too. Otherwise that looks like another record, and the draft stays.
 
 ## The other options
 
-`persistForm` takes [the options](/reference/options) of every store, such as `storage`, `throttleMs` and `version`. The draft decides `partialize`, `merge` and `skipPersist` itself. With a storage that answers later, such as IndexedDB, what someone has already typed isn't replaced.
+`persistForm` takes [the options](/reference/options) of every store, such as `storage`, `throttleMs` and `version`. The draft decides `partialize`, `merge` and `skipPersist` itself.
+
+- **Another storage:** with one that answers later, such as IndexedDB, what someone has already typed isn't replaced.
+- **Dates:** as JSON they come back as text. [Keep them as dates](/guides/set-map-date).
+- **Two tabs** with the same form share one draft, and the last change wins. They don't follow each other while someone writes, so there is no `crossTab` here.

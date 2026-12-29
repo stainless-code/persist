@@ -1,0 +1,390 @@
+import { FormApi, useForm as useTanStackForm } from "@tanstack/react-form";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { StrictMode, useEffect } from "react";
+import { createFormControl, useForm as useHookForm } from "react-hook-form";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { persistForm as persistHookForm } from "../src/adapters/sources/react-hook-form";
+import { persistForm as persistTanStackForm } from "../src/adapters/sources/tanstack-form";
+import { createStorage, identityCodec } from "../src/core/persist-core";
+
+interface Job {
+  id: number;
+  title: string;
+  text: string;
+}
+interface Props {
+  job: Job;
+  onSend?: () => Promise<void> | void;
+}
+
+const disk = new Map<string, unknown>();
+let wait = 0;
+const pause = (ms = 0) => new Promise<void>((done) => setTimeout(done, ms));
+const settle = (ms = 5) => act(() => pause(ms));
+const storage = createStorage<unknown, any>(
+  () => ({
+    getItem: async (name) => {
+      if (wait > 0) await pause(wait);
+      return (structuredClone(disk.get(name)) as any) ?? null;
+    },
+    setItem: async (name, value) => void disk.set(name, structuredClone(value)),
+    removeItem: async (name) => void disk.delete(name),
+  }),
+  identityCodec(),
+)!;
+const FIELDS = ["title", "text"] as const;
+const save = (id: number, state: Partial<Job>) =>
+  disk.set(`job:${id}`, { state, version: 0, timestamp: Date.now() });
+const saved = (id: number) =>
+  (disk.get(`job:${id}`) as { state: Partial<Job> } | undefined)?.state;
+
+const job = (id: number, title = `Job ${id}`): Job => ({ id, title, text: "" });
+
+function HookValues({ job, onSend }: Props) {
+  const form = useHookForm({ values: job });
+  useEffect(
+    () =>
+      persistHookForm(form, {
+        name: `job:${job.id}`,
+        fields: FIELDS,
+        storage,
+      }).destroy,
+    [form, job.id],
+  );
+  const send = form.handleSubmit(async () => onSend?.());
+  return (
+    <form onSubmit={(event) => void send(event).catch(() => {})}>
+      <input {...form.register("title")} aria-label="title" />
+      <input {...form.register("text")} aria-label="text" />
+      <button disabled={form.formState.isSubmitting}>Send</button>
+    </form>
+  );
+}
+
+function HookReset({ job, onSend }: Props) {
+  const form = useHookForm({ defaultValues: job });
+  useEffect(
+    () =>
+      persistHookForm(form, {
+        name: `job:${job.id}`,
+        fields: FIELDS,
+        storage,
+      }).destroy,
+    [form, job.id],
+  );
+  useEffect(() => form.reset(job), [form, job]);
+  const send = form.handleSubmit(async () => onSend?.());
+  return (
+    <form onSubmit={(event) => void send(event).catch(() => {})}>
+      <input {...form.register("title")} aria-label="title" />
+      <input {...form.register("text")} aria-label="text" />
+      <button disabled={form.formState.isSubmitting}>Send</button>
+    </form>
+  );
+}
+
+function TanStack({ job, onSend }: Props) {
+  const form = useTanStackForm({
+    defaultValues: { ...job },
+    onSubmit: async () => onSend?.(),
+  });
+  useEffect(
+    () =>
+      persistTanStackForm(form, {
+        name: `job:${job.id}`,
+        fields: FIELDS,
+        storage,
+      }).destroy,
+    [form, job.id],
+  );
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void form.handleSubmit().catch(() => {});
+      }}
+    >
+      {FIELDS.map((name) => (
+        <form.Field key={name} name={name}>
+          {(field) => (
+            <input
+              aria-label={name}
+              onChange={(event) => field.handleChange(event.target.value)}
+              value={field.state.value}
+            />
+          )}
+        </form.Field>
+      ))}
+      <form.Subscribe selector={(state) => state.isSubmitting}>
+        {(isSubmitting) => <button disabled={isSubmitting}>Send</button>}
+      </form.Subscribe>
+    </form>
+  );
+}
+
+beforeEach(() => {
+  disk.clear();
+  wait = 0;
+});
+afterEach(cleanup);
+
+describe.each([
+  ["useForm({ values })", HookValues],
+  ["useForm() and reset", HookReset],
+  ["useForm() of TanStack Form", TanStack],
+] as const)("a draft with %s", (_, Form) => {
+  const open = async (props: Props) => {
+    const view = render(<Form {...props} />, { wrapper: StrictMode });
+    await settle(wait + 5);
+    const input = (name: string) => view.getByLabelText<HTMLInputElement>(name);
+    return {
+      ...view,
+      button: () => view.getByRole<HTMLButtonElement>("button"),
+      show: async (next: Props) => {
+        view.rerender(<Form {...next} />);
+        await settle(wait + 5);
+      },
+      type: async (name: string, value: string) => {
+        fireEvent.change(input(name), { target: { value } });
+        await settle();
+      },
+      value: (name: string) => input(name).value,
+    };
+  };
+
+  it("comes back after the page was closed", async () => {
+    const first = await open({ job: job(1) });
+    await first.type("text", "Half a sent");
+    first.unmount();
+    const second = await open({ job: job(1) });
+    expect(second.value("title")).toBe("Job 1");
+    expect(second.value("text")).toBe("Half a sent");
+  });
+
+  it("isn't made by showing another record", async () => {
+    const view = await open({ job: job(1) });
+    await view.show({ job: job(2) });
+    expect(view.value("title")).toBe("Job 2");
+    view.unmount();
+    await settle();
+    expect(disk.size).toBe(0);
+  });
+
+  it("comes back in the next record, and the first change of it is saved", async () => {
+    save(2, { title: "Draft 2", text: "Two" });
+    const view = await open({ job: job(1) });
+    await view.show({ job: job(2) });
+    expect(view.value("title")).toBe("Draft 2");
+    expect(view.value("text")).toBe("Two");
+    await view.show({ job: job(3) });
+    expect(view.value("title")).toBe("Job 3");
+    await view.type("text", "Pasted");
+    expect(saved(3)).toEqual({ title: "Job 3", text: "Pasted" });
+    expect(saved(2)).toEqual({ title: "Draft 2", text: "Two" });
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("isn't made by a newer version from the server", async () => {
+    const view = await open({ job: job(1, "Version 1") });
+    await view.show({ job: job(1, "Version 2") });
+    expect(view.value("title")).toBe("Version 2");
+    view.unmount();
+    await settle();
+    expect(disk.size).toBe(0);
+  });
+
+  it("is gone when the page closes while the form is on its way", async () => {
+    const view = await open({ job: job(1), onSend: () => pause(20) });
+    await view.type("text", "Dear team");
+    fireEvent.click(view.button());
+    await settle();
+    view.unmount();
+    expect(saved(1)?.text).toBe("Dear team");
+    await settle(40);
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("stays when the page closes and sending fails after that", async () => {
+    const onSend = async () => {
+      await pause(20);
+      throw new Error("offline");
+    };
+    const view = await open({ job: job(1), onSend });
+    await view.type("text", "Dear team");
+    fireEvent.click(view.button());
+    await settle();
+    view.unmount();
+    await settle(40);
+    expect(saved(1)?.text).toBe("Dear team");
+  });
+
+  it.each([
+    ["is over when it comes in while the form is sent", false],
+    ["comes in after sending failed", true],
+  ])("%s", async (__, isOffline) => {
+    save(1, { title: "Job 1", text: "Old text" });
+    wait = 30;
+    const view = render(
+      <Form
+        job={job(1)}
+        onSend={async () => {
+          await pause(60);
+          if (isOffline) throw new Error("offline");
+        }}
+      />,
+    );
+    const input = (name: string) => view.getByLabelText<HTMLInputElement>(name);
+    await settle(2);
+    fireEvent.change(input("title"), { target: { value: "New" } });
+    fireEvent.click(view.getByRole("button"));
+    await settle(45);
+    expect(view.getByRole<HTMLButtonElement>("button").disabled).toBe(true);
+    expect(saved(1)?.text).toBe("Old text");
+    await settle(60);
+    if (isOffline) {
+      expect(input("title").value).toBe("New");
+      expect(input("text").value).toBe("Old text");
+      expect(saved(1)).toEqual({ title: "New", text: "Old text" });
+    } else {
+      expect(saved(1)).toBeUndefined();
+      expect(input("text").value).toBe("");
+    }
+  });
+});
+
+describe("a draft", () => {
+  it("is over when the form was sent before the storage answered", async () => {
+    save(1, { title: "Job 1", text: "Old text" });
+    wait = 40;
+    const view = render(<HookValues job={job(1)} onSend={() => {}} />);
+    fireEvent.change(view.getByLabelText("title"), {
+      target: { value: "New" },
+    });
+    fireEvent.click(view.getByRole("button"));
+    await settle(80);
+    expect(view.getByLabelText<HTMLInputElement>("text").value).toBe("");
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("can be sent when an empty field was a mistake from the start", async () => {
+    save(1, { title: "Draft", text: "" });
+    let sent = 0;
+    const required = ({ value }: { value: string }) =>
+      value ? undefined : "required";
+    function Required() {
+      const form = useTanStackForm({
+        defaultValues: { title: "", text: "" },
+        onSubmit: () => void sent++,
+      });
+      useEffect(
+        () =>
+          persistTanStackForm(form, { name: "job:1", fields: FIELDS, storage })
+            .destroy,
+        [form],
+      );
+      return (
+        <>
+          <form.Field
+            name="title"
+            validators={{ onChange: required, onMount: required }}
+          >
+            {(field) => <output>{field.state.value}</output>}
+          </form.Field>
+          <button onClick={() => void form.handleSubmit()}>Send</button>
+        </>
+      );
+    }
+    const view = render(<Required />);
+    await settle();
+    expect(view.getByRole("status").textContent).toBe("Draft");
+    fireEvent.click(view.getByRole("button"));
+    await settle();
+    expect(sent).toBe(1);
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("keeps the rest when a form has no default values", async () => {
+    save(1, { title: "Draft", text: "Long old text" });
+    wait = 20;
+    function Bare() {
+      const form = useHookForm<{ title: string; text: string }>();
+      useEffect(
+        () =>
+          persistHookForm(form, { name: "job:1", fields: FIELDS, storage })
+            .destroy,
+        [form],
+      );
+      return (
+        <>
+          <input {...form.register("title")} aria-label="title" />
+          <input {...form.register("text")} aria-label="text" />
+        </>
+      );
+    }
+    const view = render(<Bare />);
+    fireEvent.change(view.getByLabelText("title"), { target: { value: "T" } });
+    await settle(40);
+    expect(saved(1)).toEqual({ title: "T", text: "Long old text" });
+    fireEvent.change(view.getByLabelText("title"), { target: { value: "" } });
+    fireEvent.change(view.getByLabelText("text"), { target: { value: "" } });
+    await settle();
+    expect(saved(1)).toBeUndefined();
+  });
+
+  it("keeps what was typed before it started", async () => {
+    save(1, { title: "Old", text: "Old text" });
+    const hook = createFormControl({ defaultValues: { title: "", text: "" } });
+    hook.setValue("title", "Typed first");
+    persistHookForm(hook, { name: "job:1", fields: FIELDS, storage });
+    await settle();
+    expect(hook.getValues()).toEqual({
+      title: "Typed first",
+      text: "Old text",
+    });
+  });
+
+  it.each(["React Hook Form", "TanStack Form"])(
+    "ends in %s when the app saves by itself and resets to that",
+    async (library) => {
+      const defaults = { title: "", text: "", secret: "" };
+      const options = { name: "job:1", fields: FIELDS, storage };
+      if (library === "React Hook Form") {
+        const form = createFormControl({ defaultValues: defaults });
+        persistHookForm(form, options);
+        await settle();
+        form.setValue("title", "Ada");
+        await settle();
+        expect(saved(1)?.title).toBe("Ada");
+        form.reset(form.getValues());
+      } else {
+        const form = new FormApi({ defaultValues: defaults });
+        form.mount();
+        persistTanStackForm(form, options);
+        await settle();
+        form.setFieldValue("title", "Ada");
+        await settle();
+        expect(saved(1)?.title).toBe("Ada");
+        form.reset({ ...form.state.values });
+      }
+      await settle();
+      expect(saved(1)).toBeUndefined();
+    },
+  );
+
+  it("remembers that a field was cleared", async () => {
+    const make = () =>
+      createFormControl<{ title?: string | null; text: string }>({
+        defaultValues: { title: "2024", text: "" },
+      });
+    const form = make();
+    persistHookForm(form, { name: "job:1", fields: FIELDS, storage });
+    await settle();
+    form.setValue("title", undefined);
+    await settle();
+    const next = make();
+    persistHookForm(next, { name: "job:1", fields: FIELDS, storage });
+    await settle();
+    expect(next.getValues("title")).toBeNull();
+  });
+});

@@ -15,7 +15,7 @@ export type { PersistFormOptions } from "../../core/form";
 export type HookForm<TValues extends FieldValues> = Pick<
   UseFormReturn<TValues>,
   "getValues" | "reset" | "subscribe"
-> & { formState?: { defaultValues?: unknown } };
+> & { control: { _defaultValues: unknown; _formValues: unknown } };
 
 type HookFormState<TValues extends FieldValues> = Partial<
   Parameters<Parameters<UseFormSubscribe<TValues>>[0]["callback"]>[0]
@@ -54,19 +54,22 @@ export function persistForm<
   form: HookForm<TValues>,
   options: PersistFormOptions<TValues, TField>,
 ): PersistApi<Pick<TValues, TField>> {
-  const read = (
-    state: HookFormState<TValues> = {},
-    defaults = state.defaultValues ?? form.formState?.defaultValues,
-  ): FormSnapshot<TValues> => ({
-    values: state.values ?? form.getValues(),
-    defaults: (defaults ?? form.getValues()) as Partial<TValues>,
+  /** `getValues` tells the default values as long as no field is there. */
+  const now = (): TValues => ({
+    ...form.getValues(),
+    ...(form.control._formValues as Partial<TValues>),
+  });
+  const read = (state: HookFormState<TValues> = {}): FormSnapshot<TValues> => ({
+    values: state.values ?? now(),
+    // `formState.defaultValues` is the one of the last render, so it may be of the last record.
+    defaults: form.control._defaultValues as Partial<TValues>,
     isSubmitting: state.isSubmitting ?? false,
     sent: state.isSubmitSuccessful ? (state.submitCount ?? 1) : 0,
   });
   return persistFormSource<TValues, TField>(
     {
       read,
-      write: (values) => form.reset({ ...form.getValues(), ...values }, KEEP),
+      write: (values) => form.reset({ ...now(), ...values }, KEEP),
       subscribe: (listener) =>
         form.subscribe({
           formState: ASK,
