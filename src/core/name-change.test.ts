@@ -1599,7 +1599,7 @@ describe("a change of something that isn’t saved", () => {
   });
 
   it("doesn’t end it either after the app came back to that name", async () => {
-    const { backend, fail } = createLog(15);
+    const { backend, fail } = createLog(40);
     const { api, touch, type } = await openMenu({
       backend,
       retryWrite: tryAgain,
@@ -1611,8 +1611,11 @@ describe("a change of something that isn’t saved", () => {
     api.setOptions({ name: "b" });
     api.setOptions({ name: "a" });
     await api.rehydrate();
+    await settle();
     touch();
-    await settle(60);
+    // The look at the storage ends with this, so it can't put anything right.
+    api.setOptions({ name: "c" });
+    await settle(120);
     expect(saved("a")?.notes).toEqual(["typed"]);
   });
 
@@ -1754,5 +1757,50 @@ describe("a change of something that isn’t saved", () => {
     expect(saved("a")?.notes).toEqual(["one", "two"]);
     touch();
     expect(api.getSaveStatus()).toBe("saved");
+  });
+
+  it("saves again what is on its way when a change in between has ended its retry", async () => {
+    const { backend, fail } = createLog(15);
+    const { api, source } = await openMenu({
+      backend,
+      retryWrite: tryAgain,
+      throttleMs: 5,
+    });
+    await api.flush();
+    fail(1);
+    source.setState(() => ({ notes: ["one"] }));
+    await settle(10);
+    source.setState(() => ({ notes: ["two"] }));
+    source.setState(() => ({ notes: ["one"] }));
+    await settle(60);
+    expect(saved("a")?.notes).toEqual(["one"]);
+    expect(api.getSaveStatus()).toBe("saved");
+  });
+
+  it("leaves a save on its way that another load has overtaken", async () => {
+    save("a", { notes: ["old"] });
+    const { api, source, touch, type } = await openMenu({
+      backend: slowReads(1, 40),
+    });
+    await api.flush();
+    type("new");
+    await api.rehydrate();
+    expect(source.getState().notes).toEqual(["old"]);
+    await settle();
+    touch();
+    await settle();
+    api.setOptions({ name: "b" });
+    api.setOptions({ name: "a" });
+    await api.rehydrate();
+    expect(source.getState().notes).toEqual(["old", "new"]);
+  });
+
+  it("isn’t a new `version` either: leaving saves no old shape with its number", async () => {
+    save("a", { notes: ["x"] });
+    const { api } = await openMenu();
+    api.setOptions({ version: 2, migrate: (state) => state as Notes });
+    api.setOptions({ name: "b" });
+    await settle();
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(1);
   });
 });
