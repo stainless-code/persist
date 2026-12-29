@@ -1477,7 +1477,6 @@ export function persistSource<TState, TPersistedState = TState>(
       return false;
     }
     // A save in a place that the app has left says nothing about the latest change.
-    const isHere = at === place;
     const { start } = at;
     const save: Save = {
       options: of,
@@ -1485,7 +1484,7 @@ export function persistSource<TState, TPersistedState = TState>(
       leaves: leaveCount,
     };
     at.save = save;
-    if (isHere) latestWrite = save;
+    if (at === place) latestWrite = save;
     const end = (isSaved: boolean): boolean => {
       // It has our version now, so whatever is newer from here on is from another tab.
       // `accepted` stays: a slow look that began before can still find that entry.
@@ -1494,14 +1493,14 @@ export function persistSource<TState, TPersistedState = TState>(
         at.save = undefined;
         forgetPlaces();
       }
-      if (!isHere && isSaved)
-        inspection?.tell("saved", undefined, at.options.name);
+      const isNews = save === latestWrite || at !== place;
       if (save === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
           setSaveStatus(isSaved ? "saved" : "failed");
-        if (isSaved) inspection?.tell("saved", undefined, at.options.name);
       }
+      if (isSaved && isNews)
+        inspection?.tell("saved", undefined, at.options.name);
       return isSaved;
     };
     const fail = (error: unknown): boolean => {

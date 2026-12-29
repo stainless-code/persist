@@ -374,8 +374,8 @@ export const Panel = ({
 
   const looks = desk.looks();
   const one =
-    looks.find(({ id }) => id === picked) ??
     looks.find(({ store }) => store === pickedStore?.deref()) ??
+    looks.find(({ id }) => id === picked) ??
     looks[0];
   const pick = (look: Look) => {
     picked = look.id;
