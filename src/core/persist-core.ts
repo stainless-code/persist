@@ -985,13 +985,19 @@ function listAll(value: unknown, old: unknown[] = []): unknown[] {
     }
     const keys = Object.keys(part);
     const parts = part as Record<string, unknown> & unknown[];
-    if (isList && keys.length === parts.length) {
-      add(parts.length);
-      for (let i = 0; i < parts.length; i++) visit(parts[i]);
+    const { length } = parts;
+    // Numbers come first and in order. So if the last one is right, there is no gap.
+    if (
+      isList &&
+      keys.length === length &&
+      (length === 0 || keys[length - 1] === `${length - 1}`)
+    ) {
+      add(length);
+      for (let i = 0; i < length; i++) visit(parts[i]);
       return;
     }
     // A list with gaps, or with names too.
-    if (isList) (add(false), add(parts.length));
+    if (isList) (add(false), add(length));
     add(keys.length);
     for (const key of keys) {
       add(key);
@@ -1812,6 +1818,12 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  /** At the start and after `clearStorage`, nobody has changed anything that isn't saved. */
+  const knowStart = () => {
+    const form = formOfState(getPersistedSlice, NOTHING);
+    known = form === undefined ? form : { at: -Infinity, form };
+  };
+
   /** What a load has found. Asked before the merge, which may change it in place. */
   const readKnown = (
     stored: StorageValue<TPersistedState>,
@@ -2088,6 +2100,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
+      knowStart();
       writeGeneration++;
       latestWrite = undefined;
       writeOnItsWay = undefined;
@@ -2145,9 +2158,7 @@ export function persistSource<TState, TPersistedState = TState>(
     },
   });
 
-  // Nobody has changed anything yet, so there is nothing to save.
-  const startForm = formOfState(getPersistedSlice, NOTHING);
-  if (startForm !== undefined) known = { at: -Infinity, form: startForm };
+  knowStart();
   // After the devtools know the store, so that they hear of the first load too.
   if (!options.skipHydration) {
     void hydrate();

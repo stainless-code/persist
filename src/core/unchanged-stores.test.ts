@@ -337,6 +337,38 @@ for (const [store, createTab] of Object.entries(stores)) {
         close();
       });
 
+      // A load that is saved again wakes the other tab, which loads and saves, and so on.
+      for (const throttleMs of [undefined, 10]) {
+        for (const parts of ["one part", "two parts"]) {
+          const how = `${parts}${throttleMs ? " and `throttleMs`" : ""}`;
+          it.concurrent(`is quiet after a change in one of two tabs, with ${how}`, async () => {
+            const page = await createPage(where);
+            const { close, place, saveBooks, saved, saveTheme, settings } =
+              page;
+            const [one, two] = [createTab(), createTab()];
+            for (const tab of [one, two]) {
+              if (parts === "two parts") saveTheme(tab);
+              saveBooks(tab, { throttleMs });
+            }
+            await settle();
+            const titles: string[] = [];
+            for (const tab of [one, two, one, one, two]) {
+              titles.push(`Book ${titles.length}`);
+              tab.set({ books: titles.map(book) });
+              await settle();
+            }
+            await settle();
+            // The settings are there after the first change, with what the store starts with.
+            expect(place.writes).toEqual(titles.map(() => "books"));
+            expect(settings.writes.length).toBeLessThan(2);
+            expect(await saved()).toEqual(titles.map(book));
+            for (const tab of [one, two])
+              expect(tab.read().books).toHaveLength(5);
+            close();
+          });
+        }
+      }
+
       it.concurrent("keeps the data of another version until something in it changes", async () => {
         const { close, place, saveBooks, saveTheme } = await createPage(where);
         const old = createTab();

@@ -93,7 +93,7 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **`known` changes** in these places only:
 
-- At the start, it is the start state, with a time older than any. So defaults alone are never news.
+- At the start and after `clearStorage()`, it is the state of that moment, with a time older than any. So defaults alone are never news, and a change after that is.
 - A write sets it. If the write fails, `known` is `undefined`: nobody can say, and the next notification writes.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
 - A migration, another storage or another name make it `undefined`.
