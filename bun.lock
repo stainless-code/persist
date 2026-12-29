@@ -122,7 +122,7 @@
     },
     "packages/devtools": {
       "name": "@stainless-code/persist-devtools",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "devDependencies": {
         "@angular/core": "22.1.0",
         "preact": "10.29.4",

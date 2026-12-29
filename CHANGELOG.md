@@ -1,5 +1,17 @@
 # @stainless-code/persist
 
+## 0.7.0
+
+### Minor Changes
+
+- [#86](https://github.com/stainless-code/persist/pull/86) [`d45aa33`](https://github.com/stainless-code/persist/commit/d45aa33980faa8ef94be96a3b8daa89ca3e1ce32) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Your stores show up in the new [Persist panel for TanStack Devtools](https://stainless-code.com/persist/guides/inspect) by themselves. Persist tells the panel about them in development only, and a production bundle has nothing of it.
+
+- [#89](https://github.com/stainless-code/persist/pull/89) [`08ff5c4`](https://github.com/stainless-code/persist/commit/08ff5c4c958cbee9d54472c420a49e1139ab34fe) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - A tab that is still open after a release doesn't overwrite what the newer version of your app has saved. It stops saving, and the new option `onOutdated` lets you [ask for a reload](https://stainless-code.com/persist/guides/change-the-shape#a-tab-that-is-still-open).
+
+### Patch Changes
+
+- [#86](https://github.com/stainless-code/persist/pull/86) [`87fa26e`](https://github.com/stainless-code/persist/commit/87fa26ea4baaef3ad0c91352e6580381081def31) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Valtio: after a load, parts of the state that weren't saved could stay as they were when your app changed them. They can be changed now, and whoever holds a part of the proxy keeps it.
+
 ## 0.6.0
 
 ### Minor Changes
