@@ -1098,6 +1098,12 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
+  /** `clearStorage` came after that change. Then it must not be saved on leaving. */
+  let isCleared = false;
+  const waitForLoad = () => {
+    writeAfterLoad = true;
+    isCleared = false;
+  };
 
   /** What a place held when this version of the app began with it. */
   interface Start {
@@ -1165,7 +1171,10 @@ export function persistSource<TState, TPersistedState = TState>(
     try {
       // Twice, as a listener may change the store in answer to the first save.
       for (let pass = 0; pass < 2; pass++) {
-        if (throttleTimer === undefined && !(writeAfterLoad && at.isLoaded))
+        if (
+          throttleTimer === undefined &&
+          !(writeAfterLoad && !isCleared && at.isLoaded)
+        )
           break;
         cancelPendingWrite();
         writeAfterLoad = false;
@@ -1567,7 +1576,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // A listener has changed the store because its last save went well, or didn't. That
     // must not wait for a timer that ends in the next place. See `leavePlace`.
     if (isLeaving) {
-      writeAfterLoad = true;
+      waitForLoad();
       return;
     }
     if (options.throttleMs === undefined || isOutdated) {
@@ -1610,7 +1619,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // flush would race the storage read); re-scheduled after settle. Skip the
       // persist-core-driven merge (`internalSetState`) — not a user write to recover.
       if (internalSetState) return;
-      writeAfterLoad = true;
+      waitForLoad();
       if (isLoading && !isOutdated) setSaveStatus("saving");
       return;
     }
@@ -1858,7 +1867,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // flush must not race the storage read), but REMEMBER it: the state it
     // captured is still current post-merge, and a rehydrate that finds nothing
     // usable would silently strand it until the next setState.
-    if (throttleTimer !== undefined) writeAfterLoad = true;
+    if (throttleTimer !== undefined) waitForLoad();
     cancelPendingWrite();
     // Supersede any in-flight retryWrite loop for the same reason: its
     // captured pre-hydration state must not commit AFTER this hydrate merges
@@ -2077,6 +2086,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // resurrects the key after the clear (also affects registry.clearAll()).
       cancelPendingWrite();
       place.writeGeneration++;
+      isCleared = writeAfterLoad;
       latestWrite = undefined;
       writeOnItsWay = undefined;
       // A listener of the status may go on to another place before this one is done. And

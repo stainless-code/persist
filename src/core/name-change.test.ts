@@ -814,6 +814,27 @@ describe("another storage under the same name", () => {
   });
 });
 
+describe("a wrapper around the storage", () => {
+  it("is no other place, so a waiting change goes on waiting", async () => {
+    const { api, type } = await open({ throttleMs: 1000 });
+    type("x");
+    const own = api.getOptions().storage!;
+    let saves = 0;
+    api.setOptions({
+      storage: {
+        ...own,
+        setItem(name, value) {
+          saves++;
+          return own.setItem(name, value);
+        },
+      },
+    });
+    expect(memory.getItem("a")).toBeNull();
+    expect(await api.flush()).toBe(true);
+    expect(saves).toBe(1);
+  });
+});
+
 describe("what has begun", () => {
   it("is loaded with the options of its beginning, also when the name comes back with others", async () => {
     save("a", { notes: ["x"] }, 1, Date.now() - 500);
@@ -1015,6 +1036,64 @@ describe("a name that comes back", () => {
     expect(await api.flush()).toBe(true);
   });
 
+  it("has nothing of a retry that a reload has ended", async () => {
+    save("a", { notes: ["old"] });
+    const { api, source, type } = await open({
+      backend: full((name) => name === "a"),
+      retryWrite: async ({ state }) => {
+        await settle(20);
+        return state;
+      },
+    });
+    await settle();
+    type("typed");
+    await api.rehydrate();
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: [] }));
+    api.setOptions({ name: "a" });
+    expect(api.getSaveStatus()).not.toBe("saving");
+    await api.rehydrate();
+    expect(source.getState()).toEqual({ notes: ["old"] });
+  });
+
+  it("isn’t replaced by the state of another one before it is loaded", async () => {
+    const { api, source, type } = await open({ backend: slowReads(5, 30) });
+    await api.flush();
+    type("by a");
+    api.setOptions({ name: "b" });
+    source.setState(() => ({ notes: ["by b"] }));
+    api.setOptions({ name: "a" });
+    void api.rehydrate();
+    type("too early");
+    api.setOptions({ name: "c" });
+    await settle(50);
+    expect(saved("a")).toEqual({ notes: ["by a"] });
+  });
+
+  it("starts anew with another `version`", async () => {
+    let outdated = 0;
+    let isFull = true;
+    const { api, source, type } = await open({
+      backend: full((name) => isFull && name === "a"),
+      migrate: (state) => state as Notes,
+      onOutdated: () => outdated++,
+      retryWrite: async ({ state }) => {
+        await settle(20);
+        return state;
+      },
+    });
+    await settle();
+    type("typed");
+    api.setOptions({ name: "b", version: 2 });
+    // An app that starts with newer data goes on, as after a rollback.
+    save("a", { notes: ["newer"] }, 3, Date.now());
+    api.setOptions({ name: "a" });
+    isFull = false;
+    await api.rehydrate();
+    expect(outdated).toBe(0);
+    expect(source.getState()).toEqual({ notes: ["typed"] });
+  });
+
   it("stops when a newer version has saved there meanwhile", async () => {
     let isFull = true;
     let outdated = 0;
@@ -1074,6 +1153,35 @@ describe("what was saved on leaving", () => {
     expect(source.getState()).toEqual({ notes: ["typed"] });
   });
 
+  it("is there for a name that was only saved, and never loaded", async () => {
+    const { api, type } = await open({ backend: slowReads(5) });
+    await api.flush();
+    api.setOptions({ name: "b" });
+    type("1");
+    void api.rehydrate();
+    type("2");
+    api.setOptions({ name: "c" });
+    await settle(20);
+    expect(saved("b")).toEqual({ notes: ["1", "2"] });
+  });
+
+  it("isn’t replaced by a slow `migrate` when a newer version has saved since", async () => {
+    let outdated = 0;
+    save("a", { notes: ["old"] }, 0);
+    const { api } = await open({
+      migrate: async (state) => {
+        await settle(10);
+        return state as Notes;
+      },
+      onOutdated: () => outdated++,
+    });
+    api.setOptions({ name: "b" });
+    save("a", { notes: ["newer"] }, 2, Date.now());
+    await settle(20);
+    expect(JSON.parse(memory.getItem("a")!).version).toBe(2);
+    expect(outdated).toBe(1);
+  });
+
   it("has what a listener of the status changes in answer to it", async () => {
     const { api, source, type } = await open({ throttleMs: 5 });
     api.onSaveStatus((status) => {
@@ -1097,6 +1205,19 @@ describe("what was saved on leaving", () => {
     await settle(15);
     expect(saved("a")).toEqual({ notes: ["typed"] });
     expect(saved("b")).toEqual({ notes: ["by b"] });
+  });
+
+  it("counts as `failed` when `onError` throws, too", async () => {
+    const { api, type } = await open({
+      backend: full(() => true),
+      onError: (error) => {
+        throw error;
+      },
+    });
+    await settle();
+    expect(() => type("1")).toThrow("full");
+    expect(api.getSaveStatus()).toBe("failed");
+    expect(await api.flush()).toBe(false);
   });
 
   it("doesn’t end saving when `onError` throws, and the name changes anyway", async () => {
@@ -1239,6 +1360,37 @@ describe("a save that goes on under a name that was left", () => {
     free();
     await settle(20);
     expect(saved("a")).toBeUndefined();
+  });
+
+  it("doesn’t bring back on leaving what `clearStorage` removed during a load", async () => {
+    save("a", { notes: ["x"] });
+    const { api, type } = await open({ backend: slowReads(5) });
+    await api.flush();
+    void api.rehydrate();
+    type("typed");
+    void api.clearStorage();
+    api.setOptions({ name: "b" });
+    await settle(20);
+    expect(memory.getItem("a")).toBeNull();
+  });
+
+  it("still saves on leaving what was typed after that `clearStorage`", async () => {
+    const { api, type } = await open({
+      backend: slowReads(5),
+      throttleMs: 1000,
+    });
+    await api.flush();
+    void api.rehydrate();
+    type("cleared");
+    void api.clearStorage();
+    api.setOptions({ name: "b" });
+    await api.rehydrate();
+    type("typed");
+    // It waits for the timer, and then for this load.
+    void api.rehydrate();
+    api.setOptions({ name: "c" });
+    await settle(20);
+    expect(saved("b")?.notes).toContain("typed");
   });
 
   it("isn’t taken for the next name by a `clearAll` right before it", async () => {
