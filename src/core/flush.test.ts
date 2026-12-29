@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
+import { createPinia, defineStore } from "pinia";
+import { proxy } from "valtio/vanilla";
+
+import { persistStore } from "../adapters/sources/pinia";
+import { persistProxy } from "../adapters/sources/valtio";
 import { createMockSource } from "../testing/mock-source";
 import { createJSONStorage, persistSource } from "./persist-core";
 import type { PersistOptions, StateStorage } from "./persist-core";
@@ -214,6 +219,77 @@ describe("flush", () => {
     expect(await done).toBe(true);
   });
 });
+
+/** They tell a change only in a moment. An app waits for `flush` right after it. */
+const LATE: Record<
+  string,
+  () => {
+    add: () => void;
+    attach: (options: PersistOptions<State>) => {
+      flush: () => Promise<boolean>;
+    };
+  }
+> = {
+  Valtio: () => {
+    const state = proxy({ n: 0 });
+    return {
+      add: () => void state.n++,
+      attach: (options) => persistProxy(state, options),
+    };
+  },
+  Pinia: () => {
+    const useCount = defineStore("app", { state: () => ({ n: 0 }) });
+    const store = useCount(createPinia());
+    return {
+      add: () => void store.n++,
+      attach: (options) => persistStore(store, options),
+    };
+  },
+};
+describe.each(Object.entries(LATE))(
+  "flush right after a change in %s",
+  (_, make) => {
+    it("ends when a slow storage has it", async () => {
+      const { storage, items, writes } = createSlowStorage();
+      const { add, attach } = make();
+      const saved = attach({
+        name: "app",
+        storage: createJSONStorage(() => storage),
+      });
+      await settle();
+      add();
+      let isOver = false;
+      const flushed = saved.flush().then((isSaved) => {
+        isOver = true;
+        return isSaved;
+      });
+      await settle();
+      // The app would load the page anew now, or remove the entry of a guest.
+      expect(isOver).toBe(false);
+      writes[0]!.finish();
+      expect(await flushed).toBe(true);
+      expect(savedIn(items)).toEqual({ n: 1 });
+    });
+
+    it("says false when a storage is full", async () => {
+      const { add, attach } = make();
+      const saved = attach({
+        name: "app",
+        storage: createJSONStorage(() => ({
+          getItem: () => null,
+          setItem() {
+            throw new Error("full");
+          },
+          removeItem() {},
+        })),
+        onError: () => {},
+      });
+      await settle();
+      add();
+      expect(await saved.flush()).toBe(false);
+    });
+  },
+);
 
 describe("save status", () => {
   it("goes from saved to saving and back, once each", async () => {

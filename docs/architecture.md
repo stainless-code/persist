@@ -54,7 +54,7 @@ No barrel — importing a subpath is the dependency opt-in. Each subpath entry o
 
 `src/` splits at the dependency-direction boundary:
 
-- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter. `form.ts` holds what the two form adapters share: when a draft is worth saving, and when it is over. The `.` entry doesn't export it.
+- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter. `form.ts` holds what the two form adapters share: when a draft is worth saving, and when it is over. `transformed.ts` holds what the encrypted and the compressed storage share: the calls for one name reach the storage below in the order they came in, though each text takes a moment. The `.` entry exports neither.
 - **`adapters/<seam>/`** — opt-in entries that own an optional peer and import only from `core/`:
   - `codecs/` — `StorageCodec` adapters (seroval, Standard Schema) + Standard Schema `PersistStorage` wraps
   - `backends/` — `StateStorage` adapters + wrappers (idb, async-storage, mmkv, secure-store, encrypted, compressed, node-fs)
