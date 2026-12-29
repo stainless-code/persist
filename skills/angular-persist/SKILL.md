@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: framework
   library: "@stainless-code/persist"
-  library_version: "0.7.0"
+  library_version: "0.7.1"
   framework: "angular"
 requires:
   - persist
