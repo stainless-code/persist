@@ -1004,6 +1004,8 @@ function listenWeakly(
 interface Inspection {
   /** Without a name, it is about the one of now. */
   tell: (what: string, error?: unknown, name?: string) => void;
+  /** After the `reset` of a switch. `before` is the state from before it. */
+  wasReset: (before: unknown) => void;
   leave: () => void;
 }
 
@@ -1111,6 +1113,8 @@ function joinInspectHub(store: InspectedStore): Inspection {
     for (const listener of hub.listeners) listener();
   };
   const entry = new WeakRef(store);
+  const { source } = store;
+  let emptyState = source.getState();
   hub.stores.add(entry);
   changed();
   return {
@@ -1128,6 +1132,16 @@ function joinInspectHub(store: InspectedStore): Inspection {
       if (name === now) store.problem = error ? hub.log.at(-1) : undefined;
       if (what === "saved") store.saves++;
       changed();
+    },
+    wasReset(before) {
+      const state = source.getState();
+      if (!source.toPlain && state === before && state !== emptyState) {
+        const { name } = store.api.getOptions();
+        console.warn(
+          `[persistStore] \`reset\` didn't change the state. '${name}' starts with the one of the last user.`,
+        );
+      }
+      emptyState = state;
     },
     leave() {
       hub.stores.delete(entry);
@@ -1452,12 +1466,13 @@ export function persistSource<TState, TPersistedState = TState>(
   let isLoadedTwice = false;
   /** Since `clearStorage`, until something changes. Nothing older may be saved again. */
   let isCleared = false;
-  /** By `clearAll`, as at a logout. */
+  /**
+   * By `clearAll`, as at a logout. What changes while that runs for this place goes, too.
+   * After that, a change ends it, but a moment later: it may belong to the next user.
+   */
   let isAllCleared = false;
-  /** `clearAll` still runs for this place. What changes until its end goes, too. */
-  let clearing: object | undefined;
-  /** `clearAll` still runs elsewhere. A change goes with it if the next user comes at once. */
-  let isFresh = false;
+  /** The calls of `clearAll` that still run here. */
+  let clearings = 0;
   /** To see whether something was saved since the clear. */
   let clearedCount = 0;
   /** Most stores don't have it. See `waiting`. */
@@ -1596,8 +1611,7 @@ export function persistSource<TState, TPersistedState = TState>(
     leaveCount++;
     leftPlaces.add(place);
     // Those are about the place that was cleared.
-    isCleared = isAllCleared = isFresh = false;
-    clearing = undefined;
+    isCleared = isAllCleared = false;
     forgetPlaces();
     options = newOptions;
     storage = newStorage;
@@ -2224,9 +2238,10 @@ export function persistSource<TState, TPersistedState = TState>(
       rememberMoved();
       return false;
     }
-    isFresh = isAllCleared && openClears > 0;
-    isCleared = isAllCleared = false;
-    void Promise.resolve().then(() => (isFresh = false));
+    isCleared = false;
+    void Promise.resolve().then(() => {
+      if (clearings === 0) isAllCleared = false;
+    });
     return true;
   };
 
@@ -2801,8 +2816,6 @@ export function persistSource<TState, TPersistedState = TState>(
    * that this one switches, and its own `reset` may rely on the other one.
    */
   let emptied: { slice: TPersistedState } | undefined;
-  /** For the devtools only. */
-  let emptyState: TState | undefined;
 
   /**
    * Something was typed before the first load of a place was over, and the store is about
@@ -2855,12 +2868,7 @@ export function persistSource<TState, TPersistedState = TState>(
   const saveWaiting = (untold = hasUntoldNow): (() => void) | undefined => {
     const at = place;
     const of = options;
-    if (
-      clearing ||
-      isFresh ||
-      (isAllCleared && openClears > 0) ||
-      (isCleared && !untold())
-    ) {
+    if (isAllCleared && openClears > 0) {
       // It was saved since, and must go again.
       if (clearedCount !== at.saveCount) {
         Promise.resolve(clear(at)).catch((error) =>
@@ -2925,8 +2933,6 @@ export function persistSource<TState, TPersistedState = TState>(
     const isReset = kind === "reset";
     let finish: typeof finishTyped;
     try {
-      // The state of now, whatever the store has told.
-      if (hasUntold()) waiting = undefined;
       finish = saveWaiting(hasUntold);
     } catch (error) {
       throwLater(error);
@@ -3027,19 +3033,10 @@ export function persistSource<TState, TPersistedState = TState>(
       internalSetState = false;
     }
     if (isOver()) return;
-    needsReset = isCleared = isAllCleared = isFresh = false;
-    clearing = undefined;
+    needsReset = isCleared = isAllCleared = false;
     emptied = undefined;
     knowNow(NOTHING.at);
-    if (inspection) {
-      const state = source.getState();
-      if (!source.toPlain && state === before && state !== emptyState) {
-        console.warn(
-          `[persistStore] \`reset\` didn't change the state. '${name}' starts with the one of the last user.`,
-        );
-      }
-      emptyState = state;
-    }
+    inspection?.wasReset(before);
     // From here on, the status is about the next user.
     if (!followSave()) {
       latestWrite = writeOnItsWay = undefined;
@@ -3068,11 +3065,10 @@ export function persistSource<TState, TPersistedState = TState>(
     leftPlaces.clear();
     const at = placeOfState();
     const leaves = leaveCount;
-    const mine = {};
+    clearings++;
     const clearHere = () => {
       const removal = clear(at);
-      isAllCleared = isCleared;
-      if (at === place) clearing = mine;
+      if (at === place) isAllCleared = true;
       return removal;
     };
     try {
@@ -3092,9 +3088,7 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       await removal;
     } finally {
-      void moment().then(() => {
-        if (clearing === mine) clearing = undefined;
-      });
+      void moment().then(() => clearings--);
     }
   });
 
@@ -3109,8 +3103,7 @@ export function persistSource<TState, TPersistedState = TState>(
       waiting = undefined;
       knowStart(nextTime(), { isGone: openClears > 0 });
       isCleared = true;
-      isFresh = isAllCleared = false;
-      clearing = undefined;
+      isAllCleared = false;
       latestWrite = writeOnItsWay = undefined;
     } else {
       leftPlaces.add(at);
@@ -3297,7 +3290,6 @@ export function persistSource<TState, TPersistedState = TState>(
       ? { deref: () => neighbour }
       : new WeakRef(neighbour);
   neighbours.add(asNeighbour);
-  if (inspection) emptyState = source.getState();
   // Nobody has changed anything yet, so there is nothing to save.
   knowStart(NOTHING.at);
   // After the devtools know the store, so that they hear of the first load too.
