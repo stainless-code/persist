@@ -1,0 +1,60 @@
+/**
+ * What a release means for the person who updates, in a few words. A release without an
+ * entry here takes the first sentence of its own notes, so a new one is never missing.
+ */
+export interface Note {
+  headline: string;
+  points?: readonly string[];
+  /** What to change in your code, or to look at, when you come from an older version. */
+  before?: readonly string[];
+}
+
+export const NOTES: Readonly<Record<string, Note>> = {
+  "0.5.0": {
+    headline: "Save at once, and know when it is done",
+    points: [
+      "`flush()` writes a waiting change now, for example before someone leaves the page.",
+      "`getSaveStatus()` and `onSaveStatus()` say `saved`, `saving` or `failed`, for a small “Saved” next to a field.",
+    ],
+  },
+  "0.4.2": {
+    headline: "Your app starts, even when the browser blocks storage",
+  },
+  "0.4.1": {
+    headline: "Skills for your agent, for every part of Persist",
+    before: [
+      "If your agent uses the skill `tanstack-store`, run `npx @tanstack/intent@latest install` again.",
+    ],
+  },
+  "0.4.0": {
+    headline: "Check saved data with the schema library you use",
+    points: [
+      "Any library that follows Standard Schema works, for example Zod.",
+    ],
+    before: [
+      "`codecs/zod` is gone. Use `createStandardSchemaStorage` from `codecs/standard-schema`, with Zod 3.24 or newer.",
+    ],
+  },
+  "0.3.0": {
+    headline: "Redux, Pinia, Lit and Alpine",
+    points: [
+      "Save a Redux or a Pinia store.",
+      "Wait for the saved state in Lit and in Alpine.",
+    ],
+  },
+  "0.2.1": { headline: "The docs you are reading" },
+  "0.2.0": {
+    headline: "Stores, storages and frameworks to choose from",
+    points: [
+      "Stores: Zustand, Jotai, Valtio and MobX.",
+      "Storages: React Native, files in Node, and a layer that encrypts or compresses.",
+      "Frameworks: Vue, Svelte, Solid, Angular and Preact.",
+      "Bring saved data along when its shape changes, and keep tabs in step with IndexedDB.",
+    ],
+    before: [
+      "Four imports have a new path: `idb` is `backends/idb`, `seroval` is `codecs/seroval`, `react` is `frameworks/react` and `tanstack-store` is `sources/tanstack-store`.",
+    ],
+  },
+  "0.1.1": { headline: "No more crash on a server with Node 22" },
+  "0.1.0": { headline: "The first release, with a skill for your agent" },
+};

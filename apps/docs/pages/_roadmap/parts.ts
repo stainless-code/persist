@@ -70,10 +70,10 @@ export const parts: Part[] = [
   {
     id: "save-now",
     name: "Save now",
-    state: "made",
+    state: "today",
     question: "Is it saved yet?",
     text: "Save at once before someone leaves the page, and know when it is done. Good for a small “Saved” next to a field.",
-    work: 81,
+    page: "/guides/save-less-often",
   },
   {
     id: "drafts",

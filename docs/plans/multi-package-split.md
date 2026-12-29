@@ -1,5 +1,7 @@
 # Multi-package split
 
+> 2026-12-29: 0.5.0 went to `flush()` and the save status, so the split moves to a later version. Read every `0.5` below as that version.
+
 Turn the single `@stainless-code/persist` package (subpaths + optional-peer soup) into a **layers-shaped** bun-workspaces monorepo: private root, **zero-peer** `@stainless-code/persist` in `packages/core`, opt-in packages wherever an npm peer exists. Skills already name the units (`skills/<name>/`); this plan maps them to publishable packages.
 
 When this ships: lift durable bits into `docs/architecture.md` + README story + docs-governance README surfaces; delete this file (per [docs-governance § Closing a plan](../../.agents/skills/docs-governance/LIFECYCLE.md)).

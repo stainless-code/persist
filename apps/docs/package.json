@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "audit": "blume audit --fail-on error",
-    "build": "blume build && bun scripts/write-addresses.ts",
+    "build": "blume build && bun scripts/write-addresses.ts && bun scripts/write-changelog.ts",
     "check": "blume check",
     "dev": "blume dev",
     "preview": "blume preview",
