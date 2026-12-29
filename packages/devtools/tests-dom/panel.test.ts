@@ -127,7 +127,8 @@ it("deletes, and brings back", async () => {
   press("Delete");
   await see(() => expect(answer()).toBe("No."));
   expect(localStorage.getItem("cart")).toBeNull();
-  press("Undo");
+  // It shows up when the entry is really gone, a moment after the answer.
+  await see(() => press("Undo"));
   await see(() => expect(answer()).toBe("Yes."));
   expect(localStorage.getItem("cart")).toBe(before);
 });
