@@ -1,0 +1,43 @@
+---
+title: Save in files with Node
+description: Keep the state of a command-line tool or a server in a folder with Node, one file for each name, and wait until it is loaded.
+sidebar:
+  label: Files in Node
+search:
+  boost: 1
+  keywords: ["file system", "cli", "fs", "node", "nodeFsStateStorage"]
+related:
+  - /storage/your-own
+  - /concepts/load-and-save
+---
+
+```ts ts2js
+import { Store } from "@tanstack/store";
+import { createJSONStorage } from "{{pkg}}";
+import { nodeFsStateStorage } from "{{pkg}}/backends/node-fs";
+import { persistStore } from "{{pkg}}/sources/tanstack-store";
+
+type Settings = { registry: string };
+export const settings = new Store<Settings>({ registry: "https://example.com" });
+
+const saved = persistStore(settings, {
+  name: "settings",
+  storage: createJSONStorage<Settings>(() =>
+    nodeFsStateStorage({ dir: "./.my-tool" }),
+  ),
+});
+
+await saved.rehydrate();
+```
+
+There is nothing more to install. The folder is made with the first write, and each name gets a file of its own in it.
+
+`rehydrate()` waits until the file is read. After that line, the store has the saved state.
+
+## Before your program ends
+
+Writing takes a moment, too. Give the last write time to finish before you call `process.exit()`, or let the program end by itself.
+
+## On a server
+
+All requests share these files. Don't keep the state of a single user in them.

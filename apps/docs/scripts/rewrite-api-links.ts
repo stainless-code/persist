@@ -10,6 +10,7 @@ import path from "node:path";
 
 const DEFAULT_DIR = "apps/docs/content/reference/api";
 const API_BASE = "/reference/api";
+const PACKAGE = "@stainless-code/persist";
 /** Hand-authored pages — never deleted by `--clean` or link-rewrite passes. */
 const HAND_AUTHORED = new Set(["index.mdx"]);
 /**
@@ -483,7 +484,14 @@ function extractTitle(content: string): {
   let body = lines.join("\n");
 
   if (title && FRONTMATTER_OPEN.test(content)) {
-    body = body.replace(FRONTMATTER_OPEN, `---\ntitle: ${yamlString(title)}\n`);
+    // As in the import: `backends/idb`, and the core without a path.
+    const entry = title.replace(/^adapters\//, "");
+    const from = entry === "core" ? PACKAGE : `${PACKAGE}/${entry}`;
+    const description = `Every function, option and type of ${from}, with its signature and a link to the source code.`;
+    body = body.replace(
+      FRONTMATTER_OPEN,
+      `---\ntitle: ${yamlString(entry)}\ndescription: ${yamlString(description)}\n`,
+    );
   }
 
   return { content: body, title };

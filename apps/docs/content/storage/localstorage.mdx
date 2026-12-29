@@ -1,0 +1,42 @@
+---
+title: Save in localStorage or sessionStorage
+description: The simplest storage of a browser. It answers before the first paint, holds about 5 MB, and keeps text. What to know about it.
+sidebar:
+  label: localStorage
+search:
+  boost: 2
+  keywords: ["localStorage", "sessionStorage", "createJSONStorage", "createSessionStorage", "5 MB"]
+related:
+  - /storage/indexeddb
+  - /guides/several-tabs
+---
+
+```ts
+import { createJSONStorage } from "{{pkg}}";
+
+persistStore(store, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+```
+
+This is also the default: without `storage`, Persist uses JSON in localStorage.
+
+**There is nothing to wait for.** Create the store when your app loads, and the saved state is there before anything is drawn.
+
+## Only until the tab is closed
+
+```ts
+import { createSessionStorage } from "{{pkg}}";
+
+persistStore(store, { name: "app:form", storage: createSessionStorage() });
+```
+
+Each tab has a sessionStorage of its own. It survives a reload, and is gone when the tab is closed.
+
+## What to know
+
+- **It holds about 5 MB** for all of your site together. When it is full, [you can save less](/guides/full-storage).
+- **It keeps only text.** For `Set`, `Map` and `Date`, add [another format](/guides/set-map-date), or take [IndexedDB](/storage/indexeddb).
+- **Every script on your page can read it.** Don't keep secrets in it.
+- **Other tabs** follow with [one option](/guides/several-tabs).

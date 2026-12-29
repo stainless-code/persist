@@ -1,0 +1,42 @@
+---
+title: Save a Jotai atom
+seo:
+  title: Save Jotai atoms in localStorage or IndexedDB
+description: Save one or more Jotai atoms in localStorage or IndexedDB, with a store of your own or the default one, and know when they are back.
+sidebar:
+  label: Jotai
+search:
+  boost: 2
+  keywords: ["persist jotai", "jotai localStorage", "jotai indexeddb", "atomWithStorage"]
+related:
+  - /frameworks/react
+  - /storage
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { atom, getDefaultStore } from "jotai";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistAtom } from "{{pkg}}/sources/jotai";
+
+export const themeAtom = atom<"light" | "dark">("light");
+
+const saved = persistAtom(getDefaultStore(), themeAtom, {
+  name: "app:theme",
+  storage: createJSONStorage(() => localStorage),
+});
+export const themeReady = toHydrationSignal(saved);
+```
+
+`getDefaultStore()` is the store that your components use without a `Provider`. If you pass one to `<Provider store={store}>`, pass the same here.
+
+## Several atoms
+
+Each atom has a call and a name of its own. If they belong together, one atom with an object is less work, and is loaded in one go.
+
+## What comes back
+
+The saved value replaces the value of the atom. If your atom holds an object and you add a field to it later, [fill it in](/guides/change-the-shape) for data from before.

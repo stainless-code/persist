@@ -1,0 +1,60 @@
+---
+title: Save a Zustand store
+seo:
+  title: Save a Zustand store in localStorage or IndexedDB
+description: Save a Zustand store in localStorage or IndexedDB, keep your actions, and show a placeholder until the state is back.
+sidebar:
+  label: Zustand
+search:
+  boost: 2
+  keywords: ["persist zustand", "zustand localStorage", "zustand indexeddb", "DataCloneError"]
+related:
+  - /storage/indexeddb
+  - /frameworks/react
+  - /guides/save-a-part
+---
+
+```package-install
+npm i {{pkg}}
+```
+
+```ts ts2js
+import { create } from "zustand";
+import { createJSONStorage, toHydrationSignal } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+type Prefs = { theme: "light" | "dark"; setTheme: (theme: Prefs["theme"]) => void };
+
+export const usePrefs = create<Prefs>((set) => ({
+  theme: "light",
+  setTheme: (theme) => set({ theme }),
+}));
+
+const saved = persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+});
+export const prefsReady = toHydrationSignal(saved);
+```
+
+There is no middleware around your store, so its type stays as it is. A store from `createStore` in `zustand/vanilla` works the same way.
+
+## Actions and IndexedDB
+
+JSON leaves functions out by itself, and your actions stay in the store. IndexedDB refuses a state with functions in it, and nothing is saved. Name what to save:
+
+```ts
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+
+persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createIdbStorage<Pick<Prefs, "theme">>(),
+  partialize: (state) => ({ theme: state.theme }),
+});
+```
+
+## Wait for it
+
+With localStorage there is nothing to wait for. With IndexedDB there is: [React](/frameworks/react) and [the other frameworks](/frameworks) show how.
+
+Is this store saved in another way today? [Move it to Persist](/start/move#from-zustand-persist), and your users keep their data.

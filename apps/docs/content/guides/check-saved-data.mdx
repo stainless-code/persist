@@ -1,0 +1,55 @@
+---
+title: Check saved data with Zod, Valibot or ArkType
+description: Saved state can be broken or edited by hand. A schema checks it before it reaches your store, and before it is written.
+sidebar:
+  label: Check saved data
+search:
+  keywords: ["zod", "valibot", "arktype", "yup", "effect schema", "typia", "validate", "standard schema"]
+related:
+  - /guides/change-the-shape
+  - /guides/old-data
+---
+
+What comes out of a storage was written by an older version of your app, or by a user with the developer tools open. With a schema, only what fits reaches your store.
+
+```ts ts2js
+import { z } from "zod";
+import { createStandardSchemaStorage } from "{{pkg}}/codecs/standard-schema";
+import { persistStore } from "{{pkg}}/sources/zustand";
+
+const Prefs = z.object({
+  theme: z.enum(["light", "dark"]),
+  density: z.enum(["comfortable", "compact"]).default("comfortable"),
+});
+
+persistStore(usePrefs, {
+  name: "app:prefs",
+  storage: createStandardSchemaStorage(() => localStorage, Prefs, {
+    clearCorruptOnFailure: true,
+  }),
+  onError: (error, { phase }) => console.warn(phase, error),
+});
+```
+
+- **Loading:** state that doesn't fit is not loaded, and the store keeps its defaults. With `clearCorruptOnFailure`, the broken entry is removed too.
+- **Saving:** state that doesn't fit is not written, and `onError` gets the reason.
+- **Defaults and changes in the schema** apply in both directions.
+
+## With another storage
+
+`withStandardSchema` puts the check around any storage:
+
+```ts ts2js
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+import { withStandardSchema } from "{{pkg}}/codecs/standard-schema";
+
+const storage = withStandardSchema(createIdbStorage<Prefs>()!, Prefs);
+```
+
+Use one of the two, not both, or everything is checked twice.
+
+## Which libraries work
+
+Every library with a [Standard Schema](https://standardschema.dev/), among them Zod from 3.24, Valibot and ArkType. For Effect Schema, wrap yours with `Schema.standardSchemaV1`.
+
+Yup answers with a promise. Use `createStandardSchemaStorageAsync` or `withStandardSchemaAsync` for it. [Your UI then has to wait](/frameworks), with localStorage too.

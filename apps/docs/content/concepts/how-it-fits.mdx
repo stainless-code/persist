@@ -1,0 +1,50 @@
+---
+title: How Persist fits together
+seo:
+  title: How Persist connects stores and storages
+description: A store, a storage and a format between them. You choose each one, change one without touching the others, and can write your own.
+sidebar:
+  label: How it fits together
+search:
+  keywords: ["overview", "architecture", "how it works", "seam"]
+related:
+  - /concepts/load-and-save
+  - /reference/imports
+---
+
+```text
+your store  ⇄  Persist  ⇄  format  ⇄  storage
+ Zustand                    JSON       localStorage
+ Redux                      seroval    IndexedDB
+ …                          …          …
+```
+
+Persist sits in the middle and knows only a few functions of each side. So every store works with every storage, and you can write each part yourself.
+
+| Part | What it has to do | In the API |
+| --- | --- | --- |
+| Store | Give its state, take a new one, say when it changes | [`PersistableSource`](/stores/your-own) |
+| Format | Turn state into text and back | [`StorageCodec`](/guides/set-map-date#a-format-of-your-own) |
+| Storage | Get, set and remove a value by name | [`StateStorage`](/storage/your-own) |
+
+`createStorage` puts a storage and a format together:
+
+```ts
+import { createStorage } from "{{pkg}}";
+import { idbStateStorage } from "{{pkg}}/backends/idb";
+import { serovalCodec } from "{{pkg}}/codecs/seroval";
+
+const storage = createStorage<Prefs>(() => idbStateStorage(), serovalCodec());
+```
+
+Functions such as `createJSONStorage` and `createIdbStorage` do this for you.
+
+## What is saved
+
+One entry for each name, with your state and two more fields:
+
+```json
+{ "state": { "theme": "dark" }, "version": 0, "timestamp": 1798476155000 }
+```
+
+`version` is for [`migrate`](/guides/change-the-shape), and `timestamp` for [`maxAge`](/guides/old-data). The drum on the [home page](/) shows this text for the page itself. There is a [story behind it](/drum).

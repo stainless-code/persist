@@ -10,8 +10,8 @@ Keep landing, guides, concepts, recipes, adapters, and reference reading like on
 ## Voice in one line
 
 Senior-dev to senior-dev: concrete, API-literate, dry, honest about scope. No
-hype. The differentiators are radical honesty (say what's planned / diverges /
-was rejected) and the "when **not** to use it" anti-sell — keep both.
+hype. Say plainly what Persist does and what you have to do yourself. Don't
+send readers away: no "when not to use it", no "use X instead".
 
 ## Do
 
@@ -50,6 +50,9 @@ was rejected) and the "when **not** to use it" anti-sell — keep both.
 - Don't claim Persist owns UI, focus, or a11y — consumers own rendering; Persist
   owns the persistence + hydration lifecycle.
 - Don't hype ("blazing-fast", "revolutionary").
+- Don't name a competitor outside the comparison page and the migration guide.
+  Anywhere else it advertises them. Stores and storages that Persist connects to
+  (Zustand, Redux, IndexedDB, …) are integrations, so name those freely.
 - Don't treat query-cache persisters as competitors — peers are **store**
   persist middlewares (zustand / redux / pinia). TanStack Store is an
   _integration_, not a rival.

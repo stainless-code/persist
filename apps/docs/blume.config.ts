@@ -1,33 +1,31 @@
 import { defineConfig } from "blume";
 import { orama } from "blume/search";
-import { filesystem, githubReleases } from "blume/sources";
+import { custom, filesystem } from "blume/sources";
 
 import { CURATED_POPULAR } from "./components/curated-popular";
+import { header, sidebar } from "./navigation";
+import { redirects } from "./redirects";
+import { changelogSource } from "./sources/changelog";
 
 const title = "Persist";
-/** Custom `.astro` pages have no frontmatter — name OG cards (else humanized segment). */
-const homeTitle = `${title} — any store, any storage, one middleware`;
-const notFoundTitle = "Page not found";
-
-/** GitHub owner + repo — shared by `github` and the releases source. */
+const description =
+  "Save Zustand, Redux, Pinia, Jotai or any other store to localStorage, IndexedDB or React Native storage. Your UI knows when the saved state is back. Free, MIT.";
+const site = "https://stainless-code.com";
 const owner = "stainless-code";
 const repo = "persist";
+const repository = `https://github.com/${owner}/${repo}`;
 
 export default defineConfig({
   title,
-  description:
-    "Hydration-aware persistence for any reactive store — zero-dep persistSource core; codecs, backends, cross-tab transport, and source + framework adapters ship as opt-in subpaths",
+  description,
 
   logo: { image: "/logo.svg", text: title },
 
-  github: {
-    owner,
-    repo,
-    branch: "main",
-    dir: "apps/docs",
-  },
+  github: { owner, repo, branch: "main", dir: "apps/docs" },
 
   lastModified: "git",
+
+  redirects: redirects.map((redirect) => ({ ...redirect, status: 301 })),
 
   variables: {
     pkg: "@stainless-code/persist",
@@ -36,58 +34,39 @@ export default defineConfig({
   content: {
     sources: [
       filesystem({ root: "content" }),
-      githubReleases({
-        prefix: "changelog",
-        owner,
-        repo,
-        limit: 100,
-      }),
+      custom(
+        changelogSource({
+          name: "changelog",
+          prefix: "changelog",
+          owner,
+          repo,
+          site,
+          limit: 100,
+        }),
+      ),
     ],
+  },
+
+  changelog: {
+    description:
+      "Every Persist release, newest first: what is new, and what to look at before you update.",
   },
 
   navigation: {
-    tabs: [
-      { label: "Guides", path: "/guides" },
-      { label: "Recipes", path: "/recipes" },
-      { label: "Concepts", path: "/concepts" },
-      { label: "Adapters", path: "/adapters" },
-      { label: "Reference", path: "/reference" },
-    ],
-    featured: [
-      { label: "Changelog", href: "/changelog", icon: "sparkles" },
-      {
-        label: "GitHub",
-        href: `https://github.com/${owner}/${repo}`,
-        icon: "github",
-      },
-    ],
-    sidebar: { display: "flat" },
+    tabs: header,
+    sidebar: { display: "flat", items: sidebar },
   },
 
-  // Built-in footer for docs pages; the homepage slots its own Footer.
-  footer: {
-    links: [
-      { label: "Getting started", href: "/guides/getting-started" },
-      { label: "Guides", href: "/guides" },
-      { label: "Concepts", href: "/concepts" },
-      { label: "Recipes", href: "/recipes" },
-      { label: "Changelog", href: "/changelog" },
-    ],
-    socials: {
-      github: `https://github.com/${owner}/${repo}`,
-    },
-  },
-
-  // Amber-copper brand; theme.css owns full light/dark token map.
+  // The full list of colors is in theme.css.
   theme: {
-    accent: { light: "#b45309", dark: "#fbbf24" },
-    background: { light: "#fafafa", dark: "#18181b" },
-    radius: "sm",
+    accent: { light: "#7d5400", dark: "#f2ba1c" },
+    background: { light: "#ededea", dark: "#111110" },
+    radius: "md",
     mode: "system",
     fonts: {
-      display: "inter-tight",
-      body: "inter",
-      mono: "geist-mono",
+      display: { name: "Inter Tight", weights: ["400..900"] },
+      body: { name: "Inter Tight", weights: ["400..900"] },
+      mono: "jetbrains-mono",
     },
   },
   search: {
@@ -103,7 +82,10 @@ export default defineConfig({
     externalLinks: true,
     code: {
       icons: true,
-      theme: { light: "github-light", dark: "github-dark" },
+      theme: {
+        light: "github-light-high-contrast",
+        dark: "github-dark-default",
+      },
     },
   },
 
@@ -119,16 +101,35 @@ export default defineConfig({
   seo: {
     og: {
       enabled: true,
-      titles: { "/": homeTitle, "/404": notFoundTitle },
+      fonts: [
+        { name: "Inter Tight", weight: [400, 600] },
+        { name: "JetBrains Mono", weight: 400 },
+      ],
+      palette: {
+        accent: "#eba900",
+        background: "#0b0b0a",
+        border: "#333331",
+        foreground: "#ededea",
+        muted: "#a3a39e",
+      },
+      titles: { "/404": "Page not found" },
     },
     rss: { enabled: true, types: ["changelog"] },
     sitemap: true,
     robots: true,
     structuredData: true,
+    software: {
+      license: "https://opensource.org/license/mit",
+      price: 0,
+      sameAs: [
+        repository,
+        "https://www.npmjs.com/package/@stainless-code/persist",
+      ],
+    },
   },
 
   deployment: {
-    site: "https://stainless-code.com",
+    site,
     base: "/persist",
   },
 });

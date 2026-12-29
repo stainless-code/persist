@@ -1,0 +1,57 @@
+---
+title: A storage of your own
+description: Save in a place that Persist doesn’t know, such as your own server. Three functions are enough, here with a full example.
+sidebar:
+  label: Your own
+search:
+  boost: 1
+  keywords: ["custom storage", "StateStorage", "server", "remote", "backend", "api"]
+related:
+  - /stores/your-own
+  - /guides/save-less-often
+---
+
+A storage gets, sets and removes a text by name. Each function can answer at once or return a promise. This one keeps the state on your server:
+
+```ts ts2js
+import { createJSONStorage } from "{{pkg}}";
+import type { StateStorage } from "{{pkg}}";
+
+const server: StateStorage = {
+  getItem: async (name) => {
+    const response = await fetch(`/api/state/${name}`);
+    return response.ok ? response.text() : null;
+  },
+  setItem: async (name, text) => {
+    await fetch(`/api/state/${name}`, { method: "PUT", body: text });
+  },
+  removeItem: async (name) => {
+    await fetch(`/api/state/${name}`, { method: "DELETE" });
+  },
+};
+
+persistStore(store, {
+  name: "prefs",
+  storage: createJSONStorage<Prefs>(() => server),
+  throttleMs: 1000,
+});
+```
+
+- **Return `null`** when there is nothing under this name.
+- **Throw** when something fails. `onError` hears about it, and your store keeps working.
+- **[Save less often](/guides/save-less-often)** when each write is a request, as with `throttleMs` here.
+- **[Wait for it](/frameworks)** in your UI if it returns promises.
+
+## Objects instead of text
+
+If your storage can keep objects, leave the format out:
+
+```ts
+import { createStorage, identityCodec } from "{{pkg}}";
+import type { StorageValue } from "{{pkg}}";
+
+const storage = createStorage<Prefs, StorageValue<Prefs>>(
+  () => objects,
+  identityCodec(),
+);
+```

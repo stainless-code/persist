@@ -1,0 +1,59 @@
+---
+title: Keep several tabs in step
+description: A change in one tab shows up in the others. It takes one option with localStorage, and a few more lines with IndexedDB.
+sidebar:
+  label: Several tabs
+search:
+  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event"]
+related:
+  - /storage
+  - /reference/options
+---
+
+Someone has your app open twice and changes the theme. With `crossTab`, the other tab loads the change.
+
+You can try it on the [home page](/): open it in two tabs and type.
+
+## localStorage
+
+```ts
+persistStore(store, {
+  name: "app:prefs",
+  storage: createJSONStorage(() => localStorage),
+  crossTab: true,
+});
+```
+
+## IndexedDB
+
+The browser tells other tabs about localStorage, but not about IndexedDB. `createBroadcastCrossTab` does it instead:
+
+```ts
+import { createBroadcastCrossTab } from "{{pkg}}/transport/crosstab";
+import { createIdbStorage } from "{{pkg}}/backends/idb";
+
+const tabs = createBroadcastCrossTab<Prefs>({ channelName: "app:prefs" })!;
+
+const saved = persistStore(store, {
+  name: "app:prefs",
+  storage: tabs.wrap(createIdbStorage<Prefs>()!),
+  crossTab: true,
+  crossTabEventTarget: tabs.crossTabEventTarget,
+});
+```
+
+You need the same lines when you [encrypt or compress](/guides/encrypt) localStorage.
+
+If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
+
+## When another tab clears it
+
+A tab that finds nothing in the storage keeps what it has. If a removed entry should reset the others too, say how:
+
+```ts
+persistStore(store, {
+  // …
+  crossTab: true,
+  onCrossTabRemove: () => store.setState(initial),
+});
+```

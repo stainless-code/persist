@@ -1,6 +1,7 @@
 {
   "name": "Persist",
   "short_name": "Persist",
+  "description": "Save any store to any storage, and know when the saved state is back",
   "icons": [
     {
       "src": "/persist/web-app-manifest-192x192.png",
@@ -15,7 +16,7 @@
       "purpose": "maskable"
     }
   ],
-  "theme_color": "#b45309",
-  "background_color": "#fafafa",
+  "theme_color": "#eba900",
+  "background_color": "#ededea",
   "display": "standalone"
 }

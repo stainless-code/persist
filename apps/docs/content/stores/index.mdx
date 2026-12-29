@@ -1,0 +1,43 @@
+---
+title: Connect your store
+seo:
+  title: Connect Zustand, Redux, Pinia or another store
+description: Persist works with Zustand, Redux, Pinia, Jotai, Valtio, MobX and TanStack Store, and with a store of your own. Pick yours.
+sidebar:
+  label: All stores
+search:
+  boost: 2
+  keywords: ["stores", "persistStore", "connect"]
+related:
+  - /storage
+  - /frameworks
+---
+
+You make your store as always. Then you hand it to Persist, with a name and a storage. Pick yours:
+
+| Store | You call | Good to know |
+| --- | --- | --- |
+| [Zustand](/stores/zustand) | `persistStore` | Actions and IndexedDB need one more line |
+| [Redux and Redux Toolkit](/stores/redux) | `persistStore` | Wrap the root reducer |
+| [Pinia](/stores/pinia) | `persistStore` | Call it after `app.use(pinia)` |
+| [Jotai](/stores/jotai) | `persistAtom` | One call for each atom |
+| [Valtio](/stores/valtio) | `persistProxy` | Changes deep inside are saved too |
+| [MobX](/stores/mobx) | `persistObservable` | Replace a list, don't `push` |
+| [TanStack Store](/stores/tanstack-store) | `persistStore`, `persistAtom` | |
+| [Your own](/stores/your-own) | `persistSource` | Three functions are enough |
+
+All of them take [the same options](/reference/options) and return the same object, with [`rehydrate`, `clearStorage` and `destroy`](/reference/options#what-you-get-back).
+
+## Names
+
+`name` is the key in the storage. Two stores need two names. A prefix such as `shop:` keeps them apart from other things on the same site.
+
+Don't change a name to start over: the old entry would stay on the device. [Change `buster`](/guides/old-data#start-over-for-everyone) instead.
+
+## Two kinds of stores in one file
+
+Several imports have a function called `persistStore`. Give one of them another name:
+
+```ts
+import { persistStore as persistZustand } from "{{pkg}}/sources/zustand";
+```

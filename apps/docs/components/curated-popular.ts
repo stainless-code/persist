@@ -1,9 +1,9 @@
-/** Shared Cmd+K (`search.popular`) + 404 destinations — not sidebar order. */
+/** First hits of an empty search, and the links on the 404 page. */
 export const CURATED_POPULAR = [
-  { route: "/guides/getting-started", label: "Getting started" },
-  { route: "/guides/hydration", label: "Hydration" },
-  { route: "/guides/idb-react", label: "IndexedDB + React" },
-  { route: "/concepts/three-seams", label: "Three seams" },
-  { route: "/recipes", label: "Recipes" },
-  { route: "/reference/api", label: "API reference" },
+  { route: "/start/quickstart", label: "Quickstart" },
+  { route: "/stores", label: "Connect your store" },
+  { route: "/storage", label: "Choose a storage" },
+  { route: "/frameworks", label: "Wait for the saved state" },
+  { route: "/reference/options", label: "All options" },
+  { route: "/start/move", label: "Move to Persist" },
 ] as const;

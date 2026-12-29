@@ -1,8 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" width="24" height="24"><metadata><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/"><rdf:Description><dc:creator>RealFaviconGenerator</dc:creator><dc:source>https://realfavicongenerator.net</dc:source></rdf:Description></rdf:RDF></metadata><style>
-    .ring { stroke: #18181b; }
-    .settled { fill: #b45309; }
-    @media (prefers-color-scheme: dark) {
-      .ring { stroke: #fafafa; }
-      .settled { fill: #fbbf24; }
-    }
-  </style><circle class="ring" cx="12" cy="12" r="9" stroke-width="1.75" stroke-dasharray="4 3" opacity="0.55"></circle><circle class="settled" cx="12" cy="12" r="4.5"></circle></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56"><style>.tile{fill:#ededea}.body{fill:#111}.answer{fill:#eba900}@media(prefers-color-scheme:dark){.tile{fill:#111110}.body{fill:#ededea}.answer{fill:#ffd25e}}</style><rect class="tile" width="56" height="56" rx="12"/><g transform="translate(4 4)"><path class="body" fill-rule="evenodd" d="M7 4H27a14 14 0 0 1 0 28H7ZM19 18a8 8 0 1 0 16 0a8 8 0 1 0 -16 0ZM7 34.9Q7 34 7.9 34L18.1 34Q19 34 19 34.9L19 43.1Q19 44 18.1 44L7.9 44Q7 44 7 43.1Z"/><path class="answer" d="M21 18a6 6 0 1 0 12 0a6 6 0 1 0 -12 0Z"/></g></svg>

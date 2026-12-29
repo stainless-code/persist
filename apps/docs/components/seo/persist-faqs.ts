@@ -1,38 +1,48 @@
-/** Shared FAQ copy — guides/faq body + FAQPage JSON-LD stay in sync. */
+/** The questions of the help page, there and as FAQ data for search engines. */
 export const PERSIST_FAQS = [
   {
-    question: "Why does my UI flash?",
+    question: "Why is nothing saved?",
     answer:
-      "Async backend (IndexedDB, AsyncStorage, SecureStore, Node fs) without a hydration gate. Gate with your framework adapter — [`useHydrated`](/adapters/framework-adapter), `hydratedRune`, or `hydratedStore`. Don't manually defer writes — the middleware already gates them until hydrated; double-gating drops legitimate updates.",
+      "Look at `onError` first. A `DataCloneError` means that your state has functions in it and goes into IndexedDB: [name the fields to save](/guides/save-a-part). With MobX, a `push` into a list isn’t a change of a field: [replace the list](/stores/mobx#replace-a-list-dont-push).",
   },
   {
-    question: "Why isn't IndexedDB syncing across tabs?",
+    question: "Why isn’t my saved state loaded?",
     answer:
-      "IndexedDB fires no `storage` events. Use `@stainless-code/persist/transport/crosstab` (`createBroadcastCrossTab`) as the `crossTabEventTarget` + `bridge.wrap(...)`. See [Cross-tab over IndexedDB](/recipes/crosstab).",
+      "Often the `version` changed and there is no `migrate`: [Bring saved data along](/guides/change-the-shape). Or the `name` changed, and Persist looks in another place. Data that doesn’t fit [your schema](/guides/check-saved-data) isn’t loaded either.",
   },
   {
-    question: "What do I do when storage quota is exceeded?",
+    question: "Why does my page show the defaults for a moment?",
     answer:
-      "`retryWrite: ({ state, errorCount }) => ...` — shrink to retry, `undefined` to give up. The write-generation guard ensures stale retries never clobber newer state. See [retryWrite](/recipes/options#retrywrite--shrink-or-give-up-on-quota).",
+      "Your storage answers after the first paint. IndexedDB, AsyncStorage, Secure Store and files always do, and so does everything encrypted or compressed. Show a placeholder until the state is in: [Wait for the saved state](/frameworks).",
   },
   {
-    question: "Why don't Set / Map / Date round-trip?",
+    question: "Why is a new field undefined for some users?",
     answer:
-      "Use `@stainless-code/persist/codecs/seroval` for string-wire backends, or `@stainless-code/persist/backends/idb` (`createIdbStorage` — structured-clone, no codec). Never pair `identityCodec` with a string-only backend. See [Choosing a codec](/concepts/choosing-codec).",
+      "It is inside an object, and the saved object replaces the whole one in your store. [Add a step for it](/guides/change-the-shape#do-i-need-this-for-a-new-field).",
   },
   {
-    question: "How do I clear all persisted keys on logout?",
+    question: "Why don’t my other tabs follow?",
     answer:
-      "`createPersistRegistry()`; pass `registry` to each store; `await registry.clearAll()`. See [Clear-all on logout](/recipes/options#clear-all-on-logout).",
+      "With localStorage, set `crossTab: true`. IndexedDB doesn’t tell other tabs about a change, so it needs [a few more lines](/guides/several-tabs#indexeddb).",
   },
   {
-    question: "How do I encrypt at rest?",
+    question: "Why is my Set, Map or Date gone?",
     answer:
-      "`@stainless-code/persist/backends/encrypted` (`createEncryptedStorage`) — wraps any backend with AES-GCM. See [Recipes](/recipes) for compress-then-encrypt stacks.",
+      "JSON can’t hold them. IndexedDB can, and for localStorage there is [another format](/guides/set-map-date).",
   },
   {
-    question: "How do I clean up when the store is not a singleton?",
+    question: "What happens when storage is full?",
     answer:
-      "`persist.destroy()` on unmount. See [IndexedDB + React, end to end](/guides/idb-react).",
+      "Your store keeps working, and `onError` gets the error. You can also [save a smaller state](/guides/full-storage).",
+  },
+  {
+    question: "What if the browser blocks storage?",
+    answer:
+      "Some people block all site data. Your app still works, nothing is saved, and `onError` hears about it. This needs Persist 0.4.2 or newer: before, creating the store threw an error.",
+  },
+  {
+    question: "Do I have to clean up?",
+    answer:
+      "Not for a store that lives as long as your app. If it goes away before that, call `destroy()`: [A store that belongs to one component](/frameworks/react#a-store-that-belongs-to-one-component).",
   },
 ] as const;

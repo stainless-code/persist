@@ -1,0 +1,66 @@
+---
+title: Save less often
+seo:
+  title: Save state less often while someone types
+description: Someone types or draws, and each change is a write. Save at most every so many milliseconds instead, save at once before they leave, and show when it is done.
+sidebar:
+  label: Save less often
+search:
+  boost: 1
+  keywords: ["throttleMs", "throttle", "debounce", "performance", "typing"]
+related:
+  - /guides/save-a-part
+  - /storage/your-own
+---
+
+While someone types or draws, a write for each change is too much. `throttleMs` collects them:
+
+```ts
+persistStore(store, { name: "app:canvas", storage, throttleMs: 250 });
+```
+
+The first change starts the 250 ms. When they are over, Persist writes once, with the latest state.
+
+## Before someone leaves
+
+What waits in that time is lost if the page goes away first. `flush` saves it at once:
+
+```ts
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void saved.flush();
+});
+```
+
+A page is hidden when someone closes the tab, follows a link or switches to another app on a phone. If they come back, Persist simply goes on.
+
+## Is it saved yet?
+
+`flush` returns a promise. It is `true` when the storage has the latest change, and `false` when that failed:
+
+```ts
+if (await saved.flush()) location.assign("/thanks");
+```
+
+For a small "Saved" next to a field, ask for the status. It is `saved`, `saving` or `failed`:
+
+```tsx
+import { useSyncExternalStore } from "react";
+import { saved } from "./draft";
+
+export function SaveStatus() {
+  const status = useSyncExternalStore(
+    saved.onSaveStatus,
+    saved.getSaveStatus,
+    () => "saved" as const,
+  );
+  return <span role="status">{status === "failed" ? "Not saved" : status}</span>;
+}
+```
+
+Why it failed is in [`onError`](/concepts/load-and-save#when-something-goes-wrong).
+
+## When it is worth it
+
+- Your storage is a [server](/storage/your-own), and each write is a request.
+- Your state is large, and turning it into text takes time.
+- Changes come in bursts, for example from a slider.

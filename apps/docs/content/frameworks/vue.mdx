@@ -1,0 +1,43 @@
+---
+title: Wait for the saved state in Vue
+description: Show a placeholder in Vue until the saved state is in, with a Ref in your setup script or in a composable of your own.
+sidebar:
+  label: Vue
+search:
+  boost: 2
+  keywords: ["vue", "composable", "nuxt", "useHydrated", "Ref"]
+related:
+  - /stores/pinia
+  - /storage/indexeddb
+---
+
+```vue
+<script setup lang="ts">
+import { useHydrated } from "{{pkg}}/frameworks/vue";
+import { prefsReady, usePrefs } from "./prefs";
+
+const hydrated = useHydrated(prefsReady);
+const prefs = usePrefs();
+</script>
+
+<template>
+  <PrefsPlaceholder v-if="!hydrated" />
+  <PrefsPanel v-else :theme="prefs.theme" />
+</template>
+```
+
+`useHydrated` returns a `Ref<boolean>`. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+Call it in `setup` or in an `effectScope`. It stops listening when the component goes away.
+
+## In a composable
+
+```ts
+export function usePrefsWhenReady() {
+  const hydrated = useHydrated(prefsReady);
+  const prefs = usePrefs();
+  return computed(() => (hydrated.value ? prefs.$state : null));
+}
+```
+
+[Connect a Pinia store](/stores/pinia) if you haven't yet.

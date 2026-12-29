@@ -1,0 +1,50 @@
+---
+title: When Persist loads, saves and stops
+description: What happens after a reload, with each change, when something goes wrong, and when a store goes away before your app does.
+sidebar:
+  label: Load, save, stop
+search:
+  keywords: ["onError", "rehydrate", "destroy", "errors", "setOptions"]
+related:
+  - /frameworks
+  - /reference/options
+---
+
+## Load
+
+When you call `persistStore`, it asks the storage. What comes back goes through these steps:
+
+1. Too old, or saved with another `buster`? It is removed.
+2. Another `version`? `migrate` updates it.
+3. `merge` puts it over the current state.
+4. The signal says that the state is in. This also happens when nothing was saved or something failed, so your UI never waits forever.
+
+To load again, call `saved.rehydrate()`. To decide yourself when to load, set [`skipHydration`](/guides/several-users).
+
+## Save
+
+Every change of the store is saved, or at most every [`throttleMs`](/guides/save-less-often). Nothing is written before loading has finished, so defaults never overwrite what is saved. [`saved.flush()`](/guides/save-less-often#before-someone-leaves) saves at once and tells you when it is done.
+
+## When something goes wrong
+
+A full or blocked storage never breaks the code that changes your store. The error goes to `onError`:
+
+```ts
+persistStore(store, {
+  name: "app:prefs",
+  storage,
+  onError: (error, { name, phase }) => report({ error, name, phase }),
+});
+```
+
+`phase` is `write`, `hydrate`, `migrate` or `crossTab`.
+
+Set it. Without `onError`, you see the error in the console during development, and nothing at all in production.
+
+## Stop
+
+`saved.destroy()` stops listening and saves what was still waiting. You need it only for a store that goes away before the app does, such as [one that belongs to a component](/frameworks/react#a-store-that-belongs-to-one-component).
+
+## Change options later
+
+`saved.setOptions({ … })` replaces options while the app runs. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start.

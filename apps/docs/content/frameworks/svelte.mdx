@@ -1,0 +1,46 @@
+---
+title: Wait for the saved state in Svelte
+description: Show a placeholder in Svelte until the saved state is in, with a rune in Svelte 5 or a store in older versions.
+sidebar:
+  label: Svelte
+search:
+  boost: 2
+  keywords: ["svelte", "sveltekit", "runes", "hydratedRune", "hydratedStore"]
+related:
+  - /stores
+  - /storage/indexeddb
+---
+
+With Svelte 5:
+
+```svelte
+<script lang="ts">
+  import { hydratedRune } from "{{pkg}}/frameworks/svelte";
+  import { cartReady } from "./cart";
+
+  const hydrated = hydratedRune(cartReady);
+</script>
+
+{#if hydrated.current}
+  <Cart />
+{:else}
+  <CartPlaceholder />
+{/if}
+```
+
+Read `current` in the template, in `$derived` or in `$effect`, so that Svelte notices the change. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+## With Svelte stores
+
+For Svelte 3 and 4, and for code that uses stores:
+
+```svelte
+<script lang="ts">
+  import { hydratedStore } from "{{pkg}}/frameworks/svelte-store";
+  import { cartReady } from "./cart";
+
+  const hydrated = hydratedStore(cartReady);
+</script>
+
+{#if $hydrated}<Cart />{:else}<CartPlaceholder />{/if}
+```

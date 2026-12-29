@@ -1,0 +1,59 @@
+---
+title: Wait for the saved state, so that nothing jumps
+description: After a reload, storage can answer later than the first paint. See when you have to wait, and how to do it in your framework.
+sidebar:
+  label: Wait for the saved state
+search:
+  boost: 2
+  keywords: ["flash", "flicker", "skeleton", "loading state", "useHydrated", "hydration", "jump"]
+related:
+  - /storage
+  - /concepts/load-and-save
+---
+
+Your store starts with its defaults. Until the storage has answered, that is all your UI knows. If the default theme is light and the user saved dark, the page is light for a moment.
+
+Persist gives you one signal for this: is the saved state in?
+
+## Do I have to wait?
+
+| Storage | Answers | Wait? |
+| --- | --- | --- |
+| localStorage, sessionStorage, MMKV | Before the first paint | No, if you create the store when the app loads |
+| IndexedDB, AsyncStorage, Secure Store, files | Later | Yes |
+| Anything [encrypted or compressed](/guides/encrypt) | Later | Yes |
+
+## Your framework
+
+You make the signal once, next to the store:
+
+```ts
+import { toHydrationSignal } from "{{pkg}}";
+
+const saved = persistStore(cart, { name: "shop:cart", storage });
+export const cartReady = toHydrationSignal(saved);
+```
+
+| Framework | You use | You read |
+| --- | --- | --- |
+| [React](/frameworks/react) | `useHydrated` | `hydrated` |
+| [Vue](/frameworks/vue) | `useHydrated` | `hydrated.value`, a `Ref` |
+| [Svelte](/frameworks/svelte) | `hydratedRune` or `hydratedStore` | `hydrated.current` or `$hydrated` |
+| [Solid](/frameworks/solid) | `useHydrated` | `hydrated()` |
+| [Angular](/frameworks/angular) | `useHydrated` | `hydrated()`, a signal |
+| [Preact](/frameworks/preact) | `useHydrated` | `hydrated` |
+| [Lit](/frameworks/lit) | `HydrationController` | `controller.hydrated` |
+| [Alpine](/frameworks/alpine) | `$hydrated` | `$hydrated(cartReady).hydrated` |
+| [Another one](/frameworks/your-own) | The signal itself | `isHydrated()` |
+
+The name comes from *hydrate*: to fill the store with what was saved. It has nothing to do with the hydration of HTML from a server.
+
+## What if someone changes the state while it loads?
+
+The saved state wins for the fields it has. With a placeholder the question doesn't come up, because nobody can click what isn't there yet.
+
+You don't have to hold back changes yourself. Persist writes nothing until the saved state is in, so your defaults never overwrite it. [What happens step by step](/concepts/load-and-save).
+
+## On the server
+
+There is no storage on a server, so the signal is `true` there and the server renders your defaults. In the browser it is `false` until the storage has answered. If the server should know a setting, such as the theme, [keep it in a cookie](/guides/server).

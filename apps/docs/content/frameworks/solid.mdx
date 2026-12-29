@@ -1,0 +1,31 @@
+---
+title: Wait for the saved state in Solid
+description: Show a placeholder in Solid until the saved state is in, with an accessor for Show, createEffect and your own code.
+sidebar:
+  label: Solid
+search:
+  boost: 2
+  keywords: ["solid", "solidjs", "solidstart", "accessor", "Show"]
+related:
+  - /stores
+  - /storage/indexeddb
+---
+
+```tsx
+import { Show } from "solid-js";
+import { useHydrated } from "{{pkg}}/frameworks/solid";
+import { cartReady } from "./cart";
+
+export function CartPanel() {
+  const hydrated = useHydrated(cartReady);
+  return (
+    <Show when={hydrated()} fallback={<CartPlaceholder />}>
+      <Cart />
+    </Show>
+  );
+}
+```
+
+`useHydrated` returns an accessor, so call it: `hydrated()`. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+
+Call `useHydrated` in a component or in another place with an owner. It stops listening when that owner goes away.
