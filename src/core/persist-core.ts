@@ -1253,6 +1253,8 @@ export function persistSource<TState, TPersistedState = TState>(
   let isLoadedTwice = false;
   /** For a moment, the state of a clear or of a new place: a store may tell it only now. */
   let late: Known | undefined;
+  /** Goes up with each change that the store tells. */
+  let changeCount = 0;
 
   /** What a place held when this version of the app began with it. */
   interface Start {
@@ -1612,7 +1614,9 @@ export function persistSource<TState, TPersistedState = TState>(
     const form = formOfState(known, save.options, () => state);
     at.isBack = false;
     at.isLoaded = true;
-    if (isSaved(known, form)) {
+    // A look would still find what is being removed.
+    const isRemoving = before?.entry === null && form !== null;
+    if (isSaved(known, form) && !isRemoving) {
       if (!known.writing) {
         // Another save or a removal may still be on its way.
         at.save = before;
@@ -1955,6 +1959,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (known && (known === late || (loads > 0 && isSure(known.form)))) {
       if (formOfState(known) === known.form) return;
     }
+    changeCount++;
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.
@@ -2370,7 +2375,10 @@ export function persistSource<TState, TPersistedState = TState>(
       else if (resolved.migrated) at.known = undefined;
       else if (live && resolved.state !== undefined) {
         knowLoaded(loaded);
-        if (saving) followSaving(at, saving, unsaved);
+        if (saving?.generation === at.writeGeneration)
+          followSaving(at, saving, unsaved);
+        // A clear has ended it, and nothing was typed after that.
+        else if (saving && !writeAfterLoad) rememberState(-Infinity);
       }
       // Otherwise there was nothing to use, and what was known before is still right.
 
@@ -2430,7 +2438,7 @@ export function persistSource<TState, TPersistedState = TState>(
     const at = place;
     const leaves = leaveCount;
     let removal = clear(at);
-    let generation = at.writeGeneration;
+    let count = changeCount;
     // What changes until this is done goes with it: a store may tell a change from before
     // only now, or answer one of another store. But not when somebody else is there.
     let quiet = 0;
@@ -2438,9 +2446,9 @@ export function persistSource<TState, TPersistedState = TState>(
       quiet++;
       await removal;
       await Promise.resolve();
-      if (generation === at.writeGeneration || leaves !== leaveCount) continue;
+      if (count === changeCount || leaves !== leaveCount) continue;
       removal = clear(at);
-      generation = at.writeGeneration;
+      count = changeCount;
       quiet = 0;
     }
     await removal;
