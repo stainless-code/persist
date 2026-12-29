@@ -1140,6 +1140,8 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
+  /** One load is through, and a listener of its end has started another. */
+  let isLoadedTwice = false;
   /** For a moment after `clearStorage`: what was cleared, for a store that tells a change later. */
   let clearedSlice: { slice: TPersistedState } | undefined;
 
@@ -1615,8 +1617,8 @@ export function persistSource<TState, TPersistedState = TState>(
   // teardown. It bypasses the retryWrite loop: destroy()'s generation bump would abandon
   // the loop silently, and the error would never reach `onError`.
   const writePendingAtTeardown = () => {
-    // Or one that waited for a load, whose listeners call this.
-    const isWaiting = writeAfterLoad && hasHydratedFlag;
+    // Or one that waited for a load, whose listeners call this or have loaded again.
+    const isWaiting = writeAfterLoad && (hasHydratedFlag || isLoadedTwice);
     writeAfterLoad = false;
     if (throttleTimer === undefined && !isWaiting) return;
     cancelPendingWrite();
@@ -1920,6 +1922,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // A change from before the first load. After one, it is a change that still waits for
     // the listeners of its end, and one of them has called this.
     if (!isLoading && !hasHydratedFlag) writeAfterLoad = false;
+    isLoadedTwice = writeAfterLoad && (hasHydratedFlag || isLoadedTwice);
     hasHydratedFlag = isWritingBack = false;
     isLoading = true;
     // A pending throttled write predates this hydrate — cancel it (a stale

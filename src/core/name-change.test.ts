@@ -292,6 +292,20 @@ describe("another name", () => {
     expect(other).toEqual([]);
   });
 
+  it("saves what waited for a load on `destroy`, when a listener loads again", async () => {
+    save("a", { notes: ["x"] });
+    const { api, source } = await open({ backend: slowReads(5) });
+    source.setState((all) => ({ ...all, theme: "typed" }));
+    const stop = api.onFinishHydration(() => {
+      stop();
+      void api.rehydrate();
+      void api.rehydrate();
+      void Promise.resolve().then(() => api.destroy());
+    });
+    await settle(30);
+    expect(saved("a")).toMatchObject({ notes: ["x"], theme: "typed" });
+  });
+
   it("saves what waited for a load when its end brings another name", async () => {
     for (const where of ["onFinishHydration", "onRehydrateStorage"]) {
       const { backend } = createSlow();
