@@ -84,6 +84,9 @@ const saved = persistStore(store, options);
 
 | Function | What it does |
 | --- | --- |
+| `saved.flush()` | [Saves a waiting change now](/guides/save-less-often#before-someone-leaves). The promise says whether the storage has it |
+| `saved.getSaveStatus()` | `saved`, `saving` or `failed`: [is the latest change saved?](/guides/save-less-often#is-it-saved-yet) |
+| `saved.onSaveStatus(listener)` | Calls you when that changes. Returns a function to stop |
 | `saved.rehydrate()` | Loads the state again. The promise ends when it is in the store |
 | `saved.hasHydrated()` | Says whether the saved state is in |
 | `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |

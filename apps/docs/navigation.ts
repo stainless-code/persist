@@ -63,6 +63,7 @@ export const sidebar = [
       "/guides/old-data",
       "/guides/several-tabs",
       "/guides/several-users",
+      "/guides/server",
       "/guides/set-map-date",
       "/guides/encrypt",
       "/guides/save-less-often",
@@ -71,7 +72,11 @@ export const sidebar = [
   },
   {
     label: "How it works",
-    items: ["/concepts/how-it-fits", "/concepts/load-and-save"],
+    items: [
+      "/concepts/how-it-fits",
+      "/concepts/load-and-save",
+      "/concepts/principles",
+    ],
   },
   {
     label: "Reference",

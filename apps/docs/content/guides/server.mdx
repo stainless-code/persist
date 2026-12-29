@@ -1,0 +1,137 @@
+---
+title: Show the saved theme on the server
+seo:
+  title: No theme flash with Next.js and other servers
+description: Keep a small setting in a cookie, so that your server draws the page as this person left it. With Next.js, and the same idea for other frameworks.
+sidebar:
+  label: Pages from a server
+search:
+  boost: 2
+  keywords: ["cookie", "ssr", "server", "next.js", "flash", "fouc", "dark mode", "hydration mismatch"]
+related:
+  - /storage/your-own
+  - /frameworks/react
+---
+
+A server can't see localStorage. So it draws your default theme, and the page changes color when the browser takes over. A cookie travels with each request, so the server knows the theme from the start.
+
+Your framework already reads and sends cookies. Persist only needs to be handed the function.
+
+## The storage
+
+```ts ts2js
+// cookie-storage.ts
+import type { StateStorage } from "{{pkg}}";
+
+export interface Cookies {
+  get: (name: string) => string | undefined;
+  set?: (name: string, value: string) => void;
+}
+
+export const cookieStorage = ({ get, set }: Cookies): StateStorage => ({
+  getItem: (name) => get(name) ?? null,
+  setItem: (name, value) => set?.(name, value),
+  removeItem: (name) => set?.(name, ""),
+});
+
+export const browserCookies: Cookies = {
+  get: (name) => {
+    const cookie = document.cookie
+      .split("; ")
+      .find((entry) => entry.startsWith(`${name}=`));
+    return cookie && decodeURIComponent(cookie.slice(name.length + 1));
+  },
+  set: (name, value) => {
+    const age = value === "" ? 0 : 60 * 60 * 24 * 365;
+    document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${age}; samesite=lax`;
+  },
+};
+```
+
+## The store
+
+On a server, many people share one program. So make a store for each request, not one for all:
+
+```ts ts2js
+// prefs.ts
+import { createJSONStorage } from "{{pkg}}";
+import { persistStore } from "{{pkg}}/sources/zustand";
+import { createStore } from "zustand/vanilla";
+import { cookieStorage } from "./cookie-storage";
+import type { Cookies } from "./cookie-storage";
+
+export type Prefs = { theme: "light" | "dark" };
+
+export function createPrefs(cookies: Cookies, start: Prefs = { theme: "light" }) {
+  const store = createStore<Prefs>(() => start);
+  const saved = persistStore(store, {
+    name: "prefs",
+    storage: createJSONStorage<Prefs>(() => cookieStorage(cookies)),
+  });
+  return { store, saved };
+}
+```
+
+`version`, `migrate` and [a schema](/guides/check-saved-data) work on the server as well. A cookie can be edited by anyone, so check it if more than a color depends on it.
+
+## With Next.js
+
+The layout reads the cookie, waits for the state and draws with it:
+
+```tsx
+// app/layout.tsx
+import { cookies } from "next/headers";
+import type { ReactNode } from "react";
+import { createPrefs } from "../prefs";
+import { ThemeButton } from "./theme-button";
+
+export default async function Layout({ children }: { children: ReactNode }) {
+  const jar = await cookies();
+  const { store, saved } = createPrefs({ get: (name) => jar.get(name)?.value });
+  await saved.rehydrate();
+  const prefs = store.getState();
+
+  return (
+    <html data-theme={prefs.theme}>
+      <body>
+        <ThemeButton start={prefs} />
+        {children}
+      </body>
+    </html>
+  );
+}
+```
+
+In the browser, the store starts with what the server used. So both draw the same:
+
+```tsx
+// app/theme-button.tsx
+"use client";
+import { useEffect, useState } from "react";
+import { useStore } from "zustand";
+import { browserCookies } from "../cookie-storage";
+import { createPrefs } from "../prefs";
+import type { Prefs } from "../prefs";
+
+const cookies =
+  typeof document === "undefined" ? { get: () => undefined } : browserCookies;
+
+export function ThemeButton({ start }: { start: Prefs }) {
+  const [{ store }] = useState(() => createPrefs(cookies, start));
+  const theme = useStore(store, (prefs) => prefs.theme);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  const next = theme === "dark" ? "light" : "dark";
+  return <button onClick={() => store.setState({ theme: next })}>{theme}</button>;
+}
+```
+
+## With another framework
+
+Hand its own function to `createPrefs`. In SvelteKit, that is `cookies.get` from `load`.
+
+## What belongs in a cookie
+
+Only a few small settings that change what the server draws. A cookie holds about 4 KB and is sent with every request. Everything else is better off in [another storage](/storage).

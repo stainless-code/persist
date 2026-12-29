@@ -7,6 +7,8 @@ import { createTracks } from "./tracks";
 const BITS = BYTES * 8;
 /** The turn in which the start of the text looks at you. */
 const REST = spinTo(0.42);
+/** The radius of the drum in cells, a bit more because its front is nearer to you. */
+const FRONT = 11.7;
 
 /** From the header to the text, and right of the maker's plate. In cells, the drum is 22 high. */
 const place = (width: number, room: number): View => {
@@ -187,7 +189,7 @@ export const startDrum = (section: HTMLElement): void => {
     { signal },
   );
 
-  // Turn it by hand.
+  // Turn it by hand. The steel stays under the finger: down is down.
   let from = 0;
   canvas.addEventListener(
     "pointerdown",
@@ -204,7 +206,7 @@ export const startDrum = (section: HTMLElement): void => {
     (event) => {
       if (!held) return;
       const { cell } = here();
-      const turn = (from - event.clientY) / (cell * 8.36);
+      const turn = (event.clientY - from) / (cell * FRONT);
       from = event.clientY;
       spin += turn;
       speed = turn * 60;

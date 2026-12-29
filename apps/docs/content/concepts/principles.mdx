@@ -1,0 +1,46 @@
+---
+title: You choose, Persist connects
+seo:
+  title: The principles behind Persist
+description: "The rules behind Persist, each with what it means for your app: any store, the platform first, nothing hidden, and ready for bad days."
+sidebar:
+  label: What Persist decides
+search:
+  tags: ["concept"]
+---
+
+Persist was made because the plugin of one store doesn't help you with the next one. These rules decide what goes into it. They grew out of [the tenets of TanStack](https://tanstack.com/tenets).
+
+## Your stack stays yours
+
+The core knows no store, no storage and no framework. Each one is a small import of its own. So changing one of them is a new line, not a new app:
+
+```ts
+persistStore(cart, { name: "shop:cart", storage: createJSONStorage(() => localStorage) });
+persistStore(cart, { name: "shop:cart", storage: createIdbStorage() });
+```
+
+Is yours missing? A store needs [three functions](/stores/your-own), and so does a storage.
+
+## The platform does its part
+
+The browser saves, encrypts and compresses. Your framework reads cookies and draws. Persist doesn't do these again, it hands your state to them. That is why [a page from a server](/guides/server) needs no feature of its own, only the `get` of your framework.
+
+## One step down is always open
+
+`persistStore` is `persistSource` with a few lines for your store. `createJSONStorage` is `createStorage` with a format. If the short way doesn't fit, take [the parts](/concepts/how-it-fits) and put them together yourself.
+
+## Nothing happens behind your back
+
+- Other tabs, schemas and time limits are off until you ask for them.
+- Each store is saved because you wrote a line for it. There is no hidden list of stores.
+- Nothing is written before loading has finished.
+- Each error goes to [`onError`](/concepts/load-and-save#when-something-goes-wrong), with the step in which it happened.
+
+## Ready for bad days
+
+A [full storage](/guides/full-storage), a browser that blocks it, [data from last year](/guides/change-the-shape), [two open tabs](/guides/several-tabs), a tab that is closed right after a change: these are normal in an app that people use for years. None of them may break the code that changes your store.
+
+## What it leaves to others
+
+Persist keeps the state of your app on one device. It is not a store, not a database, and it doesn't sync between devices. For data that belongs to your server, use what loads it: many of those libraries keep a copy of their own.

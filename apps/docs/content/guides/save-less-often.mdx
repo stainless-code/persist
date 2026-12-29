@@ -2,7 +2,7 @@
 title: Save less often
 seo:
   title: Save state less often while someone types
-description: Someone types or draws, and each change is a write. Save at most every so many milliseconds instead, and know what can get lost.
+description: Someone types or draws, and each change is a write. Save at most every so many milliseconds instead, save at once before they leave, and show when it is done.
 sidebar:
   label: Save less often
 search:
@@ -21,17 +21,43 @@ persistStore(store, { name: "app:canvas", storage, throttleMs: 250 });
 
 The first change starts the 250 ms. When they are over, Persist writes once, with the latest state.
 
-## What can get lost
+## Before someone leaves
 
-What waits in that time is lost if the tab is closed. With 250 ms that is hardly ever noticed. If it matters, save before the page goes away:
+What waits in that time is lost if the page goes away first. `flush` saves it at once:
 
 ```ts
-addEventListener("pagehide", (event) => {
-  if (!event.persisted) saved.destroy();
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void saved.flush();
 });
 ```
 
-`destroy()` starts the waiting write at once. After it, the store isn't saved any more, so it has to be the end of the page. `event.persisted` is true when the browser keeps the page for the back button. The page can go on then, and Persist with it.
+A page is hidden when someone closes the tab, follows a link or switches to another app on a phone. If they come back, Persist simply goes on.
+
+## Is it saved yet?
+
+`flush` returns a promise. It is `true` when the storage has the latest change, and `false` when that failed:
+
+```ts
+if (await saved.flush()) location.assign("/thanks");
+```
+
+For a small "Saved" next to a field, ask for the status. It is `saved`, `saving` or `failed`:
+
+```tsx
+import { useSyncExternalStore } from "react";
+import { saved } from "./draft";
+
+export function SaveStatus() {
+  const status = useSyncExternalStore(
+    saved.onSaveStatus,
+    saved.getSaveStatus,
+    () => "saved" as const,
+  );
+  return <span role="status">{status === "failed" ? "Not saved" : status}</span>;
+}
+```
+
+Why it failed is in [`onError`](/concepts/load-and-save#when-something-goes-wrong).
 
 ## When it is worth it
 

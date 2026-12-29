@@ -37,7 +37,7 @@ Wait only where you show saved state. The rest of the page can be there at once.
 
 ## With Next.js and other servers
 
-The server has no storage, so it renders your defaults, and `hydrated` is `true` there. In the browser it turns `false` until the storage has answered. A component that uses it has to be a client component:
+The server has no storage, so it renders your defaults, and `hydrated` is `true` there. In the browser it turns `false` until the storage has answered. To draw the saved theme on the server already, [keep it in a cookie](/guides/server). A component that uses `useHydrated` has to be a client component:
 
 ```tsx
 "use client";

@@ -13,6 +13,8 @@ export interface Part {
   text: string;
   /** A page of the docs, for what works today. */
   page?: string;
+  /** The pull request, while it is being made. */
+  work?: number;
 }
 
 export const STATES: Record<
@@ -66,6 +68,14 @@ export const parts: Part[] = [
     page: "/guides/change-the-shape",
   },
   {
+    id: "save-now",
+    name: "Save now",
+    state: "made",
+    question: "Is it saved yet?",
+    text: "Save at once before someone leaves the page, and know when it is done. Good for a small “Saved” next to a field.",
+    work: 81,
+  },
+  {
     id: "drafts",
     name: "Drafts",
     state: "idea",
@@ -73,24 +83,10 @@ export const parts: Part[] = [
     text: "The text is there again, and your app can ask: go on, or start over? For React Hook Form and TanStack Form first.",
   },
   {
-    id: "save-now",
-    name: "Save now",
-    state: "idea",
-    question: "Is it saved yet?",
-    text: "Save at once before someone leaves the page, and know when it is done. Good for a small “Saved” next to a field.",
-  },
-  {
-    id: "cookies",
-    name: "Cookies",
-    state: "idea",
-    question: "Can the server know the theme?",
-    text: "Small settings in a cookie. The server then draws the page as this person left it, with nothing to wait for.",
-  },
-  {
     id: "inspect",
     name: "Inspect",
     state: "idea",
     question: "What is saved right now?",
-    text: "A panel for development. It shows each entry, its size and version, and lets you try a full or blocked storage.",
+    text: "A panel for TanStack Devtools. It shows each entry with its size and version, and lets you try a full or blocked storage.",
   },
 ];

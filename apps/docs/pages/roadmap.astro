@@ -12,7 +12,7 @@ const { config } = data;
 const repository = "https://github.com/stainless-code/persist";
 const title = "Persist roadmap: what works, what comes next";
 const description =
-  "What Persist can save today, and the ideas you can ask for: drafts of forms, saving at once, cookies for the server, and a look inside.";
+  "What Persist can save today, and the ideas you can ask for: drafts of forms, saving at once, and a look inside.";
 const states = (Object.keys(STATES) as State[]).filter((state) =>
   parts.some((part) => part.state === state),
 );
@@ -23,10 +23,12 @@ const lead = [
     : []),
   "Pencil lines are ideas, and you can say which one should become steel.",
 ].join(" ");
-const linkOf = ({ page, question }: Part) =>
+const linkOf = ({ page, work, question }: Part) =>
   page
     ? contentHref(page)
-    : `${repository}/discussions/new?category=ideas&title=${encodeURIComponent(question)}`;
+    : work
+      ? `${repository}/pull/${work}`
+      : `${repository}/discussions/new?category=ideas&title=${encodeURIComponent(question)}`;
 const never = [
   {
     name: "A store",

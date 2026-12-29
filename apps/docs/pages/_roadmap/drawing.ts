@@ -2,10 +2,11 @@
 import { parts } from "./parts";
 import type { Part } from "./parts";
 
-const RING = { width: 118, radius: 150 };
-const GAP = 34;
+const RING = { width: 114, radius: 150 };
+/** Wide enough to see the axle between two rings. */
+const GAP = 66;
 /** Half the width of the round side, as we see it from the left. */
-const SIDE = 36;
+const SIDE = 31;
 const COLUMNS = 8;
 const LEFT = 96;
 /** From the top of the drum to its front, one for each bit of a letter. */
@@ -26,7 +27,8 @@ export interface Drawing {
   part: Part;
   x: number;
   body: string;
-  axle: { x: number; width: number; isPencil: boolean };
+  /** From the ring before to the hole in the middle of this one. */
+  axle: { path: string; isPencil: boolean };
   holes: Hole[];
   letters: { x: number; letter: string }[];
 }
@@ -37,7 +39,7 @@ const radians = (degrees: number) => (degrees * Math.PI) / 180;
 const place = (x: number, column: number, angle: number) => ({
   x: round(
     x +
-      ((column + 0.75) * RING.width) / (COLUMNS + 0.5) +
+      ((column + 0.6) * RING.width) / (COLUMNS + 0.6) +
       Math.cos(radians(angle)) * SIDE,
   ),
   y: round(Math.sin(radians(angle)) * RING.radius),
@@ -46,12 +48,15 @@ const place = (x: number, column: number, angle: number) => ({
 
 const holesOf = ({ name, state }: Part, x: number): Hole[] => {
   const start = Math.floor((COLUMNS - name.length) / 2);
+  // While a ring is being made, only the first letters are punched.
+  const done = state === "made" ? Math.ceil(name.length / 2) : COLUMNS;
   return Array.from({ length: COLUMNS }, (_, column) => {
     const letter = name.charCodeAt(column - start) || 0;
     const byte = ROWS.map((angle, bit): Hole | undefined => {
       const isOpen = ((letter >> (7 - bit)) & 1) === 1;
       if (state === "idea" && !isOpen) return undefined;
-      const kind = state === "idea" ? "pencil" : isOpen ? "open" : "closed";
+      const isLit = isOpen && column - start < done;
+      const kind = state === "idea" ? "pencil" : isLit ? "open" : "closed";
       return { ...place(x, column, angle), kind };
     });
     const empty = EMPTY_ROWS.map((angle): Hole | undefined =>
@@ -72,9 +77,7 @@ const draw = (part: Part, order: number): Drawing => {
     x,
     body: `M${x} ${-radius}h${width}a${SIDE} ${radius} 0 0 1 0 ${2 * radius}h${-width}a${SIDE} ${radius} 0 0 0 0 ${-2 * radius}`,
     axle: {
-      // The first piece comes from the edge of the drawing.
-      x: order === 0 ? 0 : x - GAP - 8,
-      width: order === 0 ? x : GAP + 8,
+      path: `M${order === 0 ? -14 : x - GAP} -9H${x}a3 9 0 0 1 0 18H${order === 0 ? -14 : x - GAP}`,
       isPencil: part.state === "idea",
     },
     holes: holesOf(part, x),
