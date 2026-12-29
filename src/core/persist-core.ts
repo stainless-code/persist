@@ -571,12 +571,15 @@ export interface PersistRegistry {
   clearAll: () => Promise<void>;
 }
 
+const listenTo =
+  <T>(listeners: Set<T>) =>
+  (listener: T) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+
 /** Above zero while `clearAll` runs, and until whoever waited for it had a turn. */
 let openClears = 0;
-const endClear = async (): Promise<void> => {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-  openClears--;
-};
 
 /**
  * Build a `PersistRegistry`. `clearAll` uses `allSettled` +
@@ -586,17 +589,16 @@ const endClear = async (): Promise<void> => {
 export function createPersistRegistry(): PersistRegistry {
   const clears = new Set<() => void | Promise<void>>();
   return {
-    register(clearStorage) {
-      clears.add(clearStorage);
-      return () => clears.delete(clearStorage);
-    },
+    register: listenTo(clears),
     async clearAll() {
       openClears++;
       const results = await Promise.allSettled(
         // At once, as each clears the name of now. The app may go on to the next one.
         [...clears].map(async (clear) => clear()),
       );
-      void endClear();
+      void moment()
+        .then(moment)
+        .then(() => openClears--);
       const rejected = results.find(
         (r): r is PromiseRejectedResult => r.status === "rejected",
       );
@@ -1199,7 +1201,7 @@ const runReset = (reset: () => unknown): void => {
 /** @internal */
 export const destroyedError = () =>
   new Error(
-    "[persistStore] `switchTo` was called after `destroy`, or `destroy` came in between. The state of the next user isn't there.",
+    "[persistStore] `switchTo` was ended by `destroy`. The state of the next user isn't there.",
   );
 
 /**
@@ -1284,7 +1286,6 @@ function createNoopApi<TState, TPersistedState>(
   return {
     setOptions() {},
     async switchTo(name, reset) {
-      if (isDestroyed) throw destroyedError();
       const mine = ++switchCount;
       isHydrated = false;
       await Promise.resolve();
@@ -1308,14 +1309,8 @@ function createNoopApi<TState, TPersistedState>(
     clearStorage() {},
     rehydrate() {},
     hasHydrated: () => isHydrated,
-    onHydrate(fn) {
-      starts.add(fn);
-      return () => starts.delete(fn);
-    },
-    onFinishHydration(fn) {
-      ends.add(fn);
-      return () => ends.delete(fn);
-    },
+    onHydrate: listenTo(starts),
+    onFinishHydration: listenTo(ends),
     getOptions: () => options,
     destroy() {
       isDestroyed = true;
@@ -1642,10 +1637,11 @@ export function persistSource<TState, TPersistedState = TState>(
 
   // The partialized slice for the CURRENT source state — shared by
   // `saveMemory` and the throttle's immediate-removal check.
-  const getPersistedSlice = ({ partialize } = options): TPersistedState =>
-    partialize
-      ? partialize(source.getState())
-      : (source.getState() as unknown as TPersistedState);
+  const getPersistedSlice = (
+    { partialize } = options,
+    state = source.getState(),
+  ): TPersistedState =>
+    partialize ? partialize(state) : (state as unknown as TPersistedState);
 
   // Write-generation counter (sibling of `hydrationVersion`), one for each place: every
   // top-level
@@ -2406,10 +2402,13 @@ export function persistSource<TState, TPersistedState = TState>(
   // Hydration-start prologue: notify start listeners and capture the optional
   // post-rehydration callback from `onRehydrateStorage`. Either may throw —
   // the caller's catch owns containment.
+  const tellStart = () => {
+    for (const cb of hydrationListeners) cb(source.getState());
+  };
   const beginHydration = ():
     | ((state?: TState, error?: unknown) => void)
     | undefined => {
-    for (const cb of hydrationListeners) cb(source.getState());
+    tellStart();
     return options.onRehydrateStorage?.(source.getState()) || undefined;
   };
 
@@ -2454,7 +2453,9 @@ export function persistSource<TState, TPersistedState = TState>(
   /** Nobody has changed anything since. Not in a call, see `knowStart`. */
   const knowNow = (at: number, more?: Partial<Known>) => {
     starting = undefined;
-    readKnownState(at, more);
+    const form = formOfState({ at, form: null });
+    place.known =
+      form === undefined ? form : { at, form, of: options, ...more };
     const mine = (late = place.known);
     void Promise.resolve().then(() => {
       if (late === mine) late = undefined;
@@ -2463,11 +2464,6 @@ export function persistSource<TState, TPersistedState = TState>(
   /** Persist has changed it, here or in another store. What `clearAll` has removed stays gone. */
   const rememberMoved = () =>
     knowNow(NOTHING.at, { isGone: (starting ?? place.known)?.isGone });
-  const readKnownState = (at: number, more?: Partial<Known>) => {
-    const form = formOfState({ at, form: null });
-    place.known =
-      form === undefined ? form : { at, form, of: options, ...more };
-  };
 
   /**
    * At the start, after a clear and in a new place, nobody has changed anything yet. That
@@ -2484,7 +2480,9 @@ export function persistSource<TState, TPersistedState = TState>(
     const mine = (starting = { ...more });
     void Promise.resolve()
       .then(() => {
-        if (starting === mine) readKnownState(at, more);
+        if (starting !== mine) return;
+        knowNow(at, more);
+        starting = mine;
       })
       .then(() => {
         if (starting === mine) starting = undefined;
@@ -2728,7 +2726,7 @@ export function persistSource<TState, TPersistedState = TState>(
         setSaveStatus("failed");
         reportError(
           new Error(
-            `[persistStore] '${name}' isn't saved any more: it has the same part of the store as another one, which was switched.`,
+            `[persistStore] '${name}' isn't saved any more: another one with the same part of the store has switched.`,
           ),
           "hydrate",
         );
@@ -2846,9 +2844,7 @@ export function persistSource<TState, TPersistedState = TState>(
         state === undefined
           ? typed
           : (of.merge ?? shallowSpreadMerge)(state, typed);
-      const slice = of.partialize
-        ? of.partialize(all)
-        : (all as unknown as TPersistedState);
+      const slice = getPersistedSlice(of, all);
       if (saveCount !== at.saveCount) return;
       void writeSafe(
         (_, save) => saveSlice(at, save, slice, !isDestroyed),
@@ -2985,7 +2981,7 @@ export function persistSource<TState, TPersistedState = TState>(
     }
     waitingToReturn.add(comeBack);
     // Whoever draws the state has to know that it isn't there.
-    for (const cb of hydrationListeners) cb(source.getState());
+    tellStart();
     returnLater();
   };
 
@@ -3025,7 +3021,7 @@ export function persistSource<TState, TPersistedState = TState>(
         endLoading();
         setSaveStatus("failed");
         // Whoever draws the state has to know that it isn't there.
-        for (const cb of hydrationListeners) cb(before);
+        tellStart();
       }
       reportError(error, "hydrate");
       throw error;
@@ -3224,21 +3220,12 @@ export function persistSource<TState, TPersistedState = TState>(
       }
     },
     getSaveStatus: () => saveStatus,
-    onSaveStatus(fn) {
-      saveStatusListeners.add(fn);
-      return () => saveStatusListeners.delete(fn);
-    },
+    onSaveStatus: listenTo(saveStatusListeners),
     clearStorage: () => clear(placeOfState()),
     rehydrate: hydrate,
     hasHydrated: () => hasHydratedFlag,
-    onHydrate(fn) {
-      hydrationListeners.add(fn);
-      return () => hydrationListeners.delete(fn);
-    },
-    onFinishHydration(fn) {
-      finishHydrationListeners.add(fn);
-      return () => finishHydrationListeners.delete(fn);
-    },
+    onHydrate: listenTo(hydrationListeners),
+    onFinishHydration: listenTo(finishHydrationListeners),
     getOptions: () => options,
     destroy() {
       isDestroyed = true;
