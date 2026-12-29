@@ -5,6 +5,7 @@
  * and the headline stands alone.
  */
 import { answerPath, bodyPath } from "../../components/brand/drawings.ts";
+import Plate from "../_drum/Plate.astro";
 import { FIRST, LONGEST_NOTE } from "./memory.ts";
 ---
 
@@ -18,6 +19,7 @@ import { FIRST, LONGEST_NOTE } from "./memory.ts";
   <canvas
     aria-label="A steel drum. Each column of eight holes is one byte of the state this page saved. A hole that is open and lit is a 1."
     role="img"></canvas>
+  <div class="maker"><Plate /></div>
   <div class="row">
     <div class="words"><slot /></div>
     <div class="desk">
@@ -69,6 +71,13 @@ import { FIRST, LONGEST_NOTE } from "./memory.ts";
 
   canvas:active {
     cursor: grabbing;
+  }
+
+  /* Riveted beside the drum where there is room, below the keys where there isn't. */
+  .maker {
+    position: absolute;
+    top: 6.5rem;
+    left: var(--edge);
   }
 
   .row {
@@ -147,6 +156,14 @@ import { FIRST, LONGEST_NOTE } from "./memory.ts";
     .drum {
       min-height: 0;
       padding-top: calc(6rem + min(70vw, 32rem));
+    }
+
+    .maker {
+      position: relative;
+      top: 0;
+      order: 1;
+      width: fit-content;
+      margin-top: -0.5rem;
     }
 
     .row {

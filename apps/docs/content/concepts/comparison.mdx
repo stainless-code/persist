@@ -14,11 +14,7 @@ related:
   - /guides/migrating
 ---
 
-**Use Persist** when more than one of these is true: you have different stores, your storage answers later than the first paint, your saved data changes its shape, or people have your app open in several tabs.
-
-**Use the plugin of your store** when one Zustand or Pinia store goes into localStorage and that is all. It is already there, and you add nothing.
-
-To keep the answers of your server, take the persister of that library, such as the one of TanStack Query.
+Persist is not tied to one store. It connects the store you have to the storage you want, and tells your UI when the saved state is back. The others each belong to one store.
 
 ## What differs
 

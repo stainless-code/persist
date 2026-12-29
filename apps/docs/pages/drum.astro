@@ -1,0 +1,509 @@
+---
+import data from "blume:data";
+import { contentHref } from "blume/components/content/base-href.ts";
+import { withBase } from "blume/components/islands/base-path.ts";
+
+import PageLayout from "../components/blume/PageLayout.astro";
+import { answerPath, bodyPath } from "../components/brand/drawings.ts";
+import source from "./_home/drum.ts?raw";
+
+const { config } = data;
+const title = "The story behind the drum of Persist";
+const description =
+  "Why a steel drum shows what Persist saves: the computer memory of 1953, eight holes for a byte, and the text that this site keeps in your browser.";
+/** The part that draws, without empty lines. */
+const lines = source
+  .slice(source.indexOf("const FRAGMENT"), source.indexOf("const compile"))
+  .split("\n")
+  .filter((line) => line.trim()).length;
+/** Until the script knows what is saved. */
+const example = '{"state":{"note":"Still here","reloads":0},"version":0}';
+const chapters = [
+  { id: "start", name: "The drum" },
+  { id: "1953", name: "Memory used to turn" },
+  { id: "quote", name: "A sentence from 1958" },
+  { id: "holes", name: "Holes, so that you can see it" },
+  { id: "saved", name: "Not a picture" },
+  { id: "dark", name: "Dark means wait" },
+  { id: "steel", name: "Steel without a model" },
+  { id: "end", name: "Your turn" },
+];
+---
+
+<PageLayout
+  analytics={config.analytics}
+  appleIcon={config.appleIcon}
+  banner={config.banner}
+  favicon={config.favicon}
+  fontCssVars={data.fontCssVars}
+  logo={config.logo}
+  navigation={data.navigation}
+  ogImage="/home.png"
+  ogImageAlt="A steel drum with lit holes: the bytes of the saved state."
+  ogImageSize={{ width: 1200, height: 630 }}
+  page={{ description, route: "/drum", title }}
+  searchEnabled={config.search.enabled}
+  site={{ description: config.description, title: config.title }}
+  siteUrl={config.site}
+  themeMode={config.theme.mode}
+  x={config.x}
+>
+  <div
+    class="story"
+    data-answer={answerPath("persist")}
+    data-body={bodyPath("persist")}
+    data-story
+  >
+    <div class="stage">
+      <canvas aria-hidden="true"></canvas>
+      <nav aria-label="Chapters">
+        {
+          chapters.map(({ id, name }) => (
+            <a aria-label={name} data-mark href={`#${id}`}>
+              <span aria-hidden="true">{name}</span>
+            </a>
+          ))
+        }
+      </nav>
+    </div>
+
+    <section data-chapter="start" id="start">
+      <div class="open">
+        <h1>The story <span>behind the drum.</span></h1>
+        <p>
+          Codemap has a block of steel pins. Persist has this drum. Each object
+          does what its tool does, so this one had to remember.
+        </p>
+        <p class="hint">Scroll. The drum follows.</p>
+      </div>
+    </section>
+
+    <section data-chapter="1953" id="1953">
+      <div class="ps-plate">
+        <p class="when">1953</p>
+        <h2>Memory used to turn</h2>
+        <p>
+          IBM announced the 650, the first computer built in large numbers. Its
+          memory was a metal drum, four inches wide and sixteen inches long.
+          It turned 12,500 times a minute, and held up to 2,000 numbers of ten
+          digits.
+        </p>
+      </div>
+    </section>
+
+    <section data-chapter="quote" id="quote">
+      <div class="ps-plate">
+        <p class="when">1958</p>
+        <blockquote>
+          <h2>“Words remain on the drum even if the power is cut off.”</h2>
+        </blockquote>
+        <p>
+          Richard V. Andree wrote this in a book about programming the 650. It
+          is what Persist does for a web page: you reload, and the words are
+          still there.
+        </p>
+      </div>
+    </section>
+
+    <section data-chapter="holes" id="holes">
+      <div class="ps-plate">
+        <h2>Holes, so that you can see it</h2>
+        <p>
+          The old drum kept its numbers as magnetic spots, and nobody can see
+          those. This one has holes. An open one is a 1, a closed one is a 0,
+          and eight of them are one character.
+        </p>
+        <div class="try">
+          <label>
+            Type one
+            <input
+              autocapitalize="off"
+              autocomplete="off"
+              data-letter
+              maxlength="1"
+              name="letter"
+              spellcheck="false"
+              value="S"
+            />
+          </label>
+          <span aria-hidden="true" class="byte">
+            {Array.from({ length: 8 }, () => <i data-hole />)}
+          </span>
+          <output data-byte>01010011</output>
+        </div>
+      </div>
+    </section>
+
+    <section data-chapter="saved" id="saved">
+      <div class="ps-plate">
+        <h2>Not a picture</h2>
+        <p>
+          The drum shows the entry that this site saved with Persist, letter for
+          letter. Save again, and the new text takes the place of the old one.
+        </p>
+        <pre tabindex="0"><code data-raw>{example}</code></pre>
+        <p class="about" data-about>
+          Nothing is saved yet, so this is an example.
+        </p>
+      </div>
+    </section>
+
+    <section data-chapter="dark" id="dark">
+      <div class="ps-plate">
+        <h2>Dark means wait</h2>
+        <p>
+          After a reload, the storage needs a moment. Until it answers, the drum
+          stays dark. Your app can do the same: show a placeholder, and not an
+          empty cart. Persist tells you when the lights are on.
+        </p>
+        <p class="signal"><code data-signal>hydrated: false</code></p>
+        <p>
+          <a href={contentHref("/guides/hydration")}>Wait for the saved state</a>
+        </p>
+      </div>
+    </section>
+
+    <section data-chapter="steel" id="steel">
+      <div class="ps-plate">
+        <h2>Steel without a model</h2>
+        <p>
+          There is no 3D file behind this. {lines} lines of code work out every
+          pixel: the brushed grooves, the light in each hole, the shadow on the
+          paper. When nothing moves, they don’t run.
+        </p>
+        <p>
+          <a
+            href="https://github.com/stainless-code/persist/blob/main/apps/docs/pages/_home/drum.ts"
+            >Read the code of the drum</a
+          >
+        </p>
+      </div>
+    </section>
+
+    <section data-chapter="end" id="end">
+      <div class="open">
+        <h2 class="large">Your turn. <span>Leave some words.</span></h2>
+        <p>Write on the drum, reload the page, and see what remains.</p>
+        <div class="go">
+          <a class="ps-key" href={withBase("/")}>Write on the drum</a>
+          <a class="ps-key" href={contentHref("/guides/getting-started")}>
+            Use Persist in your app
+          </a>
+        </div>
+        <p class="sources">
+          Sources: <a href="https://www.ibm.com/history/650">IBM, The IBM 650</a>,
+          {" "}<a
+            href="https://archive.computerhistory.org/resources/text/IBM/IBM.650.1955.102646125.pdf"
+            >IBM brochure, 1955</a
+          > and Richard V. Andree, <cite>Programming the IBM 650</cite>, 1958, page 6.
+        </p>
+      </div>
+    </section>
+  </div>
+</PageLayout>
+
+<style>
+  .story {
+    --edge: max(var(--gutter), (100vw - 85rem) / 2);
+    position: relative;
+    margin-top: -4rem;
+  }
+
+  .stage {
+    position: sticky;
+    top: 0;
+    height: 100svh;
+    margin-bottom: -100svh;
+    overflow: clip;
+  }
+
+  canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  section {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 130svh;
+    padding: 6rem var(--edge);
+    pointer-events: none;
+  }
+
+  section:first-of-type,
+  section:last-of-type {
+    min-height: 100svh;
+  }
+
+  section > div {
+    width: 27rem;
+    max-width: 100%;
+    pointer-events: auto;
+  }
+
+  .open {
+    width: 34rem;
+  }
+
+  .ps-plate {
+    padding: 1.875rem 2rem;
+  }
+
+  h1,
+  .large {
+    margin: 0;
+    font-size: clamp(2.875rem, 6.2vw, 5.5rem);
+    font-weight: 800;
+    letter-spacing: -0.045em;
+    line-height: 0.92;
+    text-wrap: balance;
+  }
+
+  h1 span,
+  .large span {
+    display: block;
+    color: var(--ps-ghost);
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+
+  blockquote {
+    margin: 0;
+  }
+
+  p {
+    margin: 0.875rem 0 0;
+    color: var(--ps-label-strong);
+    font-size: 1.0625rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+
+  .open > p {
+    max-width: 27rem;
+    margin-top: 1.25rem;
+    font-size: 1.125rem;
+  }
+
+  .when {
+    margin: 0 0 0.375rem;
+    color: var(--blume-accent);
+    font: 700 0.9375rem var(--blume-font-mono);
+  }
+
+  .open > .hint,
+  .open > .sources {
+    color: var(--ps-label);
+    font-size: 0.875rem;
+  }
+
+  p a {
+    color: var(--ps-ink);
+    text-decoration: underline;
+    text-decoration-color: var(--ps-ghost);
+    text-underline-offset: 0.25em;
+  }
+
+  .go {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+  }
+
+  .go a {
+    padding: 0.8125rem 1.125rem;
+    font-weight: 650;
+  }
+
+  .try {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1rem;
+    margin-top: 1.25rem;
+  }
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    color: var(--ps-label-strong);
+  }
+
+  input,
+  pre {
+    border-radius: 0.625rem;
+    background: var(--ps-well);
+    box-shadow: var(--ps-well-shadow);
+    color: var(--ps-ink);
+  }
+
+  input {
+    width: 3rem;
+    height: 2.75rem;
+    font: 700 1.25rem var(--blume-font-mono);
+    text-align: center;
+  }
+
+  .byte {
+    display: flex;
+    gap: 0.3125rem;
+  }
+
+  .byte i,
+  nav a::before {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 50%;
+    background: var(--ps-key);
+    box-shadow:
+      inset 0 0 0 1px rgb(0 0 0 / 0.28),
+      0 1px 0 rgb(255 255 255 / 0.35);
+  }
+
+  .byte i[data-on],
+  nav a[data-on]::before {
+    background: radial-gradient(circle at 50% 60%, #ffe9ad, #ffb81f 70%);
+    box-shadow:
+      inset 0 1px 2px rgb(0 0 0 / 0.55),
+      0 0 8px rgb(255 184 31 / 0.75);
+  }
+
+  output,
+  .signal code {
+    font: 650 0.875rem var(--blume-font-mono);
+  }
+
+  pre {
+    margin: 1.125rem 0 0;
+    padding: 0.875rem 1rem;
+    font: 600 0.8125rem / 1.6 var(--blume-font-mono);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .about {
+    margin-top: 0.625rem;
+    color: var(--ps-label);
+    font-size: 0.875rem;
+  }
+
+  .signal code::before {
+    content: "";
+    display: inline-block;
+    width: 0.625rem;
+    height: 0.625rem;
+    margin-inline-end: 0.625rem;
+    border-radius: 50%;
+    background: #2b2b29;
+    box-shadow: inset 0 0 0 1px var(--ps-label);
+  }
+
+  .signal code[data-on]::before {
+    background: #ffb81f;
+    box-shadow: 0 0 8px rgb(255 184 31 / 0.9);
+  }
+
+  /* One byte: a hole for each chapter. */
+  nav {
+    position: absolute;
+    top: 50%;
+    right: calc(var(--gutter) / 2);
+    z-index: 1;
+    display: grid;
+    padding: 0.5rem 0;
+    border-radius: 1.25rem;
+    background: var(--ps-steel);
+    box-shadow:
+      inset 0 1px 0 var(--ps-highlight),
+      0 6px 14px -6px rgb(0 0 0 / 0.5);
+    transform: translateY(-50%);
+  }
+
+  nav a {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 1.75rem;
+  }
+
+  nav a::before {
+    content: "";
+  }
+
+  nav a[aria-current]::before {
+    outline: 2px solid var(--ps-ink);
+    outline-offset: 2px;
+  }
+
+  nav span {
+    position: absolute;
+    right: calc(100% + 0.625rem);
+    padding: 0.375rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--ps-ink);
+    color: var(--ps-paper);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  nav a:is(:hover, :focus-visible) span {
+    opacity: 1;
+  }
+
+  @media (max-width: 60rem) {
+    section {
+      align-items: flex-end;
+      padding-block: 60svh 3rem;
+    }
+
+    section > div,
+    .open {
+      width: 100%;
+    }
+
+    .ps-plate {
+      padding: 1.375rem 1.375rem 1.5rem;
+    }
+
+    h2:not(.large) {
+      font-size: 1.625rem;
+    }
+
+    nav {
+      top: 4.25rem;
+      right: 50%;
+      grid-auto-flow: column;
+      padding: 0 0.5rem;
+      transform: translateX(50%);
+    }
+
+    nav span {
+      display: none;
+    }
+  }
+</style>
+
+<script>
+  import { startStory } from "./_drum/story.ts";
+
+  document.addEventListener("astro:page-load", () => {
+    const page = document.querySelector<HTMLElement>("[data-story]");
+    if (page) startStory(page);
+  });
+</script>

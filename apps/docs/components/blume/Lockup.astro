@@ -31,6 +31,7 @@ const brands = [
     links: [
       ["Download all files", withBase("/brand/persist/persist-brand.zip")],
       ["Brand page", contentHref("/brand")],
+      ["The story behind the drum", contentHref("/drum")],
     ],
   },
 ] as const;
@@ -137,7 +138,9 @@ const file = (brand: string, name: string) =>
               d={
                 href.endsWith(".zip")
                   ? "M10 3v9m0 0 3.500-3.500M10 12 6.500 8.500M3.500 13v3.500h13V13"
-                  : "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"
+                  : href.endsWith("/drum")
+                    ? "M5 4c0 5 0 7 0 12M5 4h9c4 0 4 12 0 12H5C1 16 1 4 5 4M9 8v0M13 8v0M9 12v0M13 12v0"
+                    : "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"
               }
             />
           </svg>

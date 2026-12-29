@@ -5,7 +5,7 @@ sidebar:
   label: Choose a format
 search:
   tags: ["concept", "codec"]
-  keywords: ["codec", "serialize", "superjson", "devalue", "Set", "Map", "Date"]
+  keywords: ["codec", "serialize", "Set", "Map", "Date"]
 related:
   - /concepts/choosing-storage
   - /recipes/standard-schema
@@ -31,15 +31,14 @@ To check what comes back from the storage, add a [schema](/recipes/standard-sche
 
 ## A format of your own
 
-Two functions, one for each direction. Here with [superjson](https://github.com/flightcontrolhq/superjson):
+Two functions, one for each direction:
 
 ```ts
-import superjson from "superjson";
 import { createStorage } from "{{pkg}}";
 
 const storage = createStorage<Prefs>(() => localStorage, {
-  encode: superjson.stringify,
-  decode: superjson.parse,
+  encode: (entry) => pack(entry), // to text
+  decode: (text) => unpack(text), // and back
 });
 ```
 

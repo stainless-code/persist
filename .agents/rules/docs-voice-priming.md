@@ -9,6 +9,6 @@ alwaysApply: false
 
 Before authoring or editing public docs prose, **read the [`docs-voice` skill](../skills/docs-voice/SKILL.md)**.
 
-Voice, competitor framing (store middlewares only), card/header grammar, and anti-sell live in the skill — not duplicated here.
+Voice, where competitors may be named, and card/header grammar live in the skill — not duplicated here.
 
 Product north-star: [`product-tenets`](../skills/product-tenets/SKILL.md).

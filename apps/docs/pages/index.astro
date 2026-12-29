@@ -144,15 +144,6 @@ const to = (href: string) => (href.startsWith("/") ? contentHref(href) : href);
             </div>
           ))
         }
-        <div class="beside">
-          <dt>Coming from another library?</dt>
-          <dd>
-            The options have the names you know from Zustand, and there is a table
-            for redux-persist and the Pinia plugin.{" "}
-            <a href={contentHref("/guides/migrating")}>Move to Persist</a> or{" "}
-            <a href={contentHref("/concepts/comparison")}>compare them first</a>.
-          </dd>
-        </div>
       </dl>
     </section>
   </div>
@@ -439,19 +430,13 @@ const to = (href: string) => (href.startsWith("/") ? contentHref(href) : href);
   }
 
   @media (min-width: 47.01rem) {
-    dl div:nth-child(2n + 1):not(.beside) {
+    dl div:nth-child(2n + 1) {
       margin-inline-end: -3rem;
       padding-inline-end: 3rem;
     }
   }
 
-  .beside {
-    grid-column: 1 / -1;
-  }
 
-  .beside dd {
-    max-width: 46rem;
-  }
 
   dt {
     font-size: 1.25rem;

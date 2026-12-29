@@ -2,57 +2,35 @@
 import { BYTES, COLUMNS, createDrum, spinTo, toBytes } from "./drum";
 import type { Byte, View } from "./drum";
 import { createMemory, encode, FIRST } from "./memory";
+import { createTracks } from "./tracks";
 
 const BITS = BYTES * 8;
 /** The turn in which the start of the text looks at you. */
 const REST = spinTo(0.42);
 
-const place = (width: number, height: number): View =>
-  width > 960
-    ? {
-        x: width * 0.5 + Math.min(width, 1700) * 0.17,
-        y: Math.max(64, height * 0.09) + Math.min(height, 1000) * 0.235,
-        cell: Math.min(height * 0.0255, width * 0.0185),
-        yaw: 0.6,
-        roll: 0.075,
-      }
-    : {
-        x: width * 0.1 + Math.min(width * 0.0335, 22) * 25,
-        y: 76 + Math.min(width * 0.3, 200),
-        cell: Math.min(width * 0.0335, 22),
-        yaw: 0.6,
-        roll: 0.075,
-      };
-
-/** A number on its way to another one, with its own start. */
-const createTracks = (count: number) => {
-  const from = new Float32Array(count);
-  const to = new Float32Array(count);
-  const start = new Float64Array(count);
-  const now = new Float32Array(count);
+/** From the header to the text, and right of the maker's plate. In cells, the drum is 22 high. */
+const place = (width: number, room: number): View => {
+  const angle = { yaw: 0.6, roll: 0.075 };
+  if (width <= 960) {
+    const cell = Math.min(width * 0.0335, 22);
+    return {
+      ...angle,
+      x: width * 0.1 + cell * 25,
+      y: 76 + Math.min(width * 0.3, 200),
+      cell,
+    };
+  }
+  const free = Math.min(room, 760) - 84;
+  const cell = Math.max(Math.min(free / 22, width * 0.0185), 13);
+  const edge = Math.max(40, (width - 1360) / 2);
   return {
-    now,
-    aim(index: number, value: number, at: number) {
-      if (to[index] === value) return;
-      from[index] = now[index]!;
-      to[index] = value;
-      start[index] = at;
-    },
-    jump() {
-      now.set(to);
-      from.set(to);
-    },
-    /** Whether something still moves. */
-    step(time: number, length: number): boolean {
-      let moves = false;
-      for (let index = 0; index < count; index++) {
-        const share = Math.min(Math.max((time - start[index]!) / length, 0), 1);
-        const eased = 1 - (1 - share) ** 3;
-        now[index] = from[index]! + (to[index]! - from[index]!) * eased;
-        if (share < 1 && from[index] !== to[index]) moves = true;
-      }
-      return moves;
-    },
+    ...angle,
+    x: Math.max(
+      width * 0.5 + Math.min(width, 1700) * 0.17,
+      edge + 225 + cell * 29,
+    ),
+    y: 76 + free * 0.41,
+    cell,
   };
 };
 
@@ -63,6 +41,12 @@ export const startDrum = (section: HTMLElement): void => {
   const note = find<HTMLInputElement>("note");
   const status = find("status");
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const words = section.querySelector<HTMLElement>("h1")!;
+  const here = () =>
+    place(
+      canvas.clientWidth,
+      words.getBoundingClientRect().top - canvas.getBoundingClientRect().top,
+    );
   const stop = new AbortController();
   const { signal } = stop;
 
@@ -103,12 +87,7 @@ export const startDrum = (section: HTMLElement): void => {
     }
     drum?.setBits(open.now, lit.now);
     const dark = document.documentElement.dataset.theme === "dark";
-    drum?.draw(
-      place(canvas.clientWidth, canvas.clientHeight),
-      spin,
-      glow,
-      dark,
-    );
+    drum?.draw(here(), spin, glow, dark);
     if (!calm && (moves || turns || Math.abs(bright - glow) > 0.004)) ask();
   };
   const ask = (): void => {
@@ -224,7 +203,7 @@ export const startDrum = (section: HTMLElement): void => {
     "pointermove",
     (event) => {
       if (!held) return;
-      const { cell } = place(canvas.clientWidth, canvas.clientHeight);
+      const { cell } = here();
       const turn = (from - event.clientY) / (cell * 8.36);
       from = event.clientY;
       spin += turn;
