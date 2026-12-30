@@ -87,8 +87,12 @@ export function secureStoreStateStorage(): StateStorage {
  * import { createSecureStoreStorage } from "@stainless-code/persist/backends/secure-store";
  * import { persistStore } from "@stainless-code/persist/sources/tanstack-store";
  *
- * const storage = createSecureStoreStorage<AuthToken>()!;
- * persistStore(store, { name: "auth:token:v1", storage, partialize: (s) => s.token });
+ * const storage = createSecureStoreStorage<Pick<Auth, "token">>()!;
+ * persistStore(store, {
+ *   name: "auth:token:v1",
+ *   storage,
+ *   partialize: ({ token }) => ({ token }),
+ * });
  * ```
  */
 export function createSecureStoreStorage<S>(): PersistStorage<S> | undefined {
