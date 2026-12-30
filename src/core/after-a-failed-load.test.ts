@@ -9,7 +9,7 @@ import { persistProxy } from "../adapters/sources/valtio";
 import { persistStore } from "../adapters/sources/zustand";
 import { until } from "../testing/until";
 import { createJSONStorage } from "./persist-core";
-import type { PersistOptions, StateStorage } from "./persist-core";
+import type { PersistApi, PersistOptions, StateStorage } from "./persist-core";
 
 interface State {
   theme: string;
@@ -259,12 +259,24 @@ describe("a load that failed for another reason", () => {
   });
 });
 
-it("keeps the entry for the right key, with the lines of the guide", async () => {
+/** The lines of the guide "With the wrong key", as they stand there. */
+const runGuide = (store: object, storage: object): PersistApi<State, Saved> => {
   const guide = readFileSync(
     new URL("../../apps/docs/content/guides/encrypt.mdx", import.meta.url),
     "utf8",
   );
   const [code] = /^const saved = persistStore[^]*?^\}\);$/m.exec(guide)!;
+  const saved = new Function(
+    "persistStore",
+    "store",
+    "storage",
+    `${code}\nreturn saved;`,
+  )(persistStore, store, storage);
+  ends.push(saved.destroy);
+  return saved;
+};
+
+it("keeps the entry for the right key, with the lines of the guide", async () => {
   const createKey = () =>
     crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
       "encrypt",
@@ -276,13 +288,7 @@ it("keeps the entry for the right key, with the lines of the guide", async () =>
     const storage = createJSONStorage<Saved>(
       () => createEncryptedStorage(() => disk.raw, { key })!,
     );
-    const saved = new Function(
-      "persistStore",
-      "store",
-      "storage",
-      `${code}\nreturn saved;`,
-    )(persistStore, store, storage);
-    ends.push(saved.destroy);
+    const saved = runGuide(store, storage!);
     return { store, saved };
   };
   const right = await createKey();
@@ -301,6 +307,24 @@ it("keeps the entry for the right key, with the lines of the guide", async () =>
   const again = attach(right);
   await again.saved.flush();
   expect(again.store.getState().notes).toEqual(["mine"]);
+});
+
+it("tells it with the lines of the guide also when the read fails at once", async () => {
+  // Then `onError` calls before `persistStore` has given anything back.
+  const caught: unknown[] = [];
+  const catchIt = (error: unknown) => void caught.push(error);
+  process.on("uncaughtException", catchIt);
+  ends.push(() => process.off("uncaughtException", catchIt));
+  const disk = createDisk(false);
+  disk.items.set("app:notes", entry());
+  disk.failing = 1;
+  const store = createStore(() => initial);
+  runGuide(store, createJSONStorage<Saved>(() => disk.raw)!);
+  await wait(20);
+  store.setState({ theme: "dark" });
+  await wait(20);
+  expect(JSON.parse(disk.items.get("app:notes")!).state).toEqual(theirs);
+  expect(caught).toEqual([]);
 });
 
 describe("a migration that another tab clears", () => {
