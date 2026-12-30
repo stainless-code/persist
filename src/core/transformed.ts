@@ -54,7 +54,10 @@ export function transformStorage(
 
   const storage: StateStorage<string> = {
     getItem: async (name) => {
-      const raw = await inLine(name, () => () => backend.getItem(name));
+      // At once if it can, so that a removal after it doesn't change the answer.
+      const raw = await (lines.has(name)
+        ? inLine(name, () => () => backend.getItem(name))
+        : backend.getItem(name));
       return raw == null ? null : decode(raw);
     },
     setItem: (name, value) => {

@@ -59,6 +59,8 @@ export function createBroadcastCrossTab<S>(
   const crossTabEventTarget: CrossTabEventTarget = {
     addEventListener(_type, listener) {
       const handler = (event: MessageEvent) => {
+        const { key, newValue } = event.data as CrossTabStorageEvent;
+        if (key !== null && newValue === null) saved.delete(key);
         listener(event.data as CrossTabStorageEvent);
       };
       handlerMap.set(listener, handler);
@@ -73,6 +75,9 @@ export function createBroadcastCrossTab<S>(
     },
   };
 
+  /** The latest save of this tab for each name, until it fails or a tab removes it. */
+  const saved = new Map<string, object>();
+
   function postMessage(message: CrossTabStorageEvent) {
     try {
       channel.postMessage(message);
@@ -84,12 +89,30 @@ export function createBroadcastCrossTab<S>(
   return {
     crossTabEventTarget,
     wrap(storage) {
+      /** Only a look: a load could delete what it can't read. When in doubt, it is there. */
+      const isThere = (name: string): boolean | Promise<boolean> => {
+        try {
+          const entry = storage.peek
+            ? storage.peek(name)
+            : storage.getItem(name);
+          return entry instanceof Promise
+            ? entry.then(
+                (value) => value != null,
+                () => true,
+              )
+            : entry != null;
+        } catch {
+          return true;
+        }
+      };
       return {
         getItem: (name) => storage.getItem(name),
         ...(storage.peek && { peek: (name) => storage.peek!(name) }),
         raw: storage.raw,
         setItem(name, value) {
           const result = storage.setItem(name, value);
+          const mine = {};
+          saved.set(name, mine);
           Promise.resolve(result)
             .then(() => {
               postMessage({
@@ -101,29 +124,25 @@ export function createBroadcastCrossTab<S>(
             .catch(() => {
               // write failed — persist-core handles the error via `result`;
               // don't broadcast a write that didn't land (and don't leak the rejection).
+              if (saved.get(name) === mine) saved.delete(name);
             });
           return result;
         },
         removeItem(name) {
-          // Probe presence before removing so a no-op remove (key already
-          // absent in a shared backend — IDB, localStorage) doesn't broadcast
-          // and echo across tabs (skipPersist reset → onCrossTabRemove → …).
-          const present = Promise.resolve(storage.getItem(name)).then(
-            (v) => v != null,
-            () => true, // probe failed — assume present so a real remove still broadcasts
-          );
+          // Nothing is told when nothing was there, or two tabs that answer a removal with
+          // another one would never end.
+          const wasThere = saved.delete(name) || isThere(name);
           const result = storage.removeItem(name);
-          present.then((wasPresent) => {
-            if (!wasPresent) return;
-            Promise.resolve(result)
-              .then(() => {
-                postMessage({ key: name, newValue: null, storageArea: null });
-              })
-              .catch(() => {
-                // remove failed — don't broadcast a removal that didn't land.
-              });
-          });
-          return result;
+          const tell = (isNews: boolean) => {
+            if (isNews)
+              postMessage({ key: name, newValue: null, storageArea: null });
+          };
+          if (!(wasThere instanceof Promise || result instanceof Promise))
+            return tell(wasThere);
+          // Whoever waits for this may leave the page then, and nothing is sent any more.
+          return Promise.all([wasThere, result]).then(([isNews]) =>
+            tell(isNews),
+          );
         },
       };
     },
