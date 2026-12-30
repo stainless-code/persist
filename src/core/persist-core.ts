@@ -2017,7 +2017,7 @@ export function persistSource<TState, TPersistedState = TState>(
           void reset(options.onCrossTabRemove);
           return;
         }
-        void api.rehydrate();
+        void hydrate(false, true);
       };
       target.addEventListener("storage", crossTabListener);
       crossTabTarget = target;
@@ -2247,7 +2247,10 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   };
 
-  const hydrate = async (isSecond = false): Promise<void> => {
+  const hydrate = async (
+    isSecond = false,
+    isFromTab = false,
+  ): Promise<void> => {
     if (!storage) return;
     tellNow();
 
@@ -2349,12 +2352,24 @@ export function persistSource<TState, TPersistedState = TState>(
       }
 
       const loaded = live ? readKnown(live) : undefined;
-      applyResolvedState(
-        isQuiet && options.merge === shallowSpreadMerge
-          ? keepChanges(resolved.state)
-          : resolved.state,
-      );
+      // Another tab may save what this one knows already, such as the state that both have
+      // started with. A change that waits here then stays, and is saved after this load.
+      const isNews =
+        !isFromTab ||
+        !writeAfterLoad ||
+        resolved.migrated ||
+        !live ||
+        !known ||
+        known.isOnItsWay ||
+        formOf({ ...live, timestamp: known.at }, known.form) !== known.form;
+      if (isNews)
+        applyResolvedState(
+          isQuiet && options.merge === shallowSpreadMerge
+            ? keepChanges(resolved.state)
+            : resolved.state,
+        );
       if (resolved.migrated) known = undefined;
+      else if (!isNews) known = loaded;
       else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
 

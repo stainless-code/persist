@@ -52,6 +52,8 @@ If the store goes away before the app does, call `saved.destroy()` and `tabs.clo
 
 A change that [waits to be saved](/guides/save-less-often) is lost when the other tab saves first. That tab saves its whole state, and this one loads all of it.
 
+If another tab only saves what this one last knew as saved, such as the defaults that both started with, a change that waits here stays.
+
 **If people switch between the tabs,** save when they leave one:
 
 ```ts
@@ -79,7 +81,7 @@ persistStore(store, {
 });
 ```
 
-If both tabs change the same part, one of them still loses. For a list, such as drafts, [there is a way](#a-list-that-both-tabs-change). The first save of a part can do that once, too, if the app is open in two tabs for the first time.
+If both tabs change the same part, one of them still loses. For a list, such as drafts, [there is a way](#a-list-that-both-tabs-change).
 
 **Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something at almost the same moment. With a slow storage, that moment is longer.
 

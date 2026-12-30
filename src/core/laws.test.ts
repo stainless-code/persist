@@ -58,8 +58,6 @@ type Seen = Extract<Fact, { is: "seen" }>;
 interface Broken {
   law: Law;
   why: string;
-  /** See `Name`. */
-  hasMetStart?: boolean;
 }
 
 /** What is so for one name in the storage since everything was at rest the last time. */
@@ -88,8 +86,6 @@ interface Name {
   newer: number;
   /** The entry is what a tab has started with, and nobody has changed it. */
   isStart: boolean;
-  /** A tab has heard of such an entry while a change waited there. */
-  hasMetStart: boolean;
 }
 interface Instance {
   tab: number;
@@ -139,7 +135,6 @@ interface Instance {
 const READY = "it doesn't say whether the first load has ended";
 const NO_NEWS = { hasNews: false, base: undefined, own: undefined };
 const QUIET = {
-  hasMetStart: false,
   wish: undefined,
   isNews: false,
   isWritten: false,
@@ -151,8 +146,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   const names = new Map<string, Name>();
   const instances = new Map<number, Instance>();
   let broken: Broken | undefined;
-  const must = (law: Law, isKept: boolean, why: string, name?: Name) => {
-    if (!isKept) broken ??= { law, why, hasMetStart: name?.hasMetStart };
+  const must = (law: Law, isKept: boolean, why: string) => {
+    if (!isKept) broken ??= { law, why };
   };
 
   const isMixed = setup.tabs === "old and new";
@@ -204,8 +199,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !!fact.entry &&
           isDefault(fact.entry as Slice) &&
           name.isStart;
-        if (isStart) name.hasMetStart = true;
-        else name.wish = undefined;
+        if (!isStart) name.wish = undefined;
       }
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
@@ -531,7 +525,6 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       "saved",
       !isSure || has(entry, slice),
       `${text(slice)} is called saved, and the entry is ${text(entry)}`,
-      name,
     );
   }
 
@@ -584,7 +577,6 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "kept",
           !wish || isLeft || has(entry, wish),
           `the last change made it ${text(wish)}, and the entry is ${text(entry)}`,
-          name,
         );
         if (entry && !isOther(entry))
           for (const { slice } of mine)
@@ -622,11 +614,11 @@ interface Known {
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
-const KNOWN: Record<string, Known> = {
-  // A tab saves its start value, and a change that waits in another one is replaced by it.
-  // The 5000 don't find it. So with the fix, this history moves to `FOUND`.
-  "#116": {
-    laws: ["kept", "saved"],
+const KNOWN: Record<string, Known> = {};
+
+/** Once broken, and too rare to come up in the 5000. */
+const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a start value that another tab saves, over a change that waits (#116)": {
     setup: { tabs: "two", throttleMs: 50 },
     actions: [
       { do: "flush" },
@@ -634,12 +626,7 @@ const KNOWN: Record<string, Known> = {
       { do: "wait", ms: 50 },
       { do: "set", tab: 1, field: "a", to: 2 },
     ],
-    mayBe: ({ hasMetStart }) => !!hasMetStart,
   },
-};
-
-/** Once broken, and too rare to come up in the 5000. */
-const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
   "a change back to its own last save, over a newer one of another tab": {
     setup: { tabs: "two", throttleMs: 50 },
     actions: [
