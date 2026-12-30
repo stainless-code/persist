@@ -11,7 +11,7 @@
 
 Pinia tells later as well, and can't be asked, so the first three are still so there: call `await saved.flush()` before.
 
-**With `throttleMs`, an error in your `skipPersist` or `partialize` goes to `onError`,** with every store. Before, it was thrown at the line that changed the store, and nobody else heard of it. `clearStorage()` and `destroy()` always finish, whatever your code throws.
+**With `throttleMs`, an error in your `skipPersist` or `partialize` goes to `onError`,** with every store. Before, it was thrown at the line that changed the store, and nobody else heard of it. In production, an app without `onError` hears nothing of it now, so pass one. `clearStorage()` and `destroy()` always finish, whatever your code throws.
 
 **After `destroy()`, a tab no longer hears that a newer version has saved.** That could happen when a store was let go of right after it had loaded from an empty storage that answers later.
 
