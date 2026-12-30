@@ -24,7 +24,7 @@ export interface Row {
 type Bag = Record<string, unknown>;
 
 /** A plain object or a list: something with values of its own to show. */
-const isBag = (value: unknown): value is Bag => {
+export const isBag = (value: unknown): value is Bag => {
   if (typeof value !== "object" || value === null) return false;
   if (Array.isArray(value)) return true;
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -32,7 +32,7 @@ const isBag = (value: unknown): value is Bag => {
 };
 
 /** A function in a store is an action. No storage keeps it, and nobody expects it to. */
-const isAction = (value: unknown): boolean =>
+export const isAction = (value: unknown): boolean =>
   typeof value === "function" || typeof value === "symbol";
 
 const isBlob = (value: unknown): value is Blob =>
