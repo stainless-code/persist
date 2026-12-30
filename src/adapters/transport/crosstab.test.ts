@@ -459,6 +459,50 @@ describe("a removal, for the other tabs", () => {
     close();
   });
 
+  it("isn’t sent when there was only a save that failed", async () => {
+    const full = () => {
+      throw new Error("full");
+    };
+    for (const setItem of [full, async () => full()]) {
+      const memory = new MemoryStorage();
+      const { close, sent, storage } = await open(async () => ({
+        getItem: (name) => memory.getItem(name),
+        setItem,
+        removeItem: (name) => memory.removeItem(name),
+      }));
+      const save = async () =>
+        storage.setItem("app", { state: { text: "x" }, version: 0 });
+      await expect(save()).rejects.toThrow("full");
+      await settle();
+      await storage.removeItem("app");
+      await settle();
+      expect(sent).toEqual([]);
+      close();
+    }
+  });
+
+  it("is sent when an older save fails while a newer one is on its way", async () => {
+    const ends: ((error?: Error) => void)[] = [];
+    const { close, sent, storage } = await open(async () => ({
+      getItem: () => null, // the newer one isn't there yet
+      setItem: () =>
+        new Promise<void>((resolve, reject) => {
+          ends.push((error) => (error ? reject(error) : resolve()));
+        }),
+      removeItem() {},
+    }));
+    const entry = { state: { text: "x" }, version: 0 };
+    const older = Promise.resolve(storage.setItem("app", entry));
+    void storage.setItem("app", entry);
+    ends[0]!(new Error("full"));
+    await expect(older).rejects.toThrow("full");
+    await settle();
+    await storage.removeItem("app");
+    expect(sent).toEqual(["app is removed"]);
+    ends[1]!();
+    close();
+  });
+
   it("is sent when nobody can read what is there", async () => {
     const { close, sent, storage } = await open(async () => ({
       getItem: () => {

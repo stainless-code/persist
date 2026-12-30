@@ -75,8 +75,8 @@ export function createBroadcastCrossTab<S>(
     },
   };
 
-  /** What this tab has saved, until a tab removes it. */
-  const saved = new Set<string>();
+  /** The latest save of this tab for each name, until it fails or a tab removes it. */
+  const saved = new Map<string, object>();
 
   function postMessage(message: CrossTabStorageEvent) {
     try {
@@ -110,8 +110,9 @@ export function createBroadcastCrossTab<S>(
         ...(storage.peek && { peek: (name) => storage.peek!(name) }),
         raw: storage.raw,
         setItem(name, value) {
-          saved.add(name);
           const result = storage.setItem(name, value);
+          const mine = {};
+          saved.set(name, mine);
           Promise.resolve(result)
             .then(() => {
               postMessage({
@@ -123,6 +124,7 @@ export function createBroadcastCrossTab<S>(
             .catch(() => {
               // write failed — persist-core handles the error via `result`;
               // don't broadcast a write that didn't land (and don't leak the rejection).
+              if (saved.get(name) === mine) saved.delete(name);
             });
           return result;
         },
