@@ -170,7 +170,7 @@ A test shows one case that somebody thought of. `src/core/laws.test.ts` states w
 - **What is broken and known** is in `KNOWN`, by issue, each with the laws that it breaks. A fix has to take its line out, or a test fails.
 - **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
 
-It leaves out what the docs leave open: two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
+It leaves out what the docs leave open: what follows a load that has failed, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
 
 ## Reference
 

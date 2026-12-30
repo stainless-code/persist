@@ -177,6 +177,7 @@ export function withStandardSchema<S>(
   const gate = (
     name: string,
     value: StorageValue<S> | null,
+    onBroken?: (error: unknown) => void,
   ): StorageValue<S> | null => {
     if (value === null) return null;
     try {
@@ -186,6 +187,7 @@ export function withStandardSchema<S>(
       // Wrong lane (async ~standard on sync wrap) is a programmer error — never
       // treat as corrupt / clearCorrupt (would delete valid keys).
       if (isAsyncValidateSyncLaneError(error)) throw error;
+      onBroken?.(error);
       if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
         // Best-effort cleanup; async removeItem must not leak unhandled rejection.
         try {
@@ -200,12 +202,12 @@ export function withStandardSchema<S>(
   };
 
   return passText(storage, {
-    getItem(name) {
-      const value = storage.getItem(name) ?? null;
+    getItem(name, onBroken) {
+      const value = storage.getItem(name, onBroken) ?? null;
       if (value instanceof Promise) {
-        return value.then((resolved) => gate(name, resolved ?? null));
+        return value.then((resolved) => gate(name, resolved ?? null, onBroken));
       }
-      return gate(name, value);
+      return gate(name, value, onBroken);
     },
     setItem(name, value) {
       const state = validateSync(schema, value.state);
@@ -242,13 +244,14 @@ export function withStandardSchemaAsync<S>(
   options?: StandardSchemaStorageOptions,
 ): PersistStorage<S> {
   return passText(storage, {
-    async getItem(name) {
-      const value = (await storage.getItem(name)) ?? null;
+    async getItem(name, onBroken) {
+      const value = (await storage.getItem(name, onBroken)) ?? null;
       if (value === null) return null;
       try {
         const state = await validateAsync(schema, value.state);
         return passText(value, { ...value, state });
-      } catch {
+      } catch (error) {
+        onBroken?.(error);
         if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
           try {
             await storage.removeItem(name);
