@@ -38,6 +38,57 @@ const oldKeyOf = (name: string): string | undefined => {
 const findsOld = (name: string): boolean => /^[\w.:-]+$/.test(name);
 
 /**
+ * Names that have nothing under their old key any more. A name that has its new key is one
+ * of them, as `move` empties the old one first. From then on, the old key belongs to the
+ * name that looks like it: `auth_token` for `auth:token`.
+ */
+const moved = new Set<string>();
+
+/** The latest call of each name that has an old key. The next one waits for it. */
+const lines = new Map<string, Promise<unknown>>();
+
+/** Moving takes several steps, and no other call for this name may come between them. */
+const inLine = <T>(name: string, run: () => Promise<T>): Promise<T> => {
+  const call = (lines.get(name) ?? Promise.resolve()).then(run);
+  const mine = call
+    .catch(() => {})
+    .then(() => {
+      if (lines.get(name) === mine) lines.delete(name);
+    });
+  lines.set(name, mine);
+  return call;
+};
+
+/**
+ * Saves, and with the first save the entry leaves its old key. That key is emptied before
+ * the new one is written. The other way round, an app that is closed in between would have
+ * both, and the old entry would be back after a logout.
+ */
+const move = async (name: string, old: string, value: string) => {
+  const key = keyOf(name);
+  const unreadable = () => undefined;
+  if (!moved.has(name)) {
+    const current = await SecureStore.getItemAsync(key).catch(unreadable);
+    if (typeof current === "string") moved.add(name);
+  }
+  if (moved.has(name)) return SecureStore.setItemAsync(key, value);
+
+  const text = await SecureStore.getItemAsync(old).catch(unreadable);
+  try {
+    if (text !== null) await SecureStore.deleteItemAsync(old);
+    await SecureStore.setItemAsync(key, value);
+  } catch (error) {
+    // The last good entry goes back to where it was.
+    if (typeof text === "string") {
+      await SecureStore.deleteItemAsync(key).catch(() => {});
+      await SecureStore.setItemAsync(old, text).catch(() => {});
+    }
+    throw error;
+  }
+  moved.add(name);
+};
+
+/**
  * `StateStorage` over `expo-secure-store` — fully async, string-wire, backed
  * by the platform keychain/keystore. Values are encrypted at rest by the OS.
  *
@@ -45,10 +96,11 @@ const findsOld = (name: string): boolean => /^[\w.:-]+$/.test(name);
  * (auth tokens, short prefs), not large state. Oversized writes reject; pair
  * `partialize` to persist only a small slice.
  *
- * SecureStore keys must match `/^[\w.-]+$/`. A Persist name that does is its own key. In
- * any other one, each character that isn't allowed becomes its code (`auth:token` is saved
- * under `auth_.3a_token`), so names that differ never have the same key. What 0.8.0 and
- * older saved is still found for names with no other such character than `:`.
+ * SecureStore keys must match `/^[\w.-]+$/`. A Persist name that does is its own key,
+ * unless it looks like one of the keys that Persist makes. In any other one, each character
+ * that isn't allowed becomes its code (`auth:token` is saved under `auth_.3a_token`), so
+ * names that differ never have the same key. What 0.8.0 and older saved is still found for
+ * names with no other such character than `:`.
  *
  * @example
  * ```ts
@@ -58,37 +110,31 @@ const findsOld = (name: string): boolean => /^[\w.:-]+$/.test(name);
  * ```
  */
 export function secureStoreStateStorage(): StateStorage {
-  // Names that have nothing under their old key any more. From then on, that key belongs to
-  // the name that looks like it: `auth_token` for `auth:token`.
-  const moved = new Set<string>();
-
   return {
-    getItem: async (name) => {
-      const value = await SecureStore.getItemAsync(keyOf(name));
-      const old = oldKeyOf(name);
-      if (!old || !findsOld(name) || moved.has(name)) return value;
-      if (value === null) return SecureStore.getItemAsync(old);
-      moved.add(name);
-      return value;
+    getItem: (name) => {
+      const old = findsOld(name) && oldKeyOf(name);
+      if (!old) return SecureStore.getItemAsync(keyOf(name));
+      return inLine(name, async () => {
+        const value = await SecureStore.getItemAsync(keyOf(name));
+        if (value !== null) moved.add(name);
+        return moved.has(name) ? value : SecureStore.getItemAsync(old);
+      });
     },
-    setItem: async (name, value) => {
-      await SecureStore.setItemAsync(keyOf(name), value);
-      const old = oldKeyOf(name);
-      if (!old || !findsOld(name) || moved.has(name)) return;
-      // The state is saved, whatever happens to the old one. The next write tries again.
-      await SecureStore.deleteItemAsync(old).then(
-        () => moved.add(name),
-        () => {},
-      );
+    setItem: (name, value) => {
+      const old = findsOld(name) && oldKeyOf(name);
+      if (!old) return SecureStore.setItemAsync(keyOf(name), value);
+      return inLine(name, () => move(name, old, value));
     },
-    removeItem: async (name) => {
-      const old = moved.has(name) ? undefined : oldKeyOf(name);
-      // At once, as the app may be closed right after it.
-      await Promise.all([
-        old && SecureStore.deleteItemAsync(old),
-        SecureStore.deleteItemAsync(keyOf(name)),
-      ]);
-      moved.add(name);
+    removeItem: (name) => {
+      const old = oldKeyOf(name);
+      if (!old) return SecureStore.deleteItemAsync(keyOf(name));
+      return inLine(name, async () => {
+        await Promise.all([
+          !moved.has(name) && SecureStore.deleteItemAsync(old),
+          SecureStore.deleteItemAsync(keyOf(name)),
+        ]);
+        moved.add(name);
+      });
     },
   };
 }

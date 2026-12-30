@@ -15,7 +15,7 @@ sources:
 
 # SecureStore backend
 
-For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. A name with only letters, digits, `.`, `-` and `_` is its own key. In any other one, each character that isn't allowed becomes its code (`auth:token` → `auth_.3a_token`), so names never have the same key.
+For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. A name with only letters, digits, `.`, `-` and `_` is its own key, unless it looks like a key that Persist makes. In any other one, each character that isn't allowed becomes its code (`auth:token` → `auth_.3a_token`), so names never have the same key.
 
 ## Install
 
