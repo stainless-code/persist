@@ -187,47 +187,97 @@ describe("first use with two tabs", () => {
     expect(reloaded.read().id).toBe(firstId);
   });
 
-  it("keeps a waiting change made right after the start", async () => {
+  /** Two tabs with one part, and a change waits until `flush()`. */
+  const openTwo = async () => {
     const place = createPlace();
-    const open = () => {
+    const open = async () => {
       const { storage, target } = place.openTab();
       const tab = createTabState();
-      const shared = {
+      const api = persistSource(tab.source, {
+        name: "app:settings",
+        partialize: ({ theme, draft }) => ({ theme, draft }),
+        storage: storage<{ theme: string; draft: string }>(),
         crossTab: true,
         crossTabEventTarget: target,
         throttleMs: 60_000,
         onError() {},
-      };
-      const draft = persistSource(tab.source, {
-        ...shared,
-        name: "app:draft",
-        partialize: ({ draft }) => ({ draft }),
-        storage: storage<{ draft: string }>(),
       });
-      const messages = persistSource(tab.source, {
-        ...shared,
-        name: "app:messages",
-        partialize: ({ messages }) => ({ messages }),
-        storage: storage<{ messages: string[] }>(),
-      });
-      return { ...tab, draft, messages };
+      await api.flush();
+      await settle(5);
+      return { ...tab, api };
     };
+    return { a: await open(), b: await open(), place };
+  };
 
-    const a = open();
-    const b = open();
-    // Both tabs change right after the start, before any load has settled.
-    a.set({ draft: "hello" });
-    b.set({ messages: ["hi"] });
-    await b.messages.flush();
-    await b.draft.flush();
+  it("follows another tab that goes back to the start value", async () => {
+    const { a, b } = await openTwo();
+    a.set({ theme: "dark" });
+    await a.api.flush();
     await settle(10);
+    expect(b.read().theme).toBe("dark");
+    a.set({ theme: "light" });
+    await a.api.flush();
+    await settle(10);
+    expect(b.read().theme).toBe("light");
+    // Also when a change waits there: "light" is news for it, and wins as before.
+    a.set({ theme: "dark" });
+    await a.api.flush();
+    await settle(10);
+    b.set({ draft: "waits" });
+    a.set({ theme: "light" });
+    await a.api.flush();
+    await settle(10);
+    expect(b.read()).toMatchObject({ theme: "light", draft: "" });
+  });
 
-    expect(a.read().draft).toBe("hello");
-    expect(await a.draft.flush()).toBe(true);
-    const saved = JSON.parse(place.read("app:draft")!) as {
-      state: { draft: string };
-    };
-    expect(saved.state.draft).toBe("hello");
+  it("still lets the app drop a waiting change with `rehydrate()`", async () => {
+    const { a, b } = await openTwo();
+    a.set({ theme: "dark" });
+    await a.api.flush();
+    await settle(10);
+    b.set({ draft: "not that" });
+    await b.api.rehydrate();
+    expect(b.read()).toMatchObject({ theme: "dark", draft: "" });
+  });
+
+  it("keeps a waiting change when another tab saves the same once more", async () => {
+    const { a, b, place } = await openTwo();
+    a.set({ theme: "dark" });
+    await a.api.flush();
+    await settle(10);
+    b.set({ draft: "waits" });
+    // As with `maxAge`, which starts the time again.
+    const again = JSON.parse(place.read("app:settings")!);
+    a.api.getOptions().storage!.setItem("app:settings", {
+      ...again,
+      timestamp: again.timestamp + 1000,
+    });
+    await settle(10);
+    expect(b.read()).toMatchObject({ theme: "dark", draft: "waits" });
+    expect(await b.api.flush()).toBe(true);
+    await settle(10);
+    expect(a.read()).toMatchObject({ theme: "dark", draft: "waits" });
+  });
+
+  it("knows the new time of an entry that has nothing new in it", async () => {
+    const { a, b, place } = await openTwo();
+    a.set({ theme: "dark" });
+    await a.api.flush();
+    await settle(10);
+    const again = JSON.parse(place.read("app:settings")!);
+    a.api.getOptions().storage!.setItem("app:settings", {
+      ...again,
+      timestamp: again.timestamp - 60_000,
+    });
+    await settle(10);
+    // A change of something else starts the time of `maxAge` again.
+    b.api.setOptions({ maxAge: 100_000 });
+    b.set({ ui: 1 });
+    await b.api.flush();
+    await settle(10);
+    expect(JSON.parse(place.read("app:settings")!).timestamp).toBeGreaterThan(
+      again.timestamp - 1,
+    );
   });
 
   it("treats an expired entry of the start values as no news", async () => {

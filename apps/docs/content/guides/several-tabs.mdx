@@ -79,9 +79,9 @@ persistStore(store, {
 });
 ```
 
-If both tabs change the same part, one of them still loses. For a list, such as drafts, [there is a way](#a-list-that-both-tabs-change). The first save of a part can do that once, too, if the app is open in two tabs for the first time.
+If both tabs change the same part, one of them still loses. For a list, such as drafts, [there is a way](#a-list-that-both-tabs-change).
 
-What another tab saved is no news when it is exactly the state this tab started with. Loading it leaves the store as it is, so the defaults do not replace a change that waits there: the change stays and is saved when its time comes. Saving is otherwise the same: a change of anything can still save the values that a tab started with.
+What another tab saves is no news when this tab knows it already, such as the defaults that both have started with. Then a change that waits here stays.
 
 **Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something at almost the same moment. With a slow storage, that moment is longer.
 

@@ -10,6 +10,13 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.9.1": {
+    headline: "What you just typed stays when another tab saves nothing new",
+    points: [
+      "With `crossTab` and `throttleMs`, a change that still waits is no longer replaced when another tab only saves what this one knows already, such as the defaults on first use.",
+      "Thanks to mbogdanov, who built the first version of this fix and its tests.",
+    ],
+  },
   "0.9.0": {
     headline: "Good data stays when the storage fails once",
     points: [

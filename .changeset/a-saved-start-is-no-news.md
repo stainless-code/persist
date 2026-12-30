@@ -2,4 +2,8 @@
 "@stainless-code/persist": patch
 ---
 
-fix: with `crossTab`, a saved state equal to what this tab started with is no news on load, so a change that waits stays
+pr: #148
+author: @mbogdanov
+author: @SutuSebastian
+
+With `crossTab`, a change that waits for `throttleMs` stays when another tab only saves what this one knows already, such as the defaults of a part that nobody has changed. Until now, it was replaced by that.
