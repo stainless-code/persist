@@ -80,6 +80,10 @@ interface Instance {
   isLoading: boolean;
   /** This load has begun before a clear. */
   isStale: boolean;
+  /** What it has changed while it loads. It counts if the load finds nothing. */
+  meanwhile?: Slice;
+  /** Its latest change, while that waits for `throttleMs`. */
+  waiting?: Slice;
   isOver: boolean;
   isOutdated: boolean;
   /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
@@ -93,12 +97,7 @@ interface Instance {
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
-const QUIET = {
-  wish: undefined,
-  wasReset: false,
-  isNews: false,
-  isWritten: false,
-};
+const QUIET = { wish: undefined, isNews: false, isWritten: false };
 
 /** The first law that a history breaks. It knows the facts, and nothing of Persist. */
 function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
@@ -119,6 +118,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   const has = (entry: Entry, slice: Slice) =>
     isSame(entry, owed(slice)) ||
     (isDefault(slice) && (entry === null || isOther(entry)));
+  const othersMigrate = (me: Instance) =>
+    mayMigrate && othersOf(me).some(({ isLoading }) => isLoading);
   const othersOf = (me: Instance) =>
     [...instances.values()].filter(
       (it) => it !== me && it.name === me.name && !it.isOver,
@@ -133,12 +134,18 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
 
     if (fact.is === "broken") must(fact.law, false, fact.why);
     if (fact.is === "changed") change(fact);
+    // The guide "Several tabs" says that a change which waits may lose against a load.
+    if (fact.is === "heard")
+      for (const { tab, name, waiting } of instances.values())
+        if (waiting && tab === fact.tab && name === names.get(fact.name))
+          name.wish = undefined;
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
       const name = names.get(fact.name) ?? {
         ...QUIET,
         before: entry,
         changedBy: new Set(),
+        wasReset: false,
         isWishNews: false,
         isCleared: false,
         isOff: false,
@@ -169,12 +176,15 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "loading": {
         me.isLoading = true;
         me.isStale = false;
-        // The guide "Several tabs" says that a change which waits may lose.
-        if (setup.throttleMs !== undefined) name.wish = undefined;
         break;
       }
       case "loaded": {
         me.isLoading = false;
+        if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
+          name.wish = me.meanwhile;
+          name.isWishNews = me.hasNews;
+        }
+        me.meanwhile = undefined;
         break;
       }
       case "merged": {
@@ -188,7 +198,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !me.isOver,
           "a load has changed the store after destroy()",
         );
-        Object.assign(me, NO_NEWS);
+        Object.assign(me, NO_NEWS, { meanwhile: undefined });
         break;
       }
       case "write": {
@@ -204,12 +214,23 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
+        if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
+        const { before } = name;
+        // `migrate` changes nothing here, so what it brings is what was there.
+        if (isMigration && !isMixed && before && "other" in before)
+          must(
+            "agree",
+            before.other === "broken" || isSame(slice, before.other),
+            `a migration has made ${text(slice)} of ${text(before.other)}`,
+          );
         const isHeard = others.every((it) => !it.isLoading && !it.isBlind);
         if (me.tab === 1 && slice && isHeard) name.newer = fact.at;
         // What a store still had on its way comes after the next one has begun.
         const isLate =
           me.isOver &&
-          [...instances].some(([at, it]) => it.name === name && at > fact.at);
+          [...instances].some(
+            ([at, it]) => it.name === name && it.tab === me.tab && at > fact.at,
+          );
         if (isLate) Object.assign(name, { isOff: true, isCleared: false });
         // Another version brings the entry along, and a save that has failed is made up for,
         // also over a change of the other tab.
@@ -240,6 +261,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         Object.assign(name, QUIET, { before: null });
         for (const it of [me, ...others]) Object.assign(it, NO_NEWS);
         me.isStale = me.isLoading;
+        Object.assign(me, { meanwhile: undefined, waiting: undefined });
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -288,6 +310,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // No change of the app. One that waits for `throttleMs` may lose, as against a load.
         if (setup.throttleMs !== undefined && name.changedBy.has(tab))
           name.wish = undefined;
+        Object.assign(it, NO_NEWS, { meanwhile: undefined });
         name.wasReset = true;
         continue;
       }
@@ -299,13 +322,26 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       name.isNews ||= !isSame(was, slice);
       name.isCleared = false;
       name.changedBy.add(tab);
-      // What is saved wins over a change while it loads. Of two tabs, either may win.
+      if (setup.throttleMs !== undefined) it.waiting = slice;
+      if (it.isLoading) it.meanwhile = slice;
+      // It saves its own state if it finds nothing, and else the change of the other tab stays.
+      const isNoNews = isSame(was, slice) || !it.hasNews;
+      if (name.changedBy.size > 1 && isNoNews) {
+        name.wish = undefined;
+        continue;
+      }
+      // Two tabs at once: a storage that answers at once has them in order, unless one waits.
+      const isInOrder =
+        setup.storage === "text" &&
+        othersOf(it).every(
+          (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
+        );
       const mayLose =
         it.isLoading ||
-        name.changedBy.size > 1 ||
+        (name.changedBy.size > 1 && !isInOrder) ||
+        othersMigrate(it) ||
         // What was on its way before the reset is loaded again.
-        (name.wasReset && !it.hasNews) ||
-        (mayMigrate && othersOf(it).some(({ isLoading }) => isLoading));
+        (name.wasReset && !it.hasNews);
       name.isWishNews = it.hasNews;
       name.wish = mayLose ? undefined : slice;
     }
@@ -320,12 +356,15 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     slice: Slice;
     entry: Entry;
   }) {
-    const { name, hasNews, tab } = instances.get(at)!;
-    // The guide allows that an old version wins in the very moment of a change.
+    const me = instances.get(at)!;
+    const { name, hasNews, tab } = me;
+    // The guide allows that an old version wins in the very moment of a change. And what
+    // another tab has waiting is written over this one.
     const isSure =
       hasNews &&
       isSame(name.wish, slice) &&
       name.changedBy.has(tab) &&
+      othersOf(me).every(({ waiting }) => !waiting) &&
       !(isMixed && isOther(entry));
     must(
       "saved",
@@ -391,7 +430,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
               `a tab has ${text(slice)}, and the entry is ${text(entry)}`,
             );
       }
-      Object.assign(name, QUIET, { before: entry });
+      Object.assign(name, QUIET, { before: entry, wasReset: false });
       changedBy.clear();
       if (
         mine.every(
@@ -409,36 +448,97 @@ interface History {
   actions: Action[];
 }
 interface Known {
-  law: Law;
+  /** The laws that it breaks. The first one is broken by the history below. */
+  laws: Law[];
   /** The shortest history that shows it. */
   setup: Partial<Setup>;
   actions: object[];
-  /** Whether it may be what breaks a law in another history, too. */
-  mayBreak: (law: Law, history: History & { facts: Fact[] }) => boolean;
+  /** Whether it can be the reason in another history, too. */
+  mayBe: (history: History & { facts: Fact[] }) => boolean;
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
 const KNOWN: Record<string, Known> = {
   "#130": {
-    law: "kept",
+    laws: ["kept", "cleared", "saved", "idle"],
     setup: { store: "Valtio" },
     actions: [
       { do: "rest" },
       { do: "set", field: "a", to: 1, passes: "nothing" },
       { do: "destroy" },
     ],
-    mayBreak: (_, { setup, actions }) =>
+    mayBe: ({ setup, actions }) =>
       setup.store === "Valtio" &&
       actions.some(({ passes }) => passes !== "all"),
   },
   "#131": {
-    law: "idle",
+    laws: ["idle"],
     setup: { entry: "other version" },
     actions: [{ do: "set", field: "menu", to: 1 }],
-    mayBreak: (law, { setup }) =>
-      law === "idle" && setup.entry === "other version",
+    mayBe: ({ setup }) => setup.entry === "other version",
   },
 };
+
+/** Once broken, and too rare to come up in the 5000. */
+const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a change right after a reset, over an entry of its own": {
+    setup: {
+      tabs: "two",
+      entry: "saved",
+      throttleMs: 50,
+      skipsDefaults: true,
+    },
+    actions: [
+      { do: "rest" },
+      { do: "clear", tab: 1, passes: "nothing" },
+      { do: "set", field: "a", to: 3, passes: "nothing" },
+      { do: "wait", ms: 50 },
+      { do: "arrive", which: 0, passes: "nothing" },
+      { do: "set", field: "b", to: 1 },
+    ],
+  },
+  "a change right after a reset that is taken back": {
+    setup: {
+      storage: "objects",
+      tabs: "two",
+      entry: "saved",
+      throttleMs: 50,
+      skipsDefaults: true,
+    },
+    actions: [
+      { do: "rest" },
+      { do: "clear", tab: 1, passes: "nothing" },
+      { do: "set", field: "a", to: 3, passes: "nothing" },
+      { do: "arrive", which: 0 },
+      { do: "flush" },
+      { do: "arrive", which: 0 },
+      { do: "arrive", which: 1 },
+      { do: "set", field: "a", to: 3 },
+      { do: "set", field: "a", to: 0 },
+    ],
+  },
+};
+
+const complete = ({
+  setup,
+  actions,
+}: Pick<Known, "setup" | "actions">): History => ({
+  setup: {
+    store: "at once",
+    storage: "text",
+    tabs: "one",
+    parts: 1,
+    entry: "none",
+    migrate: "no",
+    skipsDefaults: false,
+    ...setup,
+  },
+  actions: actions.map((action) => ({
+    tab: 0,
+    passes: "all",
+    ...action,
+  })) as Action[],
+});
 
 const one = fc.constantFrom;
 const act = (weight: number, shape: object) => ({
@@ -497,8 +597,8 @@ async function check({ setup, actions }: History) {
   const broken = judge(setup, facts);
   if (!broken) return;
   const { law, why } = broken;
-  const isKnown = Object.values(KNOWN).some((it) =>
-    it.mayBreak(law, { setup, actions, facts }),
+  const isKnown = Object.values(KNOWN).some(
+    ({ laws, mayBe }) => laws.includes(law) && mayBe({ setup, actions, facts }),
   );
   if (isKnown && !LAWS_HISTORY) return;
   const [words, place] = LAWS[law];
@@ -522,9 +622,11 @@ describe("the laws", () => {
 
   it("hold for generated histories", async () => {
     // The same ones each time, so that no pull request fails by chance.
-    const options = LAWS_RUNS
-      ? { numRuns: Number(LAWS_RUNS) }
-      : { numRuns: 5000, seed: 1 };
+    const numRuns = Number(LAWS_RUNS ?? 5000);
+    if (!(Number.isInteger(numRuns) && numRuns > 0))
+      throw new Error(`LAWS_RUNS has to be a number above 0, not ${LAWS_RUNS}`);
+    const options =
+      LAWS_RUNS === undefined ? { numRuns, seed: 1 } : { numRuns };
     const { errorInstance } = await fc.check(
       fc.asyncProperty(HISTORIES, check),
       options,
@@ -532,24 +634,14 @@ describe("the laws", () => {
     if (errorInstance) throw errorInstance;
   }, 600_000);
 
-  for (const [issue, { law, ...known }] of Object.entries(KNOWN))
-    it(`${issue} still breaks "${law}". If not, take it out of KNOWN`, async () => {
-      const setup: Setup = {
-        store: "at once",
-        storage: "text",
-        tabs: "one",
-        parts: 1,
-        entry: "none",
-        migrate: "no",
-        skipsDefaults: false,
-        ...known.setup,
-      };
-      const actions = known.actions.map((action) => ({
-        tab: 0,
-        passes: "all",
-        ...action,
-      })) as Action[];
-      expect(judge(setup, await play(setup, actions))?.law).toBe(law);
+  for (const [what, history] of Object.entries(FOUND))
+    it(`hold for ${what}`, () => check(complete(history)));
+
+  for (const [issue, known] of Object.entries(KNOWN))
+    it(`${issue} still breaks "${known.laws[0]}". If not, take it out of KNOWN`, async () => {
+      const { setup, actions } = complete(known);
+      const broken = judge(setup, await play(setup, actions));
+      expect(broken?.law).toBe(known.laws[0]);
     });
 
   it("are promised in the words that they quote", () => {

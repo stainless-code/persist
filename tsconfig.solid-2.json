@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": { "solid-js": ["./node_modules/solid-js-2"] }
+  },
+  "include": ["src/adapters/frameworks/solid.ts"]
+}

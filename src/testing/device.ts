@@ -88,6 +88,8 @@ export type Fact =
       at: number;
     }
   | { is: "merged" | "loaded"; at: number }
+  /** A tab loads again, because the app or the news of another tab wants it. */
+  | { is: "heard"; tab: number; name: string }
   | { is: "write"; at: number; slice: Entry; isMigration: boolean }
   | { is: "destroyed"; at: number }
   /** What `flush()` says, unless something has changed since it was called. */
@@ -226,10 +228,20 @@ export async function play(
     name?: string;
     hear: (event: any) => void;
   }>();
-  const toOthers = (tab: number, event: object, name?: string) => {
+  const toOthers = (
+    tab: number,
+    event: { key: string; newValue: string | null },
+    channel?: string,
+  ) => {
     for (const other of hearers)
-      if (other.tab !== tab && other.name === name)
-        news.push(() => hearers.has(other) && other.hear(event));
+      if (other.tab !== tab && other.name === channel)
+        news.push(() => {
+          if (!hearers.has(other)) return;
+          // A removal is the reset of the app then, and no load.
+          if (event.newValue !== null || !setup.skipsDefaults)
+            tell({ is: "heard", tab: other.tab, name: event.key });
+          other.hear(channel === undefined ? event : { data: event });
+        });
   };
   /** What a tab hears: storage events, or the messages of the channel called `name`. */
   const makeTarget = (tab: number, name?: string) => {
@@ -242,7 +254,7 @@ export async function play(
       },
       removeEventListener: (_: string, hear: unknown) =>
         void hearers.delete(mine.get(hear)!),
-      postMessage: (data: object) => toOthers(tab, { data }, name),
+      postMessage: (event: any) => toOthers(tab, event, name),
       close() {},
     };
   };
@@ -492,7 +504,10 @@ export async function play(
         return;
       }
       case "rehydrate": {
-        for (const { api } of tab.live) void api.rehydrate();
+        for (const { api, name } of tab.live) {
+          tell({ is: "heard", tab: tab.id, name });
+          void api.rehydrate();
+        }
         return;
       }
       case "destroy": {

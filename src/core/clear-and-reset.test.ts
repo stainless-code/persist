@@ -166,6 +166,58 @@ describe("a clear while the store loads", () => {
     }
   });
 
+  it("says nothing about a newer version that it has read before the clear", async () => {
+    let times = 0;
+    const { disk, store, api } = open(
+      { state: theirs },
+      { onOutdated: () => times++ },
+    );
+    await api.flush();
+    await disk.slow.setItem(
+      "app",
+      JSON.stringify({ state: theirs, version: 2, timestamp: Date.now() }),
+    );
+    const loaded = api.rehydrate();
+    await api.clearStorage();
+    await loaded;
+    expect(times).toBe(0);
+    store.setState({ theme: "red" });
+    expect(await api.flush()).toBe(true);
+    expect(disk.saved()?.theme).toBe("red");
+  });
+
+  it("removes nothing that was saved after the clear", async () => {
+    const { disk, api } = open(
+      { state: theirs, timestamp: 1 },
+      { maxAge: 60_000 },
+    );
+    void api.clearStorage();
+    // Another tab.
+    void disk.slow.setItem("app", JSON.stringify({ state: theirs }));
+    await disk.idle();
+    await disk.idle();
+    expect(disk.saved()).toEqual(theirs);
+  });
+
+  it("migrates nothing, and reports nothing", async () => {
+    const calls: string[] = [];
+    const { disk, api } = open(
+      { state: theirs },
+      {
+        version: 1,
+        migrate() {
+          calls.push("migrate");
+          throw new Error("no");
+        },
+        onError: (_, { phase }) => void calls.push(phase),
+      },
+    );
+    await api.clearStorage();
+    await disk.idle();
+    expect(calls).toEqual([]);
+    expect(api.hasHydrated()).toBe(true);
+  });
+
   it("tells those who wait for the load, once", async () => {
     const { disk, registry, api } = open({ state: theirs });
     let times = 0;
@@ -330,6 +382,134 @@ describe("the guide’s reset when another tab clears", () => {
       expect(disk.saved()?.theme).toBe("red");
     });
   }
+
+  /** A tab that has saved `hats`, and hears only now that another one has cleared before. */
+  const openLate = async (
+    storage: (items: Map<string, string>) => StateStorage,
+    options: Partial<Options> = {},
+  ) => {
+    const items = new Map([
+      ["app", JSON.stringify({ state: { ...initial, filters: ["hats"] } })],
+    ]);
+    let hear: ((event: CrossTabStorageEvent) => void) | undefined;
+    const store = createStore(() => initial);
+    const api = persistStore(store, {
+      ...optionsFor(store),
+      ...options,
+      name: "app",
+      storage: createStorage(() => storage(items), jsonCodec())!,
+      crossTabEventTarget: {
+        addEventListener: (_, listener) => void (hear = listener),
+        removeEventListener() {},
+      },
+    });
+    ends.push(api.destroy);
+    await api.flush();
+    expect(store.getState().filters).toEqual(["hats"]);
+    const hearOfClear = () => {
+      hear!({ key: "app", newValue: null, storageArea: null });
+      expect(store.getState().filters).toEqual([]);
+    };
+    const saved = () =>
+      items.has("app") ? JSON.parse(items.get("app")!).state.filters : [];
+    return { store, api, saved, hearOfClear };
+  };
+  const atOnce = (items: Map<string, string>): StateStorage => ({
+    getItem: (name) => items.get(name) ?? null,
+    setItem: (name, text) => void items.set(name, text),
+    removeItem: (name) => void items.delete(name),
+  });
+  /** Reads at once, tells it later, and takes longer to save. */
+  const later = (items: Map<string, string>): StateStorage => ({
+    async getItem(name) {
+      const text = items.get(name) ?? null;
+      await wait(3);
+      return text;
+    },
+    setItem: async (name, text) => (await wait(10), void items.set(name, text)),
+    removeItem: async (name) => (await wait(10), void items.delete(name)),
+  });
+
+  for (const [where, storage] of Object.entries({ atOnce, later }))
+    for (const throttleMs of [undefined, 30]) {
+      const how = `with a storage that answers ${where === "later" ? "later" : "at once"}${throttleMs ? " and `throttleMs`" : ""}`;
+
+      it(`keeps a change right after it, ${how}`, async () => {
+        const { store, api, saved, hearOfClear } = await openLate(storage, {
+          throttleMs,
+        });
+        hearOfClear();
+        store.setState({ filters: ["shoes"] });
+        await wait(60);
+        expect(await api.flush()).toBe(true);
+        expect(store.getState().filters).toEqual(["shoes"]);
+        expect(saved()).toEqual(["shoes"]);
+      });
+
+      it(`comes to the same when that is taken back, ${how}`, async () => {
+        const { store, api, saved, hearOfClear } = await openLate(storage, {
+          throttleMs,
+        });
+        hearOfClear();
+        store.setState({ filters: ["shoes"] });
+        await wait(5);
+        store.setState({ filters: [] });
+        await wait(60);
+        expect(await api.flush()).toBe(true);
+        expect(store.getState().filters).toEqual([]);
+        expect(saved()).toEqual([]);
+      });
+
+      it(`loads the entry though something else changes, ${how}`, async () => {
+        const { store, api, saved, hearOfClear } = await openLate(storage, {
+          throttleMs,
+        });
+        hearOfClear();
+        await wait(1);
+        store.setState({ menu: true });
+        await wait(60);
+        expect(await api.flush()).toBe(true);
+        expect(store.getState().filters).toEqual(["hats"]);
+        expect(saved()).toEqual(["hats"]);
+      });
+    }
+
+  it("leaves the entry of another part alone when it puts back its own fields", async () => {
+    const items = new Map(
+      Object.entries({ theme: "dark", filters: ["hats"] }).map(
+        ([name, value]) => [
+          name,
+          JSON.stringify({ state: { [name]: value }, version: 0 }),
+        ],
+      ),
+    );
+    let hear: ((event: CrossTabStorageEvent) => void) | undefined;
+    const store = createStore(() => initial);
+    for (const name of ["theme", "filters"] as const) {
+      const api = persistStore(store, {
+        name,
+        storage: createStorage<Partial<State>>(
+          () => atOnce(items),
+          jsonCodec(),
+        )!,
+        partialize: (state) => ({ [name]: state[name] }),
+        skipPersist: (state) => state[name] === initial[name],
+        crossTab: name === "theme",
+        onCrossTabRemove: () => store.setState({ theme: initial.theme }),
+        crossTabEventTarget: {
+          addEventListener: (_, listener) => void (hear = listener),
+          removeEventListener() {},
+        },
+      });
+      ends.push(api.destroy);
+      await api.flush();
+    }
+    items.delete("theme");
+    hear!({ key: "theme", newValue: null, storageArea: null });
+    await wait(5);
+    expect(store.getState()).toEqual({ ...initial, filters: ["hats"] });
+    expect([...items.keys()]).toEqual(["filters"]);
+  });
 
   it("also counts for what a load has read before the removal", async () => {
     const items = new Map([

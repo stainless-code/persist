@@ -43,7 +43,10 @@ persistStore(usePrefs, {
 import { createIdbStorage } from "{{pkg}}/backends/idb";
 import { withStandardSchema } from "{{pkg}}/codecs/standard-schema";
 
-const storage = withStandardSchema(createIdbStorage<Prefs>()!, Prefs);
+const storage = withStandardSchema(
+  createIdbStorage<z.infer<typeof Prefs>>()!,
+  Prefs,
+);
 ```
 
 Use one of the two, not both, or everything is checked twice.

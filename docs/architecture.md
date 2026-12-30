@@ -77,7 +77,7 @@ A per-entry self-check test pins the invariant: every adapter's relative imports
 
 ## Hydration lifecycle
 
-`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes when what is saved has changed (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `from`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
+`persistSource` hydrates on create (skip with `skipHydration`; `rehydrate()` is awaitable), subscribe-writes when what is saved has changed (gated until hydrated; optional trailing `throttleMs`), and tears down via `destroy()`. `flush()` writes a waiting change now and waits for the storage; `getSaveStatus()` / `onSaveStatus` say whether the latest change is there. The core has no hook for the status: it is one line in each framework's external-store API. The hydration signal (`HydrationSignal` from `hydration`) is observed from outside the store — framework adapters mount it into their external-store mechanism (React / Preact `useSyncExternalStore`, Solid `createSignal` + `onCleanup`, Angular `signal` + `effect`, Vue `shallowRef` + `onScopeDispose`, Lit `ReactiveController`, Alpine reactive bag + `$hydrated`, Svelte runes / stores) without coupling to the store's read path. SSR policy: render `hydrated = true` on the server; `null` signal = no persistence = hydrated.
 
 ## What counts as a change
 
@@ -101,9 +101,9 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
 
-**Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. After it, the tab looks whether there is an entry again, and loads that one.
+**Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. That is so for the part whose entry is gone: for another part of the same store, one of its own fields that changes is a change. After it, the tab looks whether there is an entry again, and loads that one. If the slice isn't what the reset has made any more when the answer comes, somebody has changed it since. That is newer, so there is no load, and `known` becomes `undefined`, so that taking the change back is written too.
 
-**A clear ends what came before it.** A change that waits is forgotten, and a load that is on its way finds nothing: it ends as with an empty storage, so the store keeps what it has. If the load went on instead, it would bring the data of somebody who has logged out back into the store, and the next change of anything would save it.
+**A clear ends what came before it.** A change that waits is forgotten, and so is a load that is on its way: `clearStorage` takes its number (`hydrationVersion`), so it stops at the first line after the next answer. It says nothing about a newer version, and removes, migrates and reports nothing. Loading is over a moment later, and the store keeps what it has. If the load went on instead, it would bring the data of somebody who has logged out back into the store, and the next change of anything would save it.
 
 **The look** (`isMissing`) is for what no store tells:
 
@@ -167,7 +167,7 @@ The split is structural — `tests-dom/` is a top-level directory outside `bun t
 A test shows one case that somebody thought of. `src/core/laws.test.ts` states what Persist promises for every case, and checks it with 5000 histories of an app that changes, clears, loads, lets go and comes back, on slow and failing storages and in two tabs. `src/testing/device.ts` plays them: no answer, timer or message moves until the history says so.
 
 - **When it fails**, it names the law, the sentence in the docs that promises it, the shortest history, and a command that plays only this one and prints all that happens. Then either the code is wrong, or the law is: change the docs first in that case, since a test compares the words.
-- **What is broken and known** is in `KNOWN`, by issue. A fix has to take its line out, or a test fails.
+- **What is broken and known** is in `KNOWN`, by issue, each with the laws that it breaks. A fix has to take its line out, or a test fails.
 - **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
 
 It leaves out what the docs leave open: what follows a load that has failed, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
