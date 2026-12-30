@@ -24,6 +24,8 @@ persistStore(store, {
 });
 ```
 
+With [`throttleMs`](/guides/save-less-often), a change waits before it is saved. If the other tab saves in that moment, its state wins, and the waiting change is lost. So keep the time short when several tabs change the same store.
+
 ## IndexedDB
 
 The browser tells other tabs about localStorage, but not about IndexedDB. `createBroadcastCrossTab` does it instead:
