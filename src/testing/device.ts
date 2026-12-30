@@ -102,8 +102,11 @@ export type Fact =
   | { is: "loading" | "loaded"; at: number; isReady: boolean }
   | { is: "read"; at: number; isNewer: boolean }
   | { is: "merged"; at: number }
-  /** A tab loads again, because the app or the news of another tab wants it. */
-  | { is: "heard"; tab: number; name: string }
+  /**
+   * A tab loads again, because the app or the news of another tab wants it. `entry` is what
+   * that other tab has saved.
+   */
+  | { is: "heard"; tab: number; name: string; entry?: Entry }
   | { is: "write"; at: number; slice: Entry; isMigration: boolean }
   | { is: "destroyed"; at: number }
   /** What `flush()` says, unless something has changed since it was called. */
@@ -263,7 +266,12 @@ export async function play(
           if (!hearers.has(other)) return;
           // A removal is the reset of the app then, and no load.
           if (event.newValue !== null || !setup.skipsDefaults)
-            tell({ is: "heard", tab: other.tab, name: event.key });
+            tell({
+              is: "heard",
+              tab: other.tab,
+              name: event.key,
+              entry: read(disk.get(event.key), other.tab),
+            });
           other.hear(channel === undefined ? event : { data: event });
         });
   };

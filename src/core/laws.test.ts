@@ -107,6 +107,10 @@ interface Instance {
   /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
   hasNews: boolean;
   base?: Slice;
+  /** Its app has changed something that is saved here, or has cleared it, ever. */
+  hasChanged: boolean;
+  /** It told something in its first moment, so nobody knows what it has started with. */
+  isStartUnknown: boolean;
   /** As long as the status says so. */
   hasFailed: boolean;
   isUntold: boolean;
@@ -143,6 +147,11 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   };
 
   const isMixed = setup.tabs === "old and new";
+  /** What one tab saves is there before another one does anything. */
+  const isInstant = setup.storage === "text" && setup.store !== "Valtio";
+  /** Then a start value that nobody has changed is no news for a change that waits. */
+  const isJudgingStart =
+    isInstant && setup.throttleMs !== undefined && !setup.skipsDefaults;
   const mayMigrate = setup.entry === "other version" && setup.migrate !== "no";
   const text = (value: unknown) => JSON.stringify(value) ?? "nothing";
   const isOther = (entry: Entry) => entry !== null && "other" in entry;
@@ -175,9 +184,19 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         if (it.tab === fact.tab && it.name === names.get(fact.name)) it.asked++;
     // The guide "Several tabs" says that a change which waits may lose against a load.
     if (fact.is === "heard")
-      for (const { tab, name, waiting } of instances.values())
-        if (waiting && tab === fact.tab && name === names.get(fact.name))
-          name.wish = undefined;
+      for (const it of instances.values()) {
+        const { tab, name, waiting } = it;
+        if (!waiting || tab !== fact.tab || name !== names.get(fact.name))
+          continue;
+        // But a start value that nobody has changed is no news for it.
+        const isStart =
+          isJudgingStart &&
+          !it.isStartUnknown &&
+          !!fact.entry &&
+          isDefault(fact.entry as Slice) &&
+          othersOf(it).every(({ hasChanged }) => !hasChanged);
+        if (!isStart) name.wish = undefined;
+      }
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
       const name = names.get(fact.name) ?? {
@@ -206,6 +225,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isNew: true,
         isOver: false,
         isOutdated: false,
+        hasChanged: false,
+        isStartUnknown: false,
         hasFailed: hasNone,
         isUntold: false,
         isBlind: false,
@@ -358,6 +379,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         for (const it of [me, ...others])
           if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
         me.isStale = true;
+        me.hasChanged = true;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
         Object.assign(me, { misses: 0, isUnread: false, hasMet: false });
         // Open: what another tab has on its way may come after it.
@@ -428,6 +450,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       it.base ??= was;
       it.hasNews = !isSame(it.base, slice);
       name.isNews ||= it.isNew || !isSame(was, slice);
+      it.hasChanged ||= it.isNew || !isSame(was, slice);
+      it.isStartUnknown ||= it.isNew;
       name.isCleared = false;
       name.changedBy.add(tab);
       if (setup.throttleMs !== undefined) it.waiting = slice;
@@ -435,16 +459,19 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       // It saves its own state if it finds nothing, and else the change of the other tab stays.
       const isNoNews = isSame(was, slice) || !it.hasNews;
       if (name.changedBy.size > 1 && isNoNews) {
-        name.wish = undefined;
+        if (it.hasChanged || !isJudgingStart || !isDefault(slice))
+          name.wish = undefined;
         continue;
       }
       // Two tabs at once: a storage that answers at once has them in order, unless one waits.
       const isInOrder =
-        setup.storage === "text" &&
-        setup.store !== "Valtio" &&
+        isInstant &&
         othersOf(it).every(
           (other) =>
-            !other.waiting &&
+            (!other.waiting ||
+              (isJudgingStart &&
+                !other.hasChanged &&
+                isDefault(other.waiting))) &&
             !other.meanwhile &&
             !other.hasFailed &&
             // It may have read already, and save in a moment.
@@ -575,7 +602,26 @@ interface Known {
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
-const KNOWN: Record<string, Known> = {};
+const KNOWN: Record<string, Known> = {
+  // A tab saves its start value, and a change that waits in another one is replaced by it.
+  "#116": {
+    laws: ["kept", "saved"],
+    setup: { tabs: "two", throttleMs: 50 },
+    actions: [
+      { do: "flush" },
+      { do: "set", field: "menu", to: 1 },
+      { do: "wait", ms: 50 },
+      { do: "set", tab: 1, field: "a", to: 2 },
+    ],
+    mayBe: ({ setup, facts }) =>
+      setup.storage === "text" &&
+      setup.throttleMs !== undefined &&
+      facts.some(
+        (fact) =>
+          fact.is === "heard" && !!fact.entry && isDefault(fact.entry as Slice),
+      ),
+  },
+};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
