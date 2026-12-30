@@ -215,7 +215,7 @@
     "release:check": "bun run check && bun run intent:validate && bun run check:pack && bun run size && bun run test:coverage",
     "size": "size-limit",
     "test": "bun test --isolate ./src ./packages/devtools/src scripts/upgrade-packages scripts/check-audit",
-    "test:coverage": "bun test ./src --coverage --coverage-threshold=0.90 && bun test --isolate ./packages/devtools/src",
+    "test:coverage": "bun test --isolate ./src --coverage --coverage-threshold=0.90 && bun test --isolate ./packages/devtools/src",
     "test:dom": "vitest run",
     "test:laws": "LAWS_RUNS=100000 bun test src/core/laws.test.ts",
     "typecheck": "tsgo --noEmit && tsgo --noEmit -p tsconfig.solid-2.json && bun run --filter '@stainless-code/persist-devtools' typecheck",
