@@ -1410,9 +1410,10 @@ export function persistSource<TState, TPersistedState = TState>(
   let writeAfterLoad = false;
   /**
    * The last load couldn't read the entry, so there may be a good one. The first save reads
-   * again before it replaces that. If that second load fails as well, the save goes on.
+   * again before it replaces that. `again`: that second load has failed as well, and the save
+   * goes on. If the save fails too, the next one reads again.
    */
-  let hasMissed = false;
+  let hasMissed: boolean | "again" = false;
   /** What was in each saved field then. A later difference is a change of the app. */
   let missedWith: Record<string, unknown[]> | undefined;
 
@@ -1588,8 +1589,6 @@ export function persistSource<TState, TPersistedState = TState>(
       return "unchanged";
     }
     known = undefined;
-    // What is there from now on is this tab's own.
-    hasMissed = false;
     const generation = ++writeGeneration;
     // skipPersist semantics are on the option JSDoc (evaluated against the
     // partialized slice). The removal is never retried (`retryWrite` covers
@@ -1766,6 +1765,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // It has our version now, so whatever is newer from here on is from another tab.
       // `accepted` stays: a slow look that began before can still find that entry.
       if (result === true && start === era) hasLoaded = true;
+      // What is there from now on is this tab's own. Otherwise, it is still the unread one.
+      if (hasMissed) hasMissed = result !== true;
       if (current === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
@@ -1807,7 +1808,8 @@ export function persistSource<TState, TPersistedState = TState>(
   const writePendingAtTeardown = () => {
     if (throttleTimer === undefined) return;
     cancelPendingWrite();
-    writeSafe(false);
+    // Nobody knows yet what is there.
+    if (!isLoading) writeSafe(false);
   };
 
   // Subscribe-write entry point: immediate without `throttleMs`; otherwise
@@ -1815,16 +1817,14 @@ export function persistSource<TState, TPersistedState = TState>(
   // reset-to-default must drop the key now) and cancel any pending write (the
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
-    // Something that isn't saved is no reason to read again.
-    const isNews = () =>
-      !known ||
-      known.isOnItsWay ||
-      formOfState(getPersistedSlice, known) !== known.form;
-    if (hasMissed && !isOutdated && isNews()) {
-      // A change that Valtio hasn't told yet would come in the middle of this.
-      tellNow();
-      if (!hasMissed) return;
-      hasMissed = false;
+    if (hasMissed === true && !isOutdated) {
+      // Something that isn't saved is no reason to read again, and none to write either.
+      if (
+        known &&
+        !known.isOnItsWay &&
+        formOfState(getPersistedSlice, known) === known.form
+      )
+        return setSaveStatus("saved");
       void hydrate(true);
       // It has found a newer version at once.
       if (!isLoading) return;
@@ -2217,7 +2217,8 @@ export function persistSource<TState, TPersistedState = TState>(
     };
     hasLoaded = true;
     accept(stored);
-    if (stored || !storage?.peek) return;
+    // The second read has looked already, and what comes after it wasn't there at the start.
+    if (stored || isQuiet || !storage?.peek) return;
     // Nothing usable, but there may be an entry that a schema rejects. Loading doesn't
     // wait for the answer, and until then nobody can say that something is newer.
     // A reload in between doesn't change what was there, so its answer still counts.
@@ -2239,7 +2240,8 @@ export function persistSource<TState, TPersistedState = TState>(
   };
 
   const scheduleWaitingWrite = () => {
-    if (!writeAfterLoad) return;
+    // A listener may have begun another load, which sees to it when it ends.
+    if (!writeAfterLoad || isLoading) return;
     writeAfterLoad = false;
     scheduleWrite();
   };
@@ -2380,7 +2382,7 @@ export function persistSource<TState, TPersistedState = TState>(
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       // `rehydrate()` may fail as often as it likes, and the save still reads again.
-      hasMissed = !hasRead && !isQuiet;
+      hasMissed = !hasRead && (isQuiet ? "again" : true);
       reportError(error, errorPhase);
       // A throw AFTER settleHydration (such as from `partialize`) is report-only:
       // `hasHydratedFlag` is this invocation's settled-sentinel (the version guard
@@ -2389,8 +2391,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // The storage may have thrown at once. Whoever listens is added after that.
       await null;
       if (currentVersion !== hydrationVersion) return;
-      missedWith = undefined;
-      if (hasMissed && !writeAfterLoad) keepChanges({});
+      if (!isQuiet) missedWith = undefined;
+      if (hasMissed === true && !writeAfterLoad) keepChanges({});
       settleHydration();
       scheduleWaitingWrite();
     }

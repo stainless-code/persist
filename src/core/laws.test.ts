@@ -77,6 +77,8 @@ interface Name {
   isCleared: boolean;
   /** A write has failed, or came after its time, and nothing has made up for it. */
   isOff: boolean;
+  /** The entry is from an instance that was let go, and has an older time than expected. */
+  isLate: boolean;
   /** Which instance of the newer version has written, while the old one was listening. */
   newer: number;
 }
@@ -111,6 +113,8 @@ interface Instance {
   misses: number;
   /** A read has worked since then. */
   hasRead: boolean;
+  /** A load that was asked for has found one. An app may start with that, and go on saving. */
+  hasAccepted: boolean;
   /** The second read has found an entry of a newer version. */
   hasMet: boolean;
 }
@@ -178,6 +182,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isWishNews: false,
         isCleared: false,
         isOff: false,
+        isLate: false,
         newer: -1,
       };
       names.set(fact.name, name);
@@ -200,6 +205,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isUnread: false,
         misses: 0,
         hasRead: false,
+        hasAccepted: false,
         hasMet: false,
       });
     }
@@ -291,6 +297,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           [...instances].some(
             ([at, it]) => it.name === name && it.tab === me.tab && at > fact.at,
           );
+        name.isLate = isLate;
         if (isLate) Object.assign(name, { isOff: true, isCleared: false });
         // Another version brings the entry along, and a save that has failed is made up for,
         // also over a change of the other tab.
@@ -315,7 +322,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       }
       case "read": {
         me.hasRead = true;
-        me.hasMet ||= fact.isNewer && !me.isLoading && me.misses === 1;
+        me.hasAccepted ||= fact.isNewer && me.isLoading;
+        me.hasMet ||=
+          fact.isNewer && !me.isLoading && me.misses === 1 && !me.hasAccepted;
         // A new load may have overtaken the one that couldn't.
         if (me.isLoading) me.isUnread = false;
         break;
@@ -426,7 +435,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         setup.storage === "text" &&
         setup.store !== "Valtio" &&
         othersOf(it).every(
-          (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
+          (other) =>
+            !other.waiting &&
+            !other.meanwhile &&
+            !other.hasFailed &&
+            // It may have read already, and save in a moment.
+            other.misses === 0,
         );
       const mayLose =
         it.isLoading ||
@@ -455,6 +469,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     // another tab has waiting is written over this one.
     const isSure =
       hasNews &&
+      !name.isLate &&
       isSame(name.wish, slice) &&
       name.changedBy.has(tab) &&
       othersOf(me).every(({ waiting }) => !waiting) &&
@@ -532,7 +547,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
             status === "saved" && isSame(entry, owed(slice)),
         )
       )
-        name.isOff = false;
+        name.isOff = name.isLate;
     }
   }
 }
@@ -556,6 +571,27 @@ const KNOWN: Record<string, Known> = {};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a change while the start is being saved after a failed read": {
+    setup: { storage: "coded", reactsTo: "error" },
+    actions: [
+      { do: "set", field: "a", to: 1 },
+      { do: "rest" },
+      { do: "fail a read" },
+      { do: "attach", user: 1, empty: false },
+      { do: "set", field: "a", to: 0 },
+      { do: "arrive", which: 0 },
+    ],
+  },
+  "a change that Valtio tells after the status of another one": {
+    setup: { store: "Valtio", throttleMs: 50, reactsTo: "status" },
+    actions: [
+      { do: "rest" },
+      { do: "fail a read" },
+      { do: "attach", user: 0, empty: true },
+      { do: "set", field: "menu", to: 1, passes: "nothing" },
+      { do: "flush" },
+    ],
+  },
   "a menu that closes before another tab clears": {
     setup: { store: "Valtio", tabs: "old and new", throttleMs: 50 },
     actions: [
@@ -652,6 +688,7 @@ const HISTORIES = fc.record({
     throttleMs: one(undefined, 50),
     skipsDefaults: fc.boolean(),
     isFragile: one(false, false, true),
+    reactsTo: one(undefined, undefined, "loading", "loaded", "status", "error"),
   }),
   actions: fc.array(
     fc.oneof(

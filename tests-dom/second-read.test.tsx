@@ -88,8 +88,8 @@ it("keeps the page while the store reads again", async () => {
 });
 
 describe("a form whose draft is read again", () => {
-  const start = async () => {
-    const disk = createDisk({ title: "Old title", text: "Old text" });
+  const start = async (draft = { title: "Old title", text: "Old text" }) => {
+    const disk = createDisk(draft);
     let saved!: ReturnType<typeof persistForm>;
     const Form = () => {
       const form = useForm({ defaultValues: { title: "", text: "" } });
@@ -129,6 +129,25 @@ describe("a form whose draft is read again", () => {
     expect(field("text").value).toBe(text);
     expect(field("title").value).toBe("Old title");
     expect(disk.saved()).toEqual({ title: "Old title", text });
+  });
+
+  it("saves what was pasted when the form is closed right after it", async () => {
+    // The change that starts the second read is the only one.
+    const { disk, view } = await start();
+    view.unmount();
+    disk.answer();
+    await until(() => disk.saved().text === "N");
+    expect(disk.saved()).toEqual({ title: "Old title", text: "N" });
+  });
+
+  it("brings the draft back when somebody has written and erased again, and nothing would be left", async () => {
+    const { disk, field, type } = await start({ title: "", text: "Old text" });
+    type("");
+    await act(async () => {
+      disk.answer();
+      await until(() => field("text").value === "Old text");
+    });
+    expect(disk.saved()).toEqual({ title: "", text: "Old text" });
   });
 
   it("saves all of it when the form is closed meanwhile", async () => {
