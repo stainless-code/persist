@@ -25,7 +25,15 @@ export function persistStore<TState, TPersistedState = TState>(
     {
       store,
       getState: () => store.getState(),
-      setState: (updater) => store.setState(updater),
+      setState: (updater) => {
+        const state = updater(store.getState());
+        // Zustand would spread these into an object.
+        const isWhole =
+          Array.isArray(state) ||
+          [Map, Set, Date].some((kind) => state instanceof kind);
+        if (isWhole) store.setState(() => state, true);
+        else store.setState(() => state);
+      },
       subscribe: (listener) => {
         const unsub = store.subscribe(() => listener());
         return { unsubscribe: unsub };

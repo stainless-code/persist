@@ -44,7 +44,7 @@
   {
     "name": "react-hook-form",
     "path": "dist/sources/react-hook-form.mjs",
-    "limit": "6.6 KB",
+    "limit": "6.7 KB",
     "gzip": true
   },
   {

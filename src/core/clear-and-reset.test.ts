@@ -11,9 +11,11 @@ import {
   createPersistRegistry,
   createStorage,
   jsonCodec,
+  persistSource,
 } from "./persist-core";
 import type {
   CrossTabStorageEvent,
+  PersistableSource,
   PersistApi,
   PersistOptions,
   StateStorage,
@@ -578,5 +580,67 @@ describe("the guide’s reset when another tab clears", () => {
     hear!({ key: "app", newValue: null, storageArea: null });
     await wait(5);
     expect(store.getState()).toEqual(initial);
+  });
+});
+
+describe("a source of somebody’s own", () => {
+  const open = (
+    subscribe: PersistableSource<State>["subscribe"],
+    heard: unknown[] = [],
+  ) => {
+    let state = initial;
+    const items = new Map([
+      ["app", JSON.stringify({ state: theirs, version: 0 })],
+    ]);
+    const api = persistSource<State, State>(
+      {
+        getState: () => state,
+        setState: (update) => void (state = update(state)),
+        subscribe,
+      },
+      {
+        name: "app",
+        storage: createStorage(
+          () => ({
+            getItem: (name) => items.get(name) ?? null,
+            setItem: (name, value) => void items.set(name, value),
+            removeItem: (name) => void items.delete(name),
+          }),
+          jsonCodec(),
+        )!,
+        onError: (error, { phase }) => heard.push([phase, error]),
+      },
+    );
+    return { api, items, get: () => state };
+  };
+
+  it("is loaded, cleared and let go of, though its `tellNow` throws", async () => {
+    const own = new Error("mine");
+    const heard: unknown[] = [];
+    let isOver = false;
+    const { api, items, get } = open(
+      () => ({
+        unsubscribe: () => void (isOver = true),
+        tellNow() {
+          throw own;
+        },
+      }),
+      heard,
+    );
+    await wait(5);
+    expect(get().theme).toBe("dark");
+    void api.clearStorage();
+    expect(items.size).toBe(0);
+    api.destroy();
+    expect(isOver).toBe(true);
+    expect(heard).toEqual(Array(3).fill(["write", own]));
+  });
+
+  it("is loaded and cleared, though its `subscribe` gives nothing back", async () => {
+    const { api, items, get } = open(() => undefined as never);
+    await wait(5);
+    expect(get().theme).toBe("dark");
+    void api.clearStorage();
+    expect(items.size).toBe(0);
   });
 });

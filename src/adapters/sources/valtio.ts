@@ -77,6 +77,8 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
         const next = updater(before);
         const revive = withLiveParts(before, proxyObject);
         const live = proxyObject as Parts;
+        if (Array.isArray(next) && Array.isArray(live))
+          live.length = next.length;
         for (const key of enumerableKeys(next)) {
           const value = (next as Parts)[key];
           if (!Object.is(value, (before as Parts)[key])) {

@@ -31,6 +31,7 @@ const LAWS = {
   ready: ["Says whether the saved state is in", OPTIONS],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
+  ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
   throws: ["never breaks the code that changes your store", LOAD_AND_SAVE],
   outdated: [
     "a tab that meets data from a newer version stops saving",
@@ -68,6 +69,8 @@ interface Name {
   /** What is saved has changed, and not only something else. */
   isNews: boolean;
   isWritten: boolean;
+  /** A tab has brought it along from another version. */
+  isMigrated: boolean;
   /** Cleared, and nothing has changed since. This one lasts. */
   isCleared: boolean;
   /** A write has failed, or came after its time, and nothing has made up for it. */
@@ -80,6 +83,8 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** No microtask has passed since it was attached. A change now may be one of anything. */
+  isNew: boolean;
   /** This load has begun before a clear. */
   isStale: boolean;
   /** What it has changed while it loads. It counts if the load finds nothing. */
@@ -99,7 +104,12 @@ interface Instance {
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
-const QUIET = { wish: undefined, isNews: false, isWritten: false };
+const QUIET = {
+  wish: undefined,
+  isNews: false,
+  isWritten: false,
+  isMigrated: false,
+};
 
 /** The first law that a history breaks. It knows the facts, and nothing of Persist. */
 function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
@@ -163,6 +173,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         keys,
         isLoading: true,
         isStale: false,
+        isNew: true,
         isOver: false,
         isOutdated: false,
         hasFailed: hasNone,
@@ -221,6 +232,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
+        name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
         // `migrate` changes nothing here, so what it brings is what was there.
@@ -254,6 +266,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         me.hasFailed = me.isUntold = true;
         break;
       }
+      // The app's own code throws while the state is so. Nothing can be saved then.
+      case "faulty": {
+        Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
+        me.hasFailed = true;
+        break;
+      }
       case "unread": {
         // Open (#119): what a load that has failed leaves in the storage.
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
@@ -266,7 +284,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       }
       case "cleared": {
         Object.assign(name, QUIET, { before: null });
-        for (const it of [me, ...others]) Object.assign(it, NO_NEWS);
+        // A change that still waits in another tab may be taken back there: no news then.
+        for (const it of [me, ...others])
+          if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
         me.isStale = me.isLoading;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
         // Open: what another tab has on its way may come after it.
@@ -296,6 +316,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "seen": {
+        me.isNew = false;
         must("ready", fact.isReady !== me.isLoading, "it says it, untold");
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
         break;
@@ -327,7 +348,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       );
       it.base ??= was;
       it.hasNews = !isSame(it.base, slice);
-      name.isNews ||= !isSame(was, slice);
+      name.isNews ||= it.isNew || !isSame(was, slice);
       name.isCleared = false;
       name.changedBy.add(tab);
       if (setup.throttleMs !== undefined) it.waiting = slice;
@@ -418,7 +439,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         const isFree =
           changedBy.size > 0 &&
           (before === null || isSame(before, { other: "broken" }));
-        const isMigrated = isOther(before) && setup.migrate !== "no";
+        const isMigrated =
+          name.isMigrated || (isOther(before) && setup.migrate !== "no");
         must(
           "idle",
           !name.isWritten || isNews || isFree || isMigrated,
@@ -467,14 +489,7 @@ interface Known {
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
-const KNOWN: Record<string, Known> = {
-  "#131": {
-    laws: ["idle"],
-    setup: { entry: "other version" },
-    actions: [{ do: "set", field: "menu", to: 1 }],
-    mayBe: ({ setup }) => setup.entry === "other version",
-  },
-};
+const KNOWN: Record<string, Known> = {};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
@@ -496,7 +511,6 @@ const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
   },
   "a change right after a reset that is taken back": {
     setup: {
-      storage: "objects",
       tabs: "two",
       entry: "saved",
       throttleMs: 50,
@@ -506,10 +520,8 @@ const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
       { do: "rest" },
       { do: "clear", tab: 1, passes: "nothing" },
       { do: "set", field: "a", to: 3, passes: "nothing" },
-      { do: "arrive", which: 0 },
       { do: "flush" },
-      { do: "arrive", which: 0 },
-      { do: "arrive", which: 1 },
+      { do: "arrive", which: 0, passes: "nothing" },
       { do: "set", field: "a", to: 3 },
       { do: "set", field: "a", to: 0 },
     ],
@@ -556,6 +568,7 @@ const HISTORIES = fc.record({
     migrate: one("no", "at once", "slow"),
     throttleMs: one(undefined, 50),
     skipsDefaults: fc.boolean(),
+    isFragile: one(false, false, true),
   }),
   actions: fc.array(
     fc.oneof(

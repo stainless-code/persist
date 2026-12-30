@@ -8,7 +8,11 @@ import {
   createJSONStorage,
   createPersistRegistry,
 } from "../../core/persist-core";
-import type { PersistApi, PersistOptions } from "../../core/persist-core";
+import type {
+  CrossTabStorageEvent,
+  PersistApi,
+  PersistOptions,
+} from "../../core/persist-core";
 import { MemoryStorage } from "../../testing/memory-storage";
 import { persistStore as persistPiniaStore } from "./pinia";
 import { persistProxy } from "./valtio";
@@ -21,6 +25,7 @@ type Options = PersistOptions<any, any>;
 interface Store {
   get: () => string[];
   add: (item: string) => void;
+  reset: () => void;
   persist: (options: Options) => PersistApi<any, any>;
   /** Pinia tells it later, and can't say so at once. Its page says to wait for `flush()`. */
   hasToWait?: boolean;
@@ -32,6 +37,7 @@ const STORES: Record<string, () => Store> = {
     return {
       get: () => store.getState().list,
       add: (item) => store.setState(({ list }) => ({ list: [...list, item] })),
+      reset: () => store.setState({ list: [] }),
       persist: (options) => persistStore(store, options),
     };
   },
@@ -41,6 +47,7 @@ const STORES: Record<string, () => Store> = {
       get: () => [...state.list],
       // Deep inside.
       add: (item) => void state.list.push(item),
+      reset: () => void (state.list = []),
       persist: (options) => persistProxy(state, options),
     };
   },
@@ -52,6 +59,7 @@ const STORES: Record<string, () => Store> = {
     return {
       get: () => [...store.list],
       add: (item) => void store.list.push(item),
+      reset: () => void (store.list = []),
       persist: (options) => persistPiniaStore(store, options),
       hasToWait: true,
     };
@@ -80,7 +88,7 @@ describe.each(Object.entries(STORES))(
       const has = (): string[] | null =>
         JSON.parse((raw.getItem("app") as string | null) ?? "null")?.state
           .list ?? null;
-      return { ...store, api, registry, has };
+      return { ...store, api, registry, has, raw };
     };
 
     for (const throttleMs of [undefined, 20]) {
@@ -142,6 +150,68 @@ describe.each(Object.entries(STORES))(
       expect(has()).toEqual(["old", "new", "newer"]);
       api.destroy();
     });
+
+    it("a change and then a reset by another tab keeps it", async () => {
+      let hear!: (event: CrossTabStorageEvent) => void;
+      const store = open(
+        {
+          crossTab: true,
+          crossTabEventTarget: {
+            addEventListener: (_: string, listener: typeof hear) =>
+              void (hear = listener),
+            removeEventListener() {},
+          },
+          onCrossTabRemove: () => store.reset(),
+        },
+        ["old"],
+      );
+      const { api, add, get, has, raw, hasToWait } = store;
+      await wait();
+      raw.removeItem("app");
+      add("new");
+      if (hasToWait) await api.flush();
+      hear({ key: "app", newValue: null, storageArea: null });
+      await wait();
+      expect(get()).toEqual(["old", "new"]);
+      expect(has()).toEqual(["old", "new"]);
+      api.destroy();
+    });
+
+    for (const throttleMs of [undefined, 20])
+      for (const callback of ["skipPersist", "partialize"] as const)
+        it(`a clear and destroy() go on when \`${callback}\` throws, with \`throttleMs\` ${throttleMs}`, async () => {
+          for (const end of ["clearStorage", "destroy"] as const) {
+            const heard: string[] = [];
+            const fault = ({ list }: State) => {
+              if (list.includes("bad")) throw new Error("a fault of the app");
+              return false;
+            };
+            const { api, add, has, hasToWait } = open(
+              {
+                throttleMs,
+                skipPersist: (state: State) =>
+                  callback === "skipPersist" && fault(state),
+                partialize: (state: State) => {
+                  if (callback === "partialize") fault(state);
+                  return state;
+                },
+                onError: (_: unknown, { phase }: { phase: string }) =>
+                  heard.push(phase),
+              },
+              ["old"],
+            );
+            await wait();
+            expect(() => add("bad")).not.toThrow();
+            if (hasToWait) await api.flush();
+            await api[end]();
+            expect(has()).toEqual(end === "destroy" ? ["old"] : null);
+            expect(heard).toEqual(["write"]);
+            add("later");
+            await wait(40);
+            expect(has()).toEqual(end === "destroy" ? ["old"] : null);
+            if (end === "clearStorage") api.destroy();
+          }
+        });
 
     it("a load and then a clear leaves nothing", async () => {
       const { api, has } = open({ skipHydration: true }, ["old"]);

@@ -77,9 +77,11 @@ export function persistStore<TState, TPersistedState = TState>(
           payload,
         };
         store.dispatch(action as unknown as UnknownAction);
-        // Unchanged reference ⇒ reducer ignored PERSIST_SET (missing root wrap).
+        // Unchanged reference ⇒ reducer ignored PERSIST_SET (missing root wrap), unless the
+        // merge gave back what was there: `0` over `0`, or `null` for nothing saved.
         if (
           process.env.NODE_ENV !== "production" &&
+          payload !== prev &&
           store.getState() === prev
         ) {
           console.warn(
