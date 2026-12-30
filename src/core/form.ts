@@ -178,8 +178,10 @@ export function persistFormSource<
     // Somebody has written and erased it again, and has never seen the draft. An empty form
     // would remove it.
     const isFirst = !hasSeen;
-    hasSeen = true;
-    if (!isFirst || !isPristine(merged)) return merged;
+    // A form may tell its defaults before a draft has come in, as with a field that appears
+    // later. That is not the draft.
+    hasSeen ||= saved != null;
+    if (!isFirst || !hasSeen || !isPristine(merged)) return merged;
     changed.clear();
     return mergeSaved(saved, values);
   };
