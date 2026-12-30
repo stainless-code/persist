@@ -47,7 +47,7 @@ persistStore(useAuth, {
 - **Storing large documents** — wrong backend.
 - **Skipping `partialize`.**
 - **Assuming colon keys are stored literally.**
-- **Updating from 0.8.0 or older with a user's name in `name`** (`auth:jo@x.com`, `auth:jo_work`) — the old entry isn't read, since it could be another name's. `auth_token` and names with only `:` between the parts (`auth:token:v1`) keep what they have.
+- **Updating from 0.8.0 or older with another sign than `:` in `name`** (`+`, `@`, a space, `王伟`) — the old entry isn't read, since it could be another name's. Names such as `auth_token` and `auth:access_token` keep what they have.
 
 ## API surface
 

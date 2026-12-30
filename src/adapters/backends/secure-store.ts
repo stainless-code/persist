@@ -31,11 +31,11 @@ const oldKeyOf = (name: string): string | undefined => {
 };
 
 /**
- * Only with `:` between the parts, an old entry goes to the name that asks for it. Another
- * sign, or a `_` next to a `:`, may come from the name of a user, and then nobody can say
- * whose it is.
+ * With `:` as the only sign that isn't allowed, it is a name that a developer writes, and
+ * it gets its old entry. Any other sign may come from the name of a user, and then nobody
+ * can say whose the old entry is.
  */
-const findsOld = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
+const findsOld = (name: string): boolean => /^[\w.:-]+$/.test(name);
 
 /**
  * `StateStorage` over `expo-secure-store` — fully async, string-wire, backed
@@ -48,7 +48,7 @@ const findsOld = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
  * SecureStore keys must match `/^[\w.-]+$/`. A Persist name that does is its own key. In
  * any other one, each character that isn't allowed becomes its code (`auth:token` is saved
  * under `auth_.3a_token`), so names that differ never have the same key. What 0.8.0 and
- * older saved is still found for names with only `:` between the parts.
+ * older saved is still found for names with no other such character than `:`.
  *
  * @example
  * ```ts

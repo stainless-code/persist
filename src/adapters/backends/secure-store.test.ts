@@ -156,27 +156,32 @@ describe("createSecureStoreStorage", () => {
     expect([...store.keys()]).toEqual(names);
   });
 
-  it("finds what a name with colons has saved under its old key, and moves it with the next write", async () => {
-    const storage = secureStoreStateStorage();
-    store.set("auth_token_v1", "saved before");
-    expect(await storage.getItem("auth:token:v1")).toBe("saved before");
+  it.each(["auth:token:v1", "auth:access_token", "app:user_prefs"])(
+    "%s finds what it has saved under its old key, and moves it with the next write",
+    async (name) => {
+      const storage = secureStoreStateStorage();
+      store.set(oldKey(name), "saved before");
+      expect(await storage.getItem(name)).toBe("saved before");
 
-    isFull = true;
-    await expect(storage.setItem("auth:token:v1", "new")).rejects.toThrow();
-    expect(await storage.getItem("auth:token:v1")).toBe("saved before");
+      isFull = true;
+      await expect(storage.setItem(name, "new")).rejects.toThrow();
+      expect(await storage.getItem(name)).toBe("saved before");
 
-    isFull = false;
-    await storage.setItem("auth:token:v1", "new");
-    expect(await storage.getItem("auth:token:v1")).toBe("new");
-    expect([...store.keys()]).toEqual(["auth_.3a_token_.3a_v1"]);
-  });
+      isFull = false;
+      await storage.setItem(name, "new");
+      expect(await storage.getItem(name)).toBe("new");
+      expect(store.size).toBe(1);
+      expect(store.has(oldKey(name))).toBe(false);
+    },
+  );
 
   it("never gives an old entry to a name that could be somebody else's", async () => {
     const pairs = [
       ["auth:王伟", "auth:李娜"],
       ["jo+work@x", "jo_work@x"],
-      ["auth:jo+work", "auth:jo_work"],
+      ["auth:jo_work", "auth:jo+work"],
       ["auth_jo_work", "auth_jo+work"],
+      ["auth:jo_x", "auth:jo x"],
     ] as const;
     for (const [owner, other] of pairs) {
       const storage = secureStoreStateStorage();
