@@ -40,4 +40,4 @@ const saved = persistStore(cart, {
 saved.onFinishHydration(start);
 ```
 
-`onFinishHydration` also calls you when loading failed.
+`onFinishHydration` also calls you when loading failed. In plain JavaScript, a warning during development tells you if a store still has the old option.

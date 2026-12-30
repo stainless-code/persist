@@ -1085,10 +1085,15 @@ function inspect(
   >,
 ): Inspection | undefined {
   try {
-    if (
-      process.env.NODE_ENV === "development" &&
-      typeof document !== "undefined"
-    ) {
+    if (process.env.NODE_ENV === "development") {
+      // TypeScript says it by itself. Plain JavaScript would wait for a call forever.
+      const options = api.getOptions();
+      if ("onRehydrateStorage" in options) {
+        console.warn(
+          `[persistStore] '${options.name}' has \`onRehydrateStorage\`, which is gone since 0.8.0. Use \`onFinishHydration\` and \`onError\`: https://stainless-code.com/persist/start/move`,
+        );
+      }
+      if (typeof document === "undefined") return undefined;
       return joinInspectHub({
         source,
         api,
