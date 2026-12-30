@@ -356,4 +356,23 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
     one.setDraft("ada", "new");
     await agree([one, two], { ada: "new", bea: "old, too" });
   });
+
+  it("keeps both after a read that failed, and brings nothing back when it is cleared then", async () => {
+    const { agree, disk, open } = createBrowser(make);
+    const two = await open();
+    two.setDraft("bea", "Hi Bea");
+    await agree([two], { bea: "Hi Bea" });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(disk, "get").mockImplementationOnce(() => {
+      throw new Error("no read");
+    });
+    const one = await open();
+    expect(one.texts()).toEqual({});
+    one.setDraft("ada", "Hi Ada");
+    await agree([one, two], { ada: "Hi Ada", bea: "Hi Bea" });
+    disk.clear();
+    await one.saved.rehydrate();
+    await settle(50);
+    expect(disk.size).toBe(0);
+  });
 });

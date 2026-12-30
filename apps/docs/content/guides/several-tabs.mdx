@@ -130,10 +130,11 @@ const saved = persistStore(store, {
 
 // The other tab has saved without the newer drafts of this one, so save them again. Not
 // right now: Persist takes what the store tells during a load for the load itself.
-saved.onFinishHydration(() => {
-  if (!hasNewer) return;
+saved.onHydrate(() => {
   hasNewer = false;
-  setTimeout(() => store.setState((state) => ({ ...state })));
+});
+saved.onFinishHydration(() => {
+  if (hasNewer) setTimeout(() => store.setState((state) => ({ ...state })));
 });
 
 /** Without a text, it removes the draft. */
