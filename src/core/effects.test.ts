@@ -68,7 +68,6 @@ const calls: Record<string, (api: Api) => unknown> = {
   rehydrate: (api) => api.rehydrate(),
   flush: (api) => api.flush(),
   setOptions: (api) => api.setOptions({ version: 0 }),
-  "setOptions with a name": (api) => api.setOptions({ name: "other" }),
   getOptions: (api) => api.getOptions(),
   hasHydrated: (api) => api.hasHydrated(),
   getSaveStatus: (api) => api.getSaveStatus(),

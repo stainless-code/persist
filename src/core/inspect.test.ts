@@ -116,14 +116,16 @@ describe("what the devtools see", () => {
     expect(hub()?.stores.size).toBe(0);
   });
 
-  it("is the storage in use after `setOptions`", () => {
+  it("lets the devtools swap the storage, and nobody else", () => {
     setUp("development", true);
     const { api } = save();
     const other = createJSONStorage<{ count: number }>(
       () => new MemoryStorage(),
     )!;
-    api.setOptions({ storage: other });
     const [store] = stores();
+    const swap = { storage: other } as object;
+    expect(() => api.setOptions(swap)).toThrow("`storage`");
+    store!.api.setOptions(swap);
     expect(store?.getStorage()).toBe(other);
   });
 

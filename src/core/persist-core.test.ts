@@ -2040,6 +2040,43 @@ describe("persistApi.setOptions", () => {
 
     expect(source.state.count).toBe(999);
   });
+
+  it("throws for what is fixed from the start, and changes nothing", async () => {
+    const storage = createJSONStorage<{ count: number }>(() => memory)!;
+    const persist = persistSource(createMockSource({ count: 1 }), {
+      name: "of-ada",
+      storage,
+      version: 1,
+    });
+    await persist.flush();
+    const fixed = {
+      name: "of-bob",
+      storage: createJSONStorage<{ count: number }>(() => new MemoryStorage()),
+      registry: createPersistRegistry(),
+      crossTab: true,
+      crossTabEventTarget: new EventTarget(),
+    };
+    for (const [key, value] of Object.entries(fixed)) {
+      const options = { version: 2, [key]: value } as { version: number };
+      expect(() => persist.setOptions(options)).toThrow(`\`${key}\``);
+    }
+    expect(persist.getOptions()).toMatchObject({ name: "of-ada", version: 1 });
+    // The same one, and `undefined`, change nothing.
+    const same = { name: "of-ada", storage, registry: undefined, version: 2 };
+    persist.setOptions(same as { version: number });
+    expect(persist.getOptions()).toMatchObject({ name: "of-ada", version: 2 });
+  });
+
+  it("doesn’t take what is fixed from the start in TypeScript", () => {
+    const persist = persistSource(createMockSource({ count: 1 }), {
+      name: "types",
+      storage: createJSONStorage<{ count: number }>(() => memory),
+    });
+    // @ts-expect-error the name is fixed
+    expect(() => persist.setOptions({ name: "other" })).toThrow();
+    // @ts-expect-error the registry is fixed
+    persist.setOptions({ registry: undefined });
+  });
 });
 
 describe("PersistRegistry", () => {

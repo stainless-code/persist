@@ -489,19 +489,6 @@ it("drops an Undo that something has overtaken", async () => {
     await run("saved", ({ source }) => source.setState(() => ({ a: 3 }))),
   ).toContain('"a":3');
   expect(await run("left", ({ api }) => api.destroy())).toBeUndefined();
-  const other = new Map<string, unknown>();
-  expect(
-    await run("moved", ({ api }) =>
-      api.setOptions({
-        storage: {
-          getItem: () => null,
-          setItem: (key, value) => void other.set(key, value),
-          removeItem: () => {},
-        },
-      }),
-    ),
-  ).toBeUndefined();
-  expect(other.size).toBe(0);
 });
 
 it("deletes nothing while it looks, whatever the storage does", async () => {

@@ -127,7 +127,7 @@ What the core deliberately does **not** do — the seams exist for these, but no
 - **No key-namespacing helper** — `name` is a raw string; no built-in prefix convention.
 - **Trailing-only throttle** — no leading edge; the first write waits out the window (explicit trade-off vs TanStack Query's leading+trailing).
 - **`retryWrite` uncapped by design** — no max-attempts / backoff; the callback owns termination (can spin forever).
-- **`setOptions` cannot re-wire structural options** — `registry`, `crossTab`, `crossTabEventTarget` are set at create time only.
+- **`setOptions` takes no `name`, `storage`, `registry`, `crossTab` or `crossTabEventTarget`** — they belong to an instance from start to end, and another one throws. To change them, destroy the instance and attach the store again. Only the devtools get a `setOptions` that also swaps the storage, to try what a full one does.
 - **No selective / per-field hydrate** — `merge` is the only knob; no field-level hydration hooks.
 - **No built-in cross-tab payload diff** — full rehydrate on every matching event; no "only changed fields" optimization.
 - **No built-in size/quota introspection** — `retryWrite` reacts to failures; the core never probes quota.

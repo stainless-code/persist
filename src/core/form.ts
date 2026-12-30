@@ -326,18 +326,6 @@ export function persistFormSource<
           ]),
         ) as Draft,
       skipPersist: () => !isWorthSaving(draft),
-      onRehydrateStorage: (values) => {
-        if (!isLoading) {
-          changed.clear();
-          isOver = false;
-        }
-        isLoading = true;
-        const done = options.onRehydrateStorage?.(values);
-        return (...result) => {
-          isLoading = false;
-          done?.(...result);
-        };
-      },
       merge: (saved, values) => {
         if (!base) {
           waiting = saved;
@@ -349,6 +337,18 @@ export function persistFormSource<
       },
     },
   );
+  // The first load has begun already, and it never ends before this.
+  isLoading = !api.hasHydrated() && !options.skipHydration;
+  api.onHydrate(() => {
+    if (!isLoading) {
+      changed.clear();
+      isOver = false;
+    }
+    isLoading = true;
+  });
+  api.onFinishHydration(() => {
+    isLoading = false;
+  });
 
   /**
    * The form was closed while it is sent. Once it arrived, its draft goes, but only that

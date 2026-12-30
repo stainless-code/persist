@@ -10,6 +10,17 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.8.0": {
+    headline: "Two traps less",
+    points: [
+      "`setOptions` no longer takes another name or storage, so nobody’s state is saved under someone else’s name.",
+      "There is one way to hear that loading is over: `useHydrated` for your UI, and `onFinishHydration` for your code.",
+    ],
+    before: [
+      "If you change `name` or `storage` with `setOptions`, call `destroy()` and attach the store again. The guide about several users shows it.",
+      "`onRehydrateStorage` is gone. Use `saved.onFinishHydration(listener)`, and `onError` for errors. It also calls you when loading failed.",
+    ],
+  },
   "0.7.2": {
     headline: "Persist writes only when what you save has changed",
     points: [
