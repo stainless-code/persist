@@ -1,9 +1,11 @@
 import type {
+  PersistableSource,
   PersistApi,
   PersistOptions,
   PersistStorage,
 } from "./persist-core";
 import { createJSONStorage, persistSource } from "./persist-core";
+import type { SecondReadSource } from "./second-read";
 
 /** What a form says about itself, whatever library made it. */
 export interface FormSnapshot<TValues> {
@@ -314,7 +316,11 @@ export function persistFormSource<
           if (!isDetached && follow(snapshot)) listener();
         }),
       }),
-    },
+      // What was written before it counts as well, since the first read has failed.
+      onSecondRead: (isReading) => {
+        isLoading = isReading;
+      },
+    } as PersistableSource<Draft> & SecondReadSource,
     {
       ...options,
       ...((isChosen || storage) && { storage }),

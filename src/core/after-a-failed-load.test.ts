@@ -101,6 +101,35 @@ for (const isSlow of [true, false])
         expect(disk.state()).toEqual({ ...theirs, theme: "dark" });
       });
 
+      it("keeps the page as it is meanwhile, whatever comes of it", async () => {
+        for (const [failing, text] of [
+          [1, entry()],
+          [1, undefined],
+          [2, entry()],
+        ] as const) {
+          const { disk, store, api } = await start(failing, text);
+          const told: string[] = [];
+          api.onHydrate(() => told.push("begins"));
+          api.onFinishHydration(() => told.push("ends"));
+          store.setState({ theme: "dark" });
+          expect(api.hasHydrated()).toBe(true);
+          const isSaved = api.flush();
+          await until(() => {
+            expect(api.hasHydrated()).toBe(true);
+            return disk.reads === 2;
+          });
+          expect(await isSaved).toBe(true);
+          expect(api.hasHydrated()).toBe(true);
+          expect(told).toEqual([]);
+          // What the app asks for itself is told as ever.
+          const isLoaded = api.rehydrate();
+          expect(told[0]).toBe("begins");
+          await isLoaded;
+          expect(told).toEqual(["begins", "ends"]);
+          api.destroy();
+        }
+      });
+
       it("saves the change when nothing was there", async () => {
         const { disk, store, api } = await start(1);
         store.setState({ theme: "dark" });
@@ -205,6 +234,74 @@ it("reads again with Valtio, which tells its changes later, also with flush()", 
     expect(disk.state()).toEqual(theirs);
     expect(state.notes).toEqual(["mine"]);
   }
+});
+
+describe("while the store reads again", () => {
+  const start = async () => {
+    const disk = createDisk(true, entry());
+    disk.failing = 1;
+    const tab = open(disk.raw);
+    await until(tab.api.hasHydrated);
+    const told: string[] = [];
+    tab.api.onHydrate(() => told.push("begins"));
+    tab.api.onFinishHydration(() => told.push("ends"));
+    tab.store.setState({ theme: "dark" });
+    await until(() => disk.reads === 2);
+    return { disk, told, ...tab };
+  };
+
+  it("a load that the app asks for is told, and ends once", async () => {
+    const { api, disk, store, told } = await start();
+    const isLoaded = api.rehydrate();
+    expect(api.hasHydrated()).toBe(false);
+    expect(told).toEqual(["begins"]);
+    await isLoaded;
+    expect(await api.flush()).toBe(true);
+    expect(api.hasHydrated()).toBe(true);
+    expect(told).toEqual(["begins", "ends"]);
+    expect(store.getState().notes).toEqual(["mine"]);
+    expect(disk.state()).toEqual(theirs);
+  });
+
+  it("a clear ends it, and nobody is told", async () => {
+    const { api, disk, store, told } = await start();
+    await api.clearStorage();
+    expect(api.hasHydrated()).toBe(true);
+    await wait(10);
+    expect(store.getState().notes).toEqual([]);
+    expect(disk.items.size).toBe(0);
+    store.setState({ theme: "red" });
+    expect(await api.flush()).toBe(true);
+    expect(disk.state()).toEqual({ theme: "red", notes: [] });
+    expect(told).toEqual([]);
+  });
+
+  it("another tab that clears doesn’t take the page away", async () => {
+    const disk = createDisk(true, entry());
+    disk.failing = 1;
+    let hear!: (event: any) => void;
+    const { api, store } = open(disk.raw, {
+      crossTab: true,
+      crossTabEventTarget: {
+        addEventListener: (_: string, listener: any) => (hear = listener),
+        removeEventListener() {},
+      } as never,
+      onCrossTabRemove: () => store.setState(initial, true),
+    });
+    await until(api.hasHydrated);
+    let count = 0;
+    api.onHydrate(() => count++);
+    store.setState({ theme: "dark" });
+    await until(() => disk.reads === 2);
+    disk.items.clear();
+    hear({ key: "app", newValue: null });
+    expect(api.hasHydrated()).toBe(true);
+    await api.flush();
+    await wait(10);
+    expect(store.getState()).toEqual(initial);
+    expect(disk.items.size).toBe(0);
+    expect(count).toBe(0);
+  });
 });
 
 describe("a load that failed for another reason", () => {

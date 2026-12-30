@@ -30,6 +30,7 @@ const LAWS = {
   ],
   ready: ["Says whether the saved state is in", OPTIONS],
   again: ["reads it again before it saves for the first time", LOAD_AND_SAVE],
+  quiet: ["`hasHydrated()` stays `true` meanwhile", LOAD_AND_SAVE],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
@@ -84,9 +85,11 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** How many loads the start, the app and other tabs have asked for, and are to come. */
+  asked: number;
   /** No microtask has passed since it was attached. A change now may be one of anything. */
   isNew: boolean;
-  /** This load has begun before a clear. */
+  /** Nothing has begun to load since a clear. */
   isStale: boolean;
   /** What it has changed while it loads. It counts if the load finds nothing. */
   meanwhile?: Slice;
@@ -148,11 +151,16 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   for (const fact of facts) {
     if (broken) return broken;
     if (fact.is === "seen") seen.push(fact);
-    else if (fact.is === "rest") judgeRest(seen, fact.entries);
-    else seen = [];
+    else if (fact.is === "rest") {
+      judgeRest(seen, fact.entries);
+      for (const it of instances.values()) it.asked = 0;
+    } else seen = [];
 
     if (fact.is === "broken") must(fact.law, false, fact.why);
     if (fact.is === "changed") change(fact);
+    if (fact.is === "heard")
+      for (const it of instances.values())
+        if (it.tab === fact.tab && it.name === names.get(fact.name)) it.asked++;
     // The guide "Several tabs" says that a change which waits may lose against a load.
     if (fact.is === "heard")
       for (const { tab, name, waiting } of instances.values())
@@ -179,6 +187,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         name,
         keys,
         isLoading: true,
+        asked: 1,
         isStale: false,
         isNew: true,
         isOver: false,
@@ -200,6 +209,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     switch (fact.is) {
       case "loading": {
         must("ready", !fact.isReady, "it says it has loaded, and begins to");
+        must("quiet", me.asked > 0, "it begins to load, and nobody has asked");
+        me.asked--;
         me.isLoading = true;
         me.isStale = false;
         break;
@@ -229,6 +240,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "a load has changed the store after destroy()",
         );
         Object.assign(me, NO_NEWS, { meanwhile: undefined });
+        // The second read tells nobody that it is over.
+        if (!me.isLoading) me.misses = 0;
         break;
       }
       case "write": {
@@ -297,7 +310,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "missed": {
-        me.isUnread = true;
+        if (me.isLoading) me.isUnread = true;
+        else me.misses++;
         break;
       }
       case "unread": {
@@ -315,7 +329,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // A change that still waits in another tab may be taken back there: no news then.
         for (const it of [me, ...others])
           if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
-        me.isStale = me.isLoading;
+        me.isStale = true;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
         Object.assign(me, { misses: 0, isUnread: false });
         // Open: what another tab has on its way may come after it.
@@ -367,6 +381,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     isReset,
   }: Extract<Fact, { is: "changed" }>) {
     for (const it of instances.values()) {
+      if (tab === it.tab && isReset) it.asked++;
       if (tab !== it.tab || it.isOver || it.isOutdated) continue;
       const { name, keys } = it;
       if (isReset) {

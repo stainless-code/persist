@@ -1,3 +1,5 @@
+import type { SecondReadSource } from "./second-read";
+
 // Library core — ZERO value imports by design (enforced by a test). Adapters
 // under `./codecs|backends|transport|sources|frameworks/` each map 1:1 to a
 // package entry point; consumers import them directly — no barrel, so every
@@ -476,7 +478,11 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * later, that moment is longer.
    */
   rehydrate: () => Promise<void> | void;
-  /** `false` while a (re)hydrate is in flight; subscribe-writes are gated on it. */
+  /**
+   * `false` while a (re)hydrate is in flight; subscribe-writes are gated on it. It stays
+   * `true` when a change reads again after a load that couldn't, and no listener hears of
+   * that: the app is in use.
+   */
   hasHydrated: () => boolean;
   /** Listen for hydration START (per (re)hydrate). Returns an unsubscribe fn. */
   onHydrate: (fn: (state: TState) => void) => () => void;
@@ -1361,6 +1367,9 @@ export function persistSource<TState, TPersistedState = TState>(
   }
 
   let hasHydratedFlag = false;
+  /** The latest load is the second one after one that failed. The app keeps its page. */
+  let isQuiet = false;
+  const { onSecondRead } = source as SecondReadSource;
   let isLoading = false;
   /** Those who wait for the end of loading. */
   const loadWaiters = new Set<() => void>();
@@ -1809,7 +1818,7 @@ export function persistSource<TState, TPersistedState = TState>(
       tellNow();
       if (hasMissed !== true) return;
       hasMissed = "again";
-      void hydrate();
+      void hydrate(true);
       // What is saved wins, as in every load. With nothing there, this is saved.
       writeAfterLoad = true;
       setSaveStatus("saving");
@@ -1949,7 +1958,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (version !== hydrationVersion) return;
     // A load that is on its way may have read what was removed. And there may be an entry
     // again, also one that this tab has saved before it heard of the removal.
-    if (isLoading) return hydrate();
+    if (isLoading) return hydrate(isQuiet);
     if (!isReset) return;
     const [mine, generation] = [known, writeGeneration];
     const entry = await peekSafely();
@@ -2149,7 +2158,8 @@ export function persistSource<TState, TPersistedState = TState>(
     hasHydratedFlag = true;
     endLoading();
     if (lookAgain) lookForNewer();
-    tellAll(finishHydrationListeners);
+    if (isQuiet) onSecondRead?.(false);
+    else tellAll(finishHydrationListeners);
   };
 
   // Returns the hydrate promise so `rehydrate()` (and the initial hydrate) can
@@ -2195,12 +2205,13 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   };
 
-  const hydrate = async (): Promise<void> => {
+  const hydrate = async (isSecond = false): Promise<void> => {
     if (!storage) return;
     tellNow();
 
     const currentVersion = ++hydrationVersion;
     hasHydratedFlag = isWritingBack = false;
+    isQuiet = isSecond;
     if (!isLoading) writeAfterLoad = false;
     isLoading = true;
     // A pending throttled write predates this hydrate — cancel it (a stale
@@ -2222,7 +2233,8 @@ export function persistSource<TState, TPersistedState = TState>(
     let hasRead = false;
 
     try {
-      tellAll(hydrationListeners);
+      if (isQuiet) onSecondRead?.(true);
+      else tellAll(hydrationListeners);
 
       const { name } = options;
       const start = era;
@@ -2439,8 +2451,8 @@ export function persistSource<TState, TPersistedState = TState>(
       tell("cleared");
       return removal;
     },
-    rehydrate: hydrate,
-    hasHydrated: () => hasHydratedFlag,
+    rehydrate: () => hydrate(),
+    hasHydrated: () => hasHydratedFlag || isQuiet,
     onHydrate,
     onFinishHydration,
     getOptions: () => options,
