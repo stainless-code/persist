@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: framework
   library: "@stainless-code/persist"
-  library_version: "0.8.1"
+  library_version: "0.9.0"
   framework: "solid"
 requires:
   - persist
