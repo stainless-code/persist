@@ -58,6 +58,8 @@ type Seen = Extract<Fact, { is: "seen" }>;
 interface Broken {
   law: Law;
   why: string;
+  /** See `Name`. */
+  hasMetStart?: boolean;
 }
 
 /** What is so for one name in the storage since everything was at rest the last time. */
@@ -84,6 +86,10 @@ interface Name {
   isLate: boolean;
   /** Which instance of the newer version has written, while the old one was listening. */
   newer: number;
+  /** The entry is what a tab has started with, and nobody has changed it. */
+  isStart: boolean;
+  /** A tab has heard of such an entry while a change waited there. */
+  hasMetStart: boolean;
 }
 interface Instance {
   tab: number;
@@ -134,6 +140,7 @@ interface Instance {
 const READY = "it doesn't say whether the first load has ended";
 const NO_NEWS = { hasNews: false, base: undefined };
 const QUIET = {
+  hasMetStart: false,
   wish: undefined,
   isNews: false,
   isWritten: false,
@@ -145,8 +152,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   const names = new Map<string, Name>();
   const instances = new Map<number, Instance>();
   let broken: Broken | undefined;
-  const must = (law: Law, isKept: boolean, why: string) => {
-    if (!isKept) broken ??= { law, why };
+  const must = (law: Law, isKept: boolean, why: string, name?: Name) => {
+    if (!isKept) broken ??= { law, why, hasMetStart: name?.hasMetStart };
   };
 
   const isMixed = setup.tabs === "old and new";
@@ -197,8 +204,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !it.isStartUnknown &&
           !!fact.entry &&
           isDefault(fact.entry as Slice) &&
-          othersOf(it).every(({ hasChanged }) => !hasChanged);
-        if (!isStart) name.wish = undefined;
+          name.isStart;
+        if (isStart) name.hasMetStart = true;
+        else name.wish = undefined;
       }
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
@@ -212,6 +220,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isOff: false,
         isLate: false,
         newer: -1,
+        isStart: false,
       };
       names.set(fact.name, name);
       const hasNone = setup.storage === "none";
@@ -313,6 +322,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         me.misses = 0;
         // Whoever goes back to it has no news, and the change of another tab stays.
         if (slice && !isMigration) me.base = slice as Slice;
+        name.isStart = !me.hasChanged && !me.isStartUnknown;
         name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
@@ -518,6 +528,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       "saved",
       !isSure || has(entry, slice),
       `${text(slice)} is called saved, and the entry is ${text(entry)}`,
+      name,
     );
   }
 
@@ -570,6 +581,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "kept",
           !wish || isLeft || has(entry, wish),
           `the last change made it ${text(wish)}, and the entry is ${text(entry)}`,
+          name,
         );
         if (entry && !isOther(entry))
           for (const { slice } of mine)
@@ -603,7 +615,7 @@ interface Known {
   setup: Partial<Setup>;
   actions: object[];
   /** Whether it can be the reason in another history, too. */
-  mayBe: (history: History & { facts: Fact[] }) => boolean;
+  mayBe: (broken: Broken) => boolean;
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
@@ -618,13 +630,7 @@ const KNOWN: Record<string, Known> = {
       { do: "wait", ms: 50 },
       { do: "set", tab: 1, field: "a", to: 2 },
     ],
-    mayBe: ({ setup, facts }) =>
-      setup.storage === "text" &&
-      setup.throttleMs !== undefined &&
-      facts.some(
-        (fact) =>
-          fact.is === "heard" && !!fact.entry && isDefault(fact.entry as Slice),
-      ),
+    mayBe: ({ hasMetStart }) => !!hasMetStart,
   },
 };
 
@@ -640,6 +646,18 @@ const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
       { do: "destroy" },
       { do: "set", tab: 1, field: "a", to: 1 },
       { do: "destroy", tab: 1 },
+    ],
+  },
+  "a change that waits, when defaults come from a tab that went back to them": {
+    setup: { tabs: "two", throttleMs: 50 },
+    actions: [
+      { do: "rest" },
+      { do: "set", field: "a", to: 1 },
+      { do: "set", field: "a", to: 0 },
+      { do: "wait", ms: 50 },
+      { do: "destroy" },
+      { do: "set", tab: 1, field: "a", to: 2 },
+      { do: "arrive", which: 0 },
     ],
   },
   "a change while the start is being saved after a failed read": {
@@ -799,7 +817,7 @@ async function check({ setup, actions }: History) {
   if (!broken) return;
   const { law, why } = broken;
   const isKnown = Object.values(KNOWN).some(
-    ({ laws, mayBe }) => laws.includes(law) && mayBe({ setup, actions, facts }),
+    ({ laws, mayBe }) => laws.includes(law) && mayBe(broken),
   );
   if (isKnown && !LAWS_HISTORY) return;
   const [words, place] = LAWS[law];
