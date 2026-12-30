@@ -37,12 +37,13 @@ Persist can't tell, and what was saved wins, if:
 - something has changed before the first read was over, even something that isn't saved
 - your state is a list, a text or a number, and not an object with fields
 - a value is an object of your own class
-- a value has the same content in another order
-- another tab or `rehydrate()` starts a load during the second read
+- a value is a `Date` and you save as JSON, or a value inside of another one is `undefined` at the start
+- the saved value is your starting value with its keys or `Set` items in another order
+- another tab or `rehydrate()` starts a load while it reads again
 
-With a [`merge`](/reference/options) of your own, that one decides. [Forms](/guides/drafts) go field by field instead.
+With a [`merge`](/reference/options) of your own, that one decides. In a [form](/guides/drafts), what somebody types in a field stays, even if the saved draft has other text there.
 
-If the second read fails too, the change is saved, and replaces what is there. That is what happens [with a wrong key](/guides/encrypt#with-the-wrong-key). If it can't be saved either, the next change reads again first. If the second read finds data of a newer version of your app, that stays, and [this tab stops saving](/guides/change-the-shape#a-tab-that-is-still-open). Your page stays as it is: `hasHydrated()` stays `true` meanwhile, and `onHydrate` and `onFinishHydration` don't call you again.
+If reading again fails too, the change is saved, and replaces what is there. That is what happens [with a wrong key](/guides/encrypt#with-the-wrong-key). If it can't be saved either, the next change reads again first. If reading again finds data of a newer version of your app, that stays, and [this tab stops saving](/guides/change-the-shape#a-tab-that-is-still-open). While it reads again, your page stays as it is: `hasHydrated()` stays `true`, and `onHydrate` and `onFinishHydration` don't call you again.
 
 - **In a storage that keeps objects,** such as IndexedDB, an object that Persist can't look into always counts as changed. That is an object of your own class, an `ArrayBuffer`, or a list with gaps. With JSON, the text is compared, so this only matters after a failed read, as above.
 - **Data of [another version](/guides/change-the-shape#if-you-forget-it) stays** if you have no `migrate`, until something that you save changes. A broken entry, such as half a JSON text, is replaced with the next change of anything.

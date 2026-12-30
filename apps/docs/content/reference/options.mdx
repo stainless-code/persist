@@ -118,6 +118,6 @@ const saved = persistStore(store, options);
 | `saved.getOptions()` | Returns the current options |
 | `saved.destroy()` | Stops listening, and writes what was still waiting. While it loads, [call `flush()` first](/concepts/load-and-save) |
 
-`onFinishHydration` calls you after each load that the start, you or another tab has asked for. After [a load that couldn't read](/concepts/load-and-save), the next change reads again, and that one it doesn't tell. If you pass on what is loaded, such as the language, listen to your store instead: `store.subscribe(…)` hears of every load.
+`onFinishHydration` calls you after each load that the start, you or another tab has asked for. After [a load that couldn't read](/concepts/load-and-save), the next change reads again, and `onFinishHydration` isn't called for it. If you pass on what is loaded, such as the language, listen to your store instead: `store.subscribe(…)` hears of every load.
 
 For your UI, take [the signal](/frameworks) instead of `hasHydrated`: it tells your framework when to draw again.

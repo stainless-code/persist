@@ -438,8 +438,8 @@ export interface PersistApi<TState, TPersistedState = TState> {
   /**
    * Replace options while the app runs. An `undefined` is ignored. `name`, `storage`,
    * `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and
-   * another one throws: with another name, the state of now would be saved there. To
-   * change the user, `destroy()` this, empty the store, and attach it again.
+   * another one throws: with another name, the state of now would be saved there. For
+   * another user, load the page anew: https://stainless-code.com/persist/guides/several-users
    */
   setOptions: (
     options: Partial<
@@ -2447,7 +2447,7 @@ export function persistSource<TState, TPersistedState = TState>(
       for (const key of FIXED_OPTIONS) {
         if (other[key] === undefined || other[key] === options[key]) continue;
         throw new Error(
-          `[persistStore] \`${key}\` of '${options.name}' is fixed from the start. Call destroy(), then attach the store again: https://stainless-code.com/persist/guides/several-users`,
+          `[persistStore] \`${key}\` of '${options.name}' is fixed from the start. Call destroy(), then attach the store again. For another user: https://stainless-code.com/persist/guides/several-users`,
         );
       }
       change(newOptions);

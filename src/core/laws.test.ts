@@ -30,7 +30,10 @@ const LAWS = {
   ],
   ready: ["Says whether the saved state is in", OPTIONS],
   again: ["reads it again before it saves for the first time", LOAD_AND_SAVE],
-  quiet: ["`hasHydrated()` stays `true` meanwhile", LOAD_AND_SAVE],
+  quiet: [
+    "your page stays as it is: `hasHydrated()` stays `true`",
+    LOAD_AND_SAVE,
+  ],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
