@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { persistForm as persistHookForm } from "../src/adapters/sources/react-hook-form";
 import { persistForm as persistTanStackForm } from "../src/adapters/sources/tanstack-form";
 import { createStorage, identityCodec } from "../src/core/persist-core";
+import { until } from "../src/testing/until";
 
 interface Job {
   id: number;
@@ -18,21 +19,47 @@ interface Props {
   onSend?: () => Promise<void> | void;
 }
 
-const disk = new Map<string, unknown>();
 let wait = 0;
+let isReading = false;
+/** With it, a read answers when the test says so. */
+let hold: (() => Promise<void>) | undefined;
 const pause = (ms = 0) => new Promise<void>((done) => setTimeout(done, ms));
 const settle = (ms = 5) => act(() => pause(ms));
-const storage = createStorage<unknown, any>(
-  () => ({
-    getItem: async (name) => {
-      if (wait > 0) await pause(wait);
-      return (structuredClone(disk.get(name)) as any) ?? null;
+/** A server that answers when the test says so. */
+const makeServer = () => {
+  let answer!: () => void;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  const server = {
+    isAsked: false,
+    answer,
+    send() {
+      server.isAsked = true;
+      return answered;
     },
-    setItem: async (name, value) => void disk.set(name, structuredClone(value)),
-    removeItem: async (name) => void disk.delete(name),
-  }),
-  identityCodec(),
-)!;
+  };
+  return server;
+};
+const createDisk = () => {
+  const entries = new Map<string, unknown>();
+  const storage = createStorage<unknown, any>(
+    () => ({
+      getItem: async (name) => {
+        isReading = true;
+        if (wait > 0) await pause(wait);
+        await hold?.();
+        isReading = false;
+        return (structuredClone(entries.get(name)) as any) ?? null;
+      },
+      setItem: async (name, value) =>
+        void entries.set(name, structuredClone(value)),
+      removeItem: async (name) => void entries.delete(name),
+    }),
+    identityCodec(),
+  )!;
+  return { entries, storage };
+};
+/** Each test has its own: a form of the last one may still save after it was closed. */
+let { entries: disk, storage } = createDisk();
 const FIELDS = ["title", "text"] as const;
 const save = (id: number, state: Partial<Job>) =>
   disk.set(`job:${id}`, { state, version: 0, timestamp: Date.now() });
@@ -169,8 +196,9 @@ function TanStackPlain({ onSend }: PlainProps) {
 }
 
 beforeEach(() => {
-  disk.clear();
+  ({ entries: disk, storage } = createDisk());
   wait = 0;
+  hold = undefined;
 });
 afterEach(cleanup);
 
@@ -240,13 +268,15 @@ describe.each([
   });
 
   it("is gone when the page closes while the form is on its way", async () => {
-    const view = await open({ job: job(1), onSend: () => pause(20) });
+    const server = makeServer();
+    const view = await open({ job: job(1), onSend: server.send });
     await view.type("text", "Dear team");
     fireEvent.click(view.button());
-    await settle();
+    await act(() => until(() => server.isAsked));
     view.unmount();
     expect(saved(1)?.text).toBe("Dear team");
-    await settle(40);
+    server.answer();
+    await act(() => until(() => !saved(1)));
     expect(saved(1)).toBeUndefined();
   });
 
@@ -269,12 +299,14 @@ describe.each([
     ["comes in after sending failed", true],
   ])("%s", async (__, isOffline) => {
     save(1, { title: "Job 1", text: "Old text" });
-    wait = 30;
+    const reading = makeServer();
+    hold = reading.send;
+    const server = makeServer();
     const view = render(
       <Form
         job={job(1)}
         onSend={async () => {
-          await pause(60);
+          await server.send();
           if (isOffline) throw new Error("offline");
         }}
       />,
@@ -283,10 +315,21 @@ describe.each([
     await settle(2);
     fireEvent.change(input("title"), { target: { value: "New" } });
     fireEvent.click(view.getByRole("button"));
-    await settle(45);
+    await act(() => until(() => server.isAsked));
+    reading.answer();
+    await act(() => until(() => !isReading));
+    await settle();
     expect(view.getByRole<HTMLButtonElement>("button").disabled).toBe(true);
     expect(saved(1)?.text).toBe("Old text");
-    await settle(60);
+    server.answer();
+    await act(() =>
+      until(() =>
+        isOffline
+          ? saved(1)?.title === "New"
+          : !saved(1) && input("text").value === "",
+      ),
+    );
+    await settle();
     if (isOffline) {
       expect(input("title").value).toBe("New");
       expect(input("text").value).toBe("Old text");
@@ -462,7 +505,8 @@ describe("a draft", () => {
     "in the default storage is gone when the page closed while it was sent, with %s",
     async (_, Form) => {
       localStorage.clear();
-      const view = render(<Form onSend={() => pause(20)} />);
+      const server = makeServer();
+      const view = render(<Form onSend={server.send} />);
       await settle();
       fireEvent.change(view.getByLabelText("text"), {
         target: { value: "Dear team" },
@@ -470,10 +514,11 @@ describe("a draft", () => {
       await settle();
       expect(localStorage.getItem("plain")).toContain("Dear team");
       fireEvent.click(view.getByRole("button"));
-      await settle();
+      await act(() => until(() => server.isAsked));
       view.unmount();
       expect(localStorage.getItem("plain")).toContain("Dear team");
-      await settle(40);
+      server.answer();
+      await act(() => until(() => !localStorage.getItem("plain")));
       expect(localStorage.getItem("plain")).toBeNull();
     },
   );
@@ -486,7 +531,7 @@ describe("a draft", () => {
     fireEvent.click(view.getByRole("button"));
     await settle(2);
     view.unmount();
-    await settle(120);
+    await act(() => until(() => !saved(1)));
     expect(saved(1)).toBeUndefined();
   });
 

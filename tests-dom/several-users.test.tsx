@@ -28,6 +28,7 @@ import { persistProxy } from "../src/adapters/sources/valtio";
 import { persistStore as persistZustand } from "../src/adapters/sources/zustand";
 import { createPersistRegistry, createStorage, jsonCodec } from "../src/core";
 import type { PersistApi, PersistOptions, StateStorage } from "../src/core";
+import { until } from "../src/testing/until";
 
 // Runs the code of the guide, word for word, with each store.
 
@@ -465,9 +466,13 @@ describe("the placeholder of the guide", () => {
   /** A server that answers when `answer` is called. */
   const makeServer = () => {
     const waiting: (() => void)[] = [];
+    let times = 0;
     return {
+      /** React runs the effect of a page, which asks, a moment after it is there. */
+      isAsked: (count: number) => until(() => times === count),
       ask: (user: string, signal?: AbortSignal | null) =>
         new Promise<string>((resolve, reject) => {
+          times++;
           waiting.push(() => resolve(`${user}’s`));
           signal?.addEventListener("abort", () =>
             reject(signal.reason as Error),
@@ -504,15 +509,16 @@ describe("the placeholder of the guide", () => {
       shown = user;
       return effect();
     });
-    await settle();
+    await server.isAsked(1);
     await server.answer();
     expect(app.cart.state.items).toEqual(["guest’s"]);
     await changeUser("bea");
-    await settle();
+    await server.isAsked(2);
     await changeUser("cy");
-    await settle();
+    await server.isAsked(3);
     await server.answer();
     expect(asked).toHaveLength(3);
+    await until(() => localStorage.getItem("app:cart:cy"));
     expect((await app.has("app:cart:cy"))?.items).toEqual(["cy’s"]);
     expect(await app.has("app:cart:bea")).toBeUndefined();
   });
@@ -575,13 +581,14 @@ describe("the placeholder of the guide", () => {
           void server.ask(user, page.signal).then(app.add, () => {});
           return () => isCancelled && page.abort();
         });
-        await settle();
+        await server.isAsked(1);
         await server.answer();
         await changeUser("bea");
-        await settle();
+        await server.isAsked(2);
         await changeUser("cy");
-        await settle();
+        await server.isAsked(3);
         await server.answer();
+        await until(() => localStorage.getItem("app:cart:cy")?.includes("cy"));
         // Persist can't tell whose answer it is. So the guide says to cancel it.
         const items = (await app.has("app:cart:cy"))?.items;
         expect(items).toEqual([...(isCancelled ? [] : ["bea’s"]), "cy’s"]);

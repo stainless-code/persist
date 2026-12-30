@@ -235,7 +235,8 @@ describe("nodeFsStateStorage", () => {
           });
         })();
       }
-    });
+      // Hundreds of real files: a busy machine takes longer than the usual limit.
+    }, 30_000);
   }
 
   it(

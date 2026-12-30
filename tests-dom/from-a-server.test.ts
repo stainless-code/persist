@@ -44,6 +44,7 @@ import type { HydrationSignal } from "../src/core/hydration";
 import { toHydrationSignal } from "../src/core/hydration";
 import { createJSONStorage, persistSource } from "../src/core/persist-core";
 import { createMockSource } from "../src/testing/mock-source";
+import { until } from "../src/testing/until";
 
 /** Shows `<p>page</p>` when hydrated, and `<i>placeholder</i>` before. */
 interface Framework {
@@ -328,9 +329,11 @@ const attach = (options: object) => {
     persistSource(source, { name: "k", onError() {}, ...options }),
   )!;
 };
+let answer: () => void = () => {};
+/** Answers when `answer` is called, so never before the page shows that it waits. */
 const slowStorage = () =>
   createJSONStorage<{ count: number }>(() => ({
-    getItem: () => new Promise((resolve) => setTimeout(resolve, 20, null)),
+    getItem: () => new Promise((resolve) => (answer = () => resolve(null))),
     setItem: async () => {},
     removeItem: async () => {},
   }));
@@ -411,6 +414,9 @@ describe.each(Object.entries(frameworks))("%s", (name, framework) => {
     root.innerHTML = await renderOnServer(framework, stores["no storage"]!);
     const texts = watch(root);
     await framework.start(stores["a storage that answers later"]!, root, true);
+    await until(() => texts.includes(PLACEHOLDER));
+    answer();
+    await until(() => texts.at(-1) === PAGE);
     await settle();
     expect(texts.filter(Boolean)).toEqual([PAGE, PLACEHOLDER, PAGE]);
     expect(complaints).toEqual([]);
@@ -421,6 +427,9 @@ describe.each(Object.entries(frameworks))("%s", (name, framework) => {
     document.body.append(root);
     const texts = watch(root);
     await framework.start(stores["a storage that answers later"]!, root, false);
+    await until(() => texts.includes(PLACEHOLDER));
+    answer();
+    await until(() => texts.at(-1) === PAGE);
     await settle();
     expect(texts.filter(Boolean)).toEqual([PLACEHOLDER, PAGE]);
     expect(complaints).toEqual([]);
