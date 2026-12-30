@@ -2,7 +2,7 @@
 // that Node loads one copy of the core for both. Run `bun run build` first. CI runs it
 // in the oldest Node that the packages support.
 const { createRequire } = require("node:module");
-const { join, resolve } = require("node:path");
+const { posix, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
 // Plain Node can't load these with `import` either: native modules, and a Svelte file.
@@ -22,7 +22,7 @@ async function main() {
     const requireFrom = createRequire(manifest);
     for (const [entry, target] of Object.entries(entries)) {
       if (entry === "./package.json") continue;
-      const id = join(name, entry);
+      const id = posix.join(name, entry);
       // The first condition that fits counts, so TypeScript must meet `types` first.
       const conditions = Object.keys(target);
       if (
