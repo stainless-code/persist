@@ -14,7 +14,7 @@ sources:
 
 # Node filesystem backend
 
-Exports **`nodeFsStateStorage({ dir })` only** — compose with `createStorage` + a codec. One file per key; sanitized name + **djb2 hash** suffix (collision-safe). Refuses keys that sanitize to `.` / `..` / `""`. ENOENT → null / no-op remove.
+Exports **`nodeFsStateStorage({ dir })` only** — compose with `createStorage` + a codec. One file per key; sanitized name + **djb2 hash** suffix (collision-safe). Refuses keys that sanitize to `.` / `..` / `""`. ENOENT → null / no-op remove. Calls for one name run in order, in the whole process; a write goes to a temporary file (`.persist-*.tmp`) that then replaces the entry, so a failed one leaves the last good entry.
 
 ## Minimal wiring
 
