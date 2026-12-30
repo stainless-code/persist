@@ -189,8 +189,10 @@ export interface PersistOptions<TState, TPersistedState = TState> {
   ) => TPersistedState | Promise<TPersistedState>;
   /**
    * Combine persisted state with current state on hydrate.
-   * @default shallow spread of persisted over current (`persistAtom` replaces
-   * instead — a spread would corrupt primitive atom values)
+   * @default shallow spread of persisted over current for objects. A list, a number, a
+   * text or a `Map` is taken as it was saved, and so is everything with `persistAtom`. A
+   * saved value of another kind than the state isn't loaded, and `onError` hears of it. A
+   * saved `null` or `false` over an object says that there was nothing to save.
    */
   merge?: (persistedState: unknown, currentState: TState) => TState;
   /**
@@ -873,17 +875,42 @@ export function createSessionStorage<S>(
   return createJSONStorage<S>(() => sessionStorage, options);
 }
 
+/** A list, a `Map`, a `Set` or a `Date`, which have no fields to go through. Otherwise its type. */
+const kindOf = (value: unknown) =>
+  Array.isArray(value)
+    ? Array
+    : ([Map, Set, Date].find((kind) => value instanceof kind) ?? typeof value);
+
+/** What 0.8.0 has made of a text, a number or a boolean: `{ 0: "h", 1: "i" }`, or `{}`. */
+const isDamaged = (saved: unknown) =>
+  !!saved &&
+  kindOf(saved) === "object" &&
+  Object.keys(saved).every((key, i) => key === `${i}`);
+
 /**
  * Default merge: shallow-spread persisted over current. Single definition
  * referenced by both the options initializer and the hydrate fallback.
+ *
+ * Only two objects have fields to spread. Any other state is taken as it was saved. A saved
+ * value of another kind can't replace an object or a list: the app would find a store that
+ * is none. It isn't loaded then, as with a broken entry.
  */
 const shallowSpreadMerge = <TState>(
   persistedState: unknown,
   currentState: TState,
-): TState => ({
-  ...currentState,
-  ...(persistedState as Partial<TState>),
-});
+): TState => {
+  const saved = persistedState as TState;
+  if (currentState == null) return saved;
+  const kind = kindOf(currentState);
+  const isValue = typeof currentState !== "object";
+  // Such as from `partialize: (state) => state.draft && { … }`: there was nothing to save.
+  if (!isValue && !saved) return currentState;
+  if (isValue ? isDamaged(saved) : kindOf(saved) !== kind)
+    throw new Error(
+      "[persistStore] What is saved is another kind of value than the state. Add `merge`.",
+    );
+  return kind === "object" ? { ...currentState, ...saved } : saved;
+};
 
 /**
  * Spread `patch` into `base` skipping explicit `undefined` values, so a caller

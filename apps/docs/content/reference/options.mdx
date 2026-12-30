@@ -74,7 +74,18 @@ persistStore(store, {
 });
 ```
 
-`persistAtom` replaces the whole value instead, because an atom can also hold a number or a text.
+A state that is a list, a number or a text is taken as it was saved. `persistAtom` always does that, because an atom can hold any of them.
+
+If `partialize` returns another kind of value than your state, such as only a text, nobody knows where it belongs. Then nothing is loaded, and `onError` hears of it, until you say it:
+
+```ts
+persistStore(store, {
+  name: "app:token",
+  storage,
+  partialize: (state) => state.token,
+  merge: (token, current) => ({ ...current, token: token as string }),
+});
+```
 
 ## What you get back
 
