@@ -223,7 +223,11 @@ const places: Record<string, () => Promise<Place>> = {
   },
 };
 
-const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+/** In turns, not at once: after a stall, a single timer would be over before the others. */
+const settle = async (ms = 40) => {
+  for (let i = 0; i < ms; i++)
+    await new Promise((resolve) => setTimeout(resolve, 1));
+};
 /** Looks again and again, so that a busy machine only makes it slower. */
 const until = async (isDone: () => boolean | Promise<boolean>) => {
   const end = Date.now() + 4000;
