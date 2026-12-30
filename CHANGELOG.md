@@ -1,5 +1,49 @@
 # @stainless-code/persist
 
+## 0.8.0
+
+### Minor Changes
+
+- [#112](https://github.com/stainless-code/persist/pull/112) [`f5f4fee`](https://github.com/stainless-code/persist/commit/f5f4feeb661fd43151a61bc9fc2c7d8a8aaf6873) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **`setOptions` no longer takes another `name`, `storage`, `registry`, `crossTab` or `crossTabEventTarget`.** They are fixed from the start, and another one throws an error. With another name, the state of now was saved there, so the next user could get what the last one had left. And a `registry` that came later was never used.
+
+  ```ts
+  // before
+  saved.setOptions({ name: `app:cart:${userId}` });
+  await saved.rehydrate();
+
+  // after
+  await saved.flush();
+  saved.destroy();
+  emptyCart();
+  saved = persistStore(cart, { name: `app:cart:${userId}`, storage });
+  ```
+
+  [The guide about several users](https://stainless-code.com/persist/guides/several-users) has it for all stores of an app.
+
+  **`onRehydrateStorage` is gone.** Take `onFinishHydration` for your code, and `useHydrated` for your UI.
+
+  ```ts
+  // before
+  persistStore(cart, {
+    name: "app:cart",
+    storage,
+    onRehydrateStorage: () => (state, error) => {
+      if (error) report(error);
+      else start();
+    },
+  });
+
+  // after
+  const saved = persistStore(cart, {
+    name: "app:cart",
+    storage,
+    onError: report,
+  });
+  saved.onFinishHydration(start);
+  ```
+
+  `onFinishHydration` also calls you when loading failed. In plain JavaScript, a warning during development tells you if a store still has the old option.
+
 ## 0.7.3
 
 ### Patch Changes
