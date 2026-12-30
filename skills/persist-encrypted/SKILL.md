@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: composition
   library: "@stainless-code/persist"
-  library_version: "0.8.1"
+  library_version: "0.9.0"
 requires:
   - persist
 sources:
@@ -16,7 +16,7 @@ sources:
 
 **Not a `StorageCodec`.** Wraps an inner string `StateStorage` with WebCrypto AES-GCM (`base64(iv).base64(ct)`). Returns `undefined` if `crypto.subtle` missing. Stack with compression: **compress → encrypt**.
 
-Decrypt failure (wrong key / tamper) → backend `getItem` **rejects** → `onError` phase `"hydrate"` — **not** the codec `clearCorruptOnFailure` path. (A broken text reaches `onError` as `"hydrate"` too, but loads as if nothing was there.)
+With a wrong key, the first save tries to load once more and then **replaces the old entry**. If the right key may come back, `destroy()` the store in `onError` (phase `"hydrate"`) and attach it again with that key. Decrypt failure (wrong key / tamper) → backend `getItem` **rejects** → `onError` phase `"hydrate"` — **not** the codec `clearCorruptOnFailure` path. (A broken text reaches `onError` as `"hydrate"` too, but loads as if nothing was there.)
 
 ## Minimal wiring
 

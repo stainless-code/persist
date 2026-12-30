@@ -49,6 +49,8 @@ export interface Setup {
   skipsDefaults: boolean;
   /** The app's `skipPersist` throws while `a` is 3. */
   isFragile?: boolean;
+  /** The app changes something that is saved when Persist calls it here, a few times. */
+  reactsTo?: "loading" | "loaded" | "status" | "error";
 }
 
 /** What passes after an action: `all` is every microtask that needs no answer. */
@@ -86,14 +88,25 @@ export type Fact =
       isReset: boolean;
     }
   | {
-      is: "outdated" | "cleared" | "told" | "failed" | "unread" | "faulty";
+      is:
+        | "outdated"
+        | "cleared"
+        | "told"
+        | "failed"
+        | "missed"
+        | "unread"
+        | "faulty";
       at: number;
     }
   /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
   | { is: "loading" | "loaded"; at: number; isReady: boolean }
+  | { is: "read"; at: number; isNewer: boolean }
   | { is: "merged"; at: number }
-  /** A tab loads again, because the app or the news of another tab wants it. */
-  | { is: "heard"; tab: number; name: string }
+  /**
+   * A tab loads again, because the app or the news of another tab wants it. `entry` is what
+   * that other tab has saved.
+   */
+  | { is: "heard"; tab: number; name: string; entry?: Entry }
   | { is: "write"; at: number; slice: Entry; isMigration: boolean }
   | { is: "destroyed"; at: number }
   /** What `flush()` says, unless something has changed since it was called. */
@@ -209,6 +222,16 @@ export async function play(
     }
   };
 
+  const isNewer = (raw: unknown, tab: number): boolean => {
+    try {
+      const entry =
+        typeof raw === "string" ? JSON.parse(raw.replace(/^#*/, "")) : raw;
+      return entry.version > versionOf(tab);
+    } catch {
+      return false; // None, or a broken one.
+    }
+  };
+
   // One line for all answers, as IndexedDB has. A text is coded in its own time.
   const answer = <T>(work: () => T): T | Promise<T> =>
     isSlow
@@ -243,7 +266,12 @@ export async function play(
           if (!hearers.has(other)) return;
           // A removal is the reset of the app then, and no load.
           if (event.newValue !== null || !setup.skipsDefaults)
-            tell({ is: "heard", tab: other.tab, name: event.key });
+            tell({
+              is: "heard",
+              tab: other.tab,
+              name: event.key,
+              entry: read(disk.get(event.key), other.tab),
+            });
           other.hear(channel === undefined ? event : { data: event });
         });
   };
@@ -339,8 +367,19 @@ export async function play(
     const name = `${keys.join("")}:${user}`;
     let isMigration = false;
     let isInCall = true;
-    const write = (raw: unknown) =>
+    let isBusy = false;
+    let reactions = 0;
+    const react = (what: Setup["reactsTo"]) => {
+      // Inside of an own call of the app, nobody could tell which of the two came first.
+      const isOwnCall = isInCall || isBusy;
+      if (setup.reactsTo !== what || isOwnCall || reactions === 3) return;
+      change(tab, { [keys[0]!]: ++reactions });
+    };
+    const write = (raw: unknown) => {
       tell({ is: "write", at, slice: read(raw, tab.id), isMigration });
+      // It writes once. A second read doesn't tell when it is over.
+      isMigration = false;
+    };
     const noting = (is: "failed" | "unread", call: () => any) => {
       const fail = (error: unknown) => {
         tell({ is, at });
@@ -354,8 +393,16 @@ export async function play(
       }
     };
     const storage: StateStorage<any> = {
-      getItem: (itsName) =>
-        noting("unread", () => tab.storage.getItem(itsName)),
+      getItem(itsName) {
+        const isRead = <T>(raw: T): T => {
+          // An answer that was overtaken may bring what is gone by now.
+          const isThere = isNewer(disk.get(itsName), tab.id);
+          tell({ is: "read", at, isNewer: isThere && isNewer(raw, tab.id) });
+          return raw;
+        };
+        const raw = noting("unread", () => tab.storage.getItem(itsName));
+        return raw instanceof Promise ? raw.then(isRead) : isRead(raw);
+      },
       setItem(itsName, value) {
         write(value);
         return noting("failed", () => tab.storage.setItem(itsName, value));
@@ -414,7 +461,12 @@ export async function play(
         tell({ is: "merged", at });
         return { ...state, ...(saved as Slice) };
       },
-      onError: () => tell({ is: "told", at }),
+      onError(error) {
+        tell({ is: "told", at });
+        // Only a load tells it. A look that fails says nothing.
+        if ((error as Error).message === "no read") tell({ is: "missed", at });
+        react("error");
+      },
       onOutdated: () => tell({ is: "outdated", at }),
       crossTab: hasChannel || setup.tabs === "two",
       ...(channel && { crossTabEventTarget: channel.crossTabEventTarget }),
@@ -439,10 +491,15 @@ export async function play(
     const tellLoading = () =>
       tell({ is: "loading", at, isReady: api.hasHydrated() });
     tellLoading();
-    api.onHydrate(tellLoading);
+    api.onHydrate(() => {
+      tellLoading();
+      react("loading");
+    });
+    api.onSaveStatus(() => react("status"));
     api.onFinishHydration(() => {
       isMigration = false;
       tell({ is: "loaded", at, isReady: api.hasHydrated() });
+      react("loaded");
     });
     /** Whatever the app's own code throws. */
     const finish = (what: string, work: () => void) => {
@@ -454,6 +511,7 @@ export async function play(
     };
     const end = () => {
       tell({ is: "destroyed", at });
+      isBusy = true;
       finish("destroy()", api.destroy);
       if (channel) channel.close();
     };
@@ -463,7 +521,13 @@ export async function play(
       isInCall = false;
       tell({ is: "cleared", at });
     };
-    tab.live.push({ at, name, keys, api: { ...api, clearStorage }, end });
+    const rehydrate = () => {
+      isBusy = true;
+      void api.rehydrate();
+      isBusy = false;
+    };
+    const mine = { ...api, clearStorage, rehydrate };
+    tab.live.push({ at, name, keys, api: mine, end });
   };
   const attachAll = (tab: (typeof tabs)[0], user: 0 | 1) => {
     if (setup.parts === 1) return attach(tab, ["a", "b"], user);

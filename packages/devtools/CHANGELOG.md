@@ -1,5 +1,13 @@
 # @stainless-code/persist-devtools
 
+## 0.1.2
+
+### Patch Changes
+
+- [#161](https://github.com/stainless-code/persist/pull/161) [`4a45a12`](https://github.com/stainless-code/persist/commit/4a45a125fbeecb5a782e6b4f012978009efc8d5d) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - `require()` and Jest find the packages. They get the same file as `import`. Jest has to compile ES modules in `node_modules`; the README shows the setting, and what helps with Valtio, Preact, Solid and Seroval in CommonJS code.
+- Updated dependencies [[`bd1aa86`](https://github.com/stainless-code/persist/commit/bd1aa86123e98da7c01be3828a36d6faaa282919), [`c6a16b5`](https://github.com/stainless-code/persist/commit/c6a16b5f206d4a30b7e0add4d96de76edff19bc0), [`4a45a12`](https://github.com/stainless-code/persist/commit/4a45a125fbeecb5a782e6b4f012978009efc8d5d), [`caf3519`](https://github.com/stainless-code/persist/commit/caf3519aabe012ae199a0bd51e943bb82c2ab1d6)]:
+  - @stainless-code/persist@0.9.0
+
 ## 0.1.1
 
 ### Patch Changes

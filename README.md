@@ -34,6 +34,46 @@ export const prefsHydration = toHydrationSignal(persist);
 const { hydrated } = useHydrated(prefsHydration);
 ```
 
+## Troubleshooting
+
+**Jest: "Must use import to load ES Module", "Cannot use import statement outside a module" or "Unexpected token 'export'".** Persist is made of ES modules, and Jest has to compile them. Without React Native, it needs a `babel.config.js` with `@babel/preset-env`, and these two lines:
+
+```js
+// jest.config.js
+module.exports = {
+  transform: { "\\.[mc]?[jt]sx?$": "babel-jest" },
+  transformIgnorePatterns: [
+    "node_modules/(?!(\\.pnpm|\\.bun|@stainless-code)/)",
+  ],
+};
+```
+
+Angular and Svelte need more than these lines: Angular itself is made of ES modules, and Svelte has a compiler. Use the Jest setup of your framework, and let it compile `@stainless-code` too.
+
+With React Native, it is this. With pnpm or Bun's isolated folders, install `babel-jest` too.
+
+```js
+// jest.config.js
+module.exports = {
+  preset: "@react-native/jest-preset", // up to React Native 0.84: "react-native"
+  transform: { "\\.mjs$": "babel-jest" },
+  transformIgnorePatterns: [
+    "node_modules/(?!(\\.pnpm|\\.bun|(jest-)?react-native|@react-native(-community)?|@stainless-code)/)",
+  ],
+};
+```
+
+**Errors with Valtio, Preact, Solid or Seroval in CommonJS code.** These libraries have one copy for `require()` and another one for `import`, and Persist uses the one for `import`. Load the same one:
+
+| What you see                                                                           | What helps                                                                          |
+| -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Valtio: `Please use proxy object`, `Cannot read properties of undefined (reading '2')` | `await import("valtio")`                                                            |
+| Preact: `Cannot read properties of undefined (reading '__H')`                          | `await import("preact")`, the same for `preact/hooks` and `preact-render-to-string` |
+| Seroval, with `createReference`: `Seroval Error (step: 1)`                             | `await import("seroval")`                                                           |
+| Solid: no error, but the placeholder never goes away                                   | `await import("solid-js")`, the same for `solid-js/web`                             |
+
+`await` needs an `async` function around it. If TypeScript or Babel turn `import()` into `require()` as well, nothing changes. Keep it with `"module": "nodenext"` in `tsconfig.json`, or with `exclude: ["transform-dynamic-import"]` for Babel's `preset-env`.
+
 ## Documentation
 
 |                                                                              |                                                 |

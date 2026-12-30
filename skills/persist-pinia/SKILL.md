@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: composition
   library: "@stainless-code/persist"
-  library_version: "0.8.1"
+  library_version: "0.9.0"
   framework: "pinia"
 sources:
   - stainless-code/persist:src/adapters/sources/pinia.ts

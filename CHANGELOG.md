@@ -1,5 +1,55 @@
 # @stainless-code/persist
 
+## 0.9.0
+
+### Minor Changes
+
+- [#159](https://github.com/stainless-code/persist/pull/159) [`bd1aa86`](https://github.com/stainless-code/persist/commit/bd1aa86123e98da7c01be3828a36d6faaa282919) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **A read that fails once no longer lets the next change replace what is saved.** When the storage couldn't be read, the store started with its defaults, and the next change was saved over an entry that was still good. Now Persist reads it again before it saves for the first time:
+
+  - **If that works,** what is saved is loaded. Persist keeps the change if it can tell that nothing saved is lost by it. Otherwise what was saved wins. In a form, what somebody types in a field stays, and a `merge` of your own decides for itself. [Load and save](https://stainless-code.com/persist/concepts/load-and-save) has the cases.
+  - **If it finds data of a newer version of your app,** that stays, and this tab stops saving, as an old tab does.
+  - **If it fails too,** the change is saved, as before. So an app whose key is lost goes on. If the right key may still come back, [let go of the store until you have it](https://stainless-code.com/persist/guides/encrypt#with-the-wrong-key).
+  - **If it can't be saved either,** the next change reads again first. So a storage that was away for a while mostly keeps what it had. It can still be replaced if it comes back just between that read and the save, or if a `retryWrite` of yours tries the same save again later. As long as it is away, `onError` hears of two errors for each save, one for the read and one for the save itself.
+
+  While it reads again, your page stays as it is: `hasHydrated()` stays `true`, and `onHydrate` and `onFinishHydration` don't call you again. A broken entry is replaced with the next change, as before.
+
+  **A logout stays a logout while another tab migrates.** A tab that was just bringing data of an older version along wrote it back after another tab had cleared everything. Now it looks once more right before that, and writes nothing if the entry is gone. That costs one more read, only for a migration.
+
+  **An old tab goes on saying `failed` after `clearStorage()`.** It saves nothing any more since a newer version of your app has saved. But after a clear, `getSaveStatus()` said `saved`, and `flush()` said `true`.
+
+  **A form keeps the draft of a field that appears later,** also when somebody writes something in it and erases it again before the draft has come in.
+
+- [#156](https://github.com/stainless-code/persist/pull/156) [`c6a16b5`](https://github.com/stainless-code/persist/commit/c6a16b5f206d4a30b7e0add4d96de76edff19bc0) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **A storage that you have chosen is never swapped for localStorage any more.** When it couldn't be made, the function returned `undefined`, and Persist took that for "nothing chosen": it saved to localStorage, for good, and said nothing. This concerned `createSessionStorage()` where the browser blocks it, compressed storages without `CompressionStream`, and encrypted ones on a page over plain `http`. That one saved plain text. Now nothing is saved, and `onError` gets the error, or the console during development.
+
+  **What to change:** if you pass `undefined` on purpose to get localStorage, leave the option out instead. Otherwise that store saves nothing any more, and the message says so.
+
+  ```ts
+  // before
+  persistStore(store, {
+    name,
+    storage: isNative ? createMmkvStorage({ id: "app-prefs" }) : undefined,
+  });
+  // after
+  persistStore(store, {
+    name,
+    ...(isNative && { storage: createMmkvStorage({ id: "app-prefs" }) }),
+  });
+  ```
+
+  What was saved in localStorage before stays there.
+
+- [#167](https://github.com/stainless-code/persist/pull/167) [`caf3519`](https://github.com/stainless-code/persist/commit/caf3519aabe012ae199a0bd51e943bb82c2ab1d6) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **A page that waits for the saved state is no longer taken away later.** `hydrated` of all frameworks and `hasHydrated()` went back to `false` with each later load. With `crossTab`, each change in one tab took the page of the other one away for a moment, with the cursor and what was being typed. Now they say that the first load is over, and stay `true`.
+
+  If you used that going back, change it:
+
+  - **A placeholder for each `rehydrate()` of your own:** listen to `onHydrate` and `onFinishHydration`. They call you for each load that the start, you or another tab has asked for, as before.
+  - **Something that runs after each load because `hydrated` has changed, such as an effect:** it now runs only after the first one. Listen to your store instead.
+  - **Waiting for `rehydrate()` by asking `hasHydrated()`:** that is `true` at once now. Await the promise that `rehydrate()` returns.
+
+### Patch Changes
+
+- [#161](https://github.com/stainless-code/persist/pull/161) [`4a45a12`](https://github.com/stainless-code/persist/commit/4a45a125fbeecb5a782e6b4f012978009efc8d5d) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - `require()` and Jest find the packages. They get the same file as `import`. Jest has to compile ES modules in `node_modules`; the README shows the setting, and what helps with Valtio, Preact, Solid and Seroval in CommonJS code.
+
 ## 0.8.1
 
 ### Patch Changes

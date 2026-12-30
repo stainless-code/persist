@@ -472,6 +472,21 @@ describe("a tab that is older than what is saved", () => {
     expect(api.hasHydrated()).toBe(true);
   });
 
+  it("goes on saying that it saves nothing after a clear", async () => {
+    const { api, source } = await open();
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    tell();
+    expect(api.getSaveStatus()).toBe("failed");
+    await api.clearStorage();
+    expect(memory.getItem("notes")).toBeNull();
+    expect(api.getSaveStatus()).toBe("failed");
+    expect(await api.flush()).toBe(false);
+    source.setState(() => ({ notes: ["y"] }));
+    expect(await api.flush()).toBe(false);
+    expect(memory.getItem("notes")).toBeNull();
+  });
+
   it("says nothing after `destroy`", async () => {
     const late = await open({ skipHydration: true }, slow(20));
     await late.api.rehydrate();

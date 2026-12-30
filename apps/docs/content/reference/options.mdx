@@ -23,7 +23,7 @@ related:
 | `name` | The key in the storage. Each store needs its own | You have to give it |
 | `storage` | [Where it is saved](/storage) | JSON in localStorage |
 
-Persist never swaps the storage you have chosen for another one. If the browser blocks it, or can't make it, the function that makes it returns `undefined`. Then nothing is saved, and `onError` hears of it. To save in localStorage in one place and somewhere else in another, leave the option out:
+Persist never swaps the storage you have chosen for another one. If the browser blocks it, nothing is saved, and `onError` hears of it. `storage: undefined` means that there is no storage here, and functions such as `createSessionStorage` return it then. IndexedDB and Secure Store only fail when Persist loads, and `createMmkvStorage` throws. To save in localStorage in one place and somewhere else in another, leave the option out:
 
 ```ts
 persistStore(store, {
@@ -31,6 +31,8 @@ persistStore(store, {
   ...(isNative && { storage: createMmkvStorage({ id: "app-prefs" }) }),
 });
 ```
+
+Up to version 0.8.1, Persist takes localStorage in place of a storage that is `undefined`, without an error. There, look at what the function returns before you attach the store.
 
 ## What is saved
 
@@ -108,12 +110,14 @@ const saved = persistStore(store, options);
 | `saved.getSaveStatus()` | `saved`, `saving` or `failed`: [is the latest change saved?](/guides/save-less-often#is-it-saved-yet) |
 | `saved.onSaveStatus(listener)` | Calls you when that changes. Returns a function to stop |
 | `saved.rehydrate()` | Loads the state again. The promise ends when it is in the store |
-| `saved.hasHydrated()` | Says whether the saved state is in |
+| `saved.hasHydrated()` | Says whether the saved state is in. Once it is, that stays so |
 | `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |
 | `saved.onFinishHydration(listener)` | Calls you when loading is over, also when it failed. Returns a function to stop |
 | `saved.clearStorage()` | Removes the entry. The state stays in memory |
 | `saved.setOptions(options)` | Changes options. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
-| `saved.destroy()` | Stops listening, and writes what was still waiting |
+| `saved.destroy()` | Stops listening, and writes what was still waiting. While it loads, [call `flush()` first](/concepts/load-and-save) |
+
+`onFinishHydration` calls you after each load that the start, you or another tab has asked for. After [a load that couldn't read](/concepts/load-and-save), the next change reads again, and `onFinishHydration` isn't called for it. If you pass on what is loaded, such as the language, listen to your store instead: `store.subscribe(…)` hears of every load.
 
 For your UI, take [the signal](/frameworks) instead of `hasHydrated`: it tells your framework when to draw again.

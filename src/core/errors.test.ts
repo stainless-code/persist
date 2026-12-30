@@ -375,7 +375,8 @@ describe("everybody who waits for the end of loading", () => {
         let begins = 0;
         saved.onHydrate(() => begins++);
         const loaded = saved.rehydrate();
-        expect(saved.hasHydrated()).toBe(false);
+        // The app is running, so its page stays.
+        expect(saved.hasHydrated()).toBe(true);
         await loaded;
         expect([begins, saved.hasHydrated()]).toEqual([1, true]);
       });

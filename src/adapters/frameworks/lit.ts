@@ -59,7 +59,7 @@ export class HydrationController implements ReactiveController {
       this.#host.requestUpdate();
     });
     // Pull-model attach: re-read snapshot (covers hydrate-before-connect and
-    // reconnect during rehydrate's false window).
+    // reconnect while it still loads).
     this.#host.requestUpdate();
   }
 

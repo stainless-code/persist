@@ -24,6 +24,7 @@ interface Options {
   storage: PersistStorage<Draft>;
   name?: string;
   throttleMs?: number;
+  onError?: () => void;
 }
 
 const later = (ms = 5) =>
@@ -343,6 +344,92 @@ describe.each(Object.entries(LIBRARIES))("a draft in %s", (_, makeForm) => {
     expect(saved("slow")?.name).toBe("Ada");
   });
 });
+
+/** A field that is there only after `persistForm` was attached: a tab, a step, a lazy part. */
+const LATE_FIELDS = {
+  "React Hook Form": () => {
+    const form = createFormControl<Values>({
+      defaultValues: structuredClone(EMPTY),
+    });
+    return {
+      persist: (options: Options) =>
+        persistHookForm(form, {
+          name: "application",
+          fields: FIELDS,
+          ...options,
+        }),
+      show: () => void form.register("letter"),
+      type: (value: string) => form.setValue("letter", value),
+      value: () => form.getValues("letter"),
+    };
+  },
+  "TanStack Form": () => {
+    const form = new FormApi({ defaultValues: structuredClone(EMPTY) });
+    form.mount();
+    // `useForm` of React hands out a copy. Only a field knows the form behind it.
+    const copy = {
+      ...form,
+      get state() {
+        return form.state;
+      },
+    };
+    return {
+      persist: (options: Options) =>
+        persistTanStackForm(copy, {
+          name: "application",
+          fields: FIELDS,
+          ...options,
+        }),
+      show: () => void new FieldApi({ form, name: "letter" }).mount(),
+      type: (value: string) => form.setFieldValue("letter", value),
+      value: () => form.state.values.letter,
+    };
+  },
+};
+
+describe.each(Object.entries(LATE_FIELDS))(
+  "a field that appears later in %s",
+  (_, open) => {
+    it.each(["is slow", "has failed"])(
+      "keeps its draft when written and erased before it arrives, and the read %s",
+      async (read) => {
+        const memory = new MemoryStorage();
+        const storage = createJSONStorage<Draft>(() => memory)!;
+        await storage.setItem("application", {
+          state: { letter: "Dear team" } as Draft,
+        });
+        let reads = 0;
+        let answer!: () => void;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const form = open();
+        form.persist({
+          storage: {
+            ...storage,
+            getItem: async (name) => {
+              if (++reads === 1 && read === "has failed") {
+                throw new Error("offline");
+              }
+              await answered;
+              return storage.getItem(name);
+            },
+          },
+          onError: () => {},
+        });
+        await later();
+        form.show();
+        await later();
+        form.type("N");
+        await later();
+        form.type("");
+        answer();
+        await later(20);
+        expect(form.value()).toBe("Dear team");
+        const saved = await storage.getItem("application");
+        expect(saved?.state.letter).toBe("Dear team");
+      },
+    );
+  },
+);
 
 test("a draft in TanStack Form comes back without waking the listeners of a field", async () => {
   const memory = new MemoryStorage();

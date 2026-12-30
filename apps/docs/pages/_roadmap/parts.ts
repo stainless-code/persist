@@ -112,7 +112,7 @@ export const parts: Part[] = [
     name: "Users",
     state: "today",
     question: "What if someone else logs in?",
-    text: "They start with their own state, and never with what the last one left. A guide shows how, with a reload or without.",
+    text: "They start with their own state, and never with what the last one left. A guide shows how, also with two tabs and a guest's cart.",
     page: "/guides/several-users",
   },
 ];

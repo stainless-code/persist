@@ -10,6 +10,36 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.9.0": {
+    headline: "Good data stays when the storage fails once",
+    points: [
+      "When the storage can’t be read for a moment, Persist reads it again before it saves. Before, the next change replaced what was saved.",
+      "With `crossTab`, a page that waits for the saved state is no longer taken away while somebody types in another tab.",
+      "A storage that you have chosen is never swapped for localStorage. If it can’t be made, nothing is saved, and `onError` hears of it.",
+      "A form keeps the draft of a field that appears later.",
+      "`require()` and Jest find the packages. Jest needs a few lines of setup, which the README shows.",
+    ],
+    before: [
+      "If you pass `storage: undefined` on purpose to get localStorage, leave the option out, also in a condition such as `isNative ? storage : undefined`. Otherwise that store saves nothing any more.",
+      "If your storage can’t be made in some browsers, such as an encrypted one on a page over plain `http`, your app saved to localStorage there until now, as plain text. Now it saves nothing there. The old entry stays, so remove it.",
+      "`hydrated` and `hasHydrated()` stay `true` after the first load. For a placeholder at each later load, use `onHydrate` and `onFinishHydration`. To run something after each load, listen to your store. To wait for `rehydrate()`, await the promise it returns.",
+    ],
+  },
+  "0.8.1": {
+    headline:
+      "A store whose whole state is a list, a number or a text comes back as it was saved",
+    points: [
+      "What you clear while a store still loads stays gone. Before, a logout in that moment could bring back the data of the last user.",
+      "If you save to files in Node, please update: two quick changes or a full disk could destroy the saved state.",
+      "`onError` hears of a broken entry, and `onFinishHydration` also calls you when the browser blocks the storage.",
+      "`useHydrated` works in Solid 2.",
+    ],
+    before: [
+      "With Valtio, call `destroy()` before you empty the state. The other way round, the empty state is saved now.",
+      "With Secure Store, a name with a sign other than letters, digits, `_`, `.`, `-` and `:` has an entry of its own now, for example `jo+work@x`. It starts empty once, so these people log in again.",
+      "If your `partialize` returns another kind of value than the state, for example only a token, add a `merge`.",
+    ],
+  },
   "0.8.0": {
     headline: "Two traps less",
     points: [

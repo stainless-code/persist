@@ -1,3 +1,5 @@
+import type { SecondReadSource } from "./second-read";
+
 // Library core — ZERO value imports by design (enforced by a test). Adapters
 // under `./codecs|backends|transport|sources|frameworks/` each map 1:1 to a
 // package entry point; consumers import them directly — no barrel, so every
@@ -159,7 +161,7 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * tests), `persistSource` returns a no-op `PersistApi`. `undefined` is not the same as
    * leaving it out: a storage that was chosen and can't be made, such as
    * `createSessionStorage()` where the browser blocks it, saves nothing, and `onError`
-   * hears of it. For `Set`/`Map`/
+   * hears of it. Up to 0.8.1, it was replaced by `localStorage`. For `Set`/`Map`/
    * `Date` round-trips pass `createSerovalStorage` (from `./codecs/seroval`).
    * @default JSON-encoded `localStorage` (`createJSONStorage`)
    */
@@ -436,8 +438,8 @@ export interface PersistApi<TState, TPersistedState = TState> {
   /**
    * Replace options while the app runs. An `undefined` is ignored. `name`, `storage`,
    * `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and
-   * another one throws: with another name, the state of now would be saved there. To
-   * change the user, `destroy()` this, empty the store, and attach it again.
+   * another one throws: with another name, the state of now would be saved there. For
+   * another user, load the page anew: https://stainless-code.com/persist/guides/several-users
    */
   setOptions: (
     options: Partial<
@@ -476,7 +478,11 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * later, that moment is longer.
    */
   rehydrate: () => Promise<void> | void;
-  /** `false` while a (re)hydrate is in flight; subscribe-writes are gated on it. */
+  /**
+   * Whether the first load has ended, also when it failed. From then on, it stays `true`:
+   * the app is in use, and a later load, such as one for another tab, must not take its page
+   * away. {@link onHydrate} and {@link onFinishHydration} tell of each of those.
+   */
   hasHydrated: () => boolean;
   /** Listen for hydration START (per (re)hydrate). Returns an unsubscribe fn. */
   onHydrate: (fn: (state: TState) => void) => () => void;
@@ -485,6 +491,9 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * Returns an unsubscribe fn. A listener that is added in the same moment as the store is
    * attached never misses the first one. One that comes later has to ask
    * {@link hasHydrated}, too. On a server without a storage, nobody is called.
+   *
+   * After a load that couldn't read, a change reads again, and nobody is called for that.
+   * Listen to the store itself to hear what it brings.
    */
   onFinishHydration: (fn: (state: TState) => void) => () => void;
   getOptions: () => PersistOptions<TState, TPersistedState>;
@@ -494,7 +503,8 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * throttled write (one immediate attempt, initiated at teardown — an async
    * backend's `setItem` is fired, not awaited; see
    * {@link PersistOptions.throttleMs}), and cancel any in-flight hydrate and
-   * {@link PersistOptions.retryWrite} loop. Required for non-singleton
+   * {@link PersistOptions.retryWrite} loop. A change made during that hydrate goes with
+   * it, so `await flush()` first if it matters. Required for non-singleton
    * persisted stores (created per mount/scope) to avoid leaks; module
    * singletons never need it.
    */
@@ -1316,11 +1326,14 @@ export function persistSource<TState, TPersistedState = TState>(
   const onHydrate = listenTo(hydrationListeners);
   const onFinishHydration = listenTo(finishHydrationListeners);
 
-  if (!storage) {
+  // In plain JavaScript, it can be anything, such as a promise.
+  if (typeof storage?.getItem !== "function") {
     const isServer = typeof window === "undefined";
     let message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
     if ("storage" in baseOptions && !isServer)
-      message += " `storage` is `undefined`. For localStorage, leave it out.";
+      message += storage
+        ? " `storage` has no `getItem`. If it is a promise, await it first."
+        : ` \`storage\` is \`${storage}\`. For localStorage, leave it out.`;
     if (options.onError) {
       reportError(new Error(message), "hydrate");
     } else if (process.env.NODE_ENV !== "production") {
@@ -1333,7 +1346,6 @@ export function persistSource<TState, TPersistedState = TState>(
     const rehydrate = async () => {
       if (isServer) return;
       const mine = ++latest;
-      hasHydrated = false;
       tellAll(hydrationListeners);
       // Whoever listens is added after this.
       await null;
@@ -1360,6 +1372,11 @@ export function persistSource<TState, TPersistedState = TState>(
   }
 
   let hasHydratedFlag = false;
+  /** The first load is over. An app shows its page from there on, and keeps it. */
+  let hasEnded = false;
+  /** The latest load is the second one after one that failed. The app keeps its page. */
+  let isQuiet = false;
+  const { onSecondRead } = source as SecondReadSource;
   let isLoading = false;
   /** Those who wait for the end of loading. */
   const loadWaiters = new Set<() => void>();
@@ -1369,7 +1386,7 @@ export function persistSource<TState, TPersistedState = TState>(
     loadWaiters.clear();
   };
   let hydrationVersion = 0;
-  /** Goes up when `setOptions` changes the place or the version: a new start. */
+  /** Goes up when `setOptions` changes the version: a new start. */
   let era = 0;
   /** Whether this name was read before: from then on, newer data is from another tab. */
   let hasLoaded = false;
@@ -1392,6 +1409,14 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
+  /**
+   * The last load couldn't read the entry, so there may be a good one. The first save reads
+   * again before it replaces that. `again`: that second load has failed as well, and the save
+   * goes on. If the save fails too, the next one reads again.
+   */
+  let hasMissed: boolean | "again" = false;
+  /** What was in each saved field then. A later difference is a change of the app. */
+  let missedWith: Record<string, unknown[]> | undefined;
 
   // The partialized slice for the CURRENT source state — shared by
   // `writeToStorage` and the throttle's immediate-removal check.
@@ -1410,9 +1435,6 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** `undefined` when nobody can say what the storage has. Then the next change is saved. */
   let known: Known | undefined;
-  /** What this tab started with, as it is saved. A load of exactly that is no news. */
-  let startForm: Form | undefined;
-  let startAt = NOTHING.at;
   /** While `knowStart` isn't sure yet. */
   let starting: object | undefined;
   let lastTime = 0;
@@ -1744,6 +1766,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // It has our version now, so whatever is newer from here on is from another tab.
       // `accepted` stays: a slow look that began before can still find that entry.
       if (result === true && start === era) hasLoaded = true;
+      // What is there from now on is this tab's own. Otherwise, it is still the unread one.
+      if (hasMissed) hasMissed = result !== true;
       if (current === latestWrite) {
         writeOnItsWay = undefined;
         if (throttleTimer === undefined)
@@ -1785,7 +1809,8 @@ export function persistSource<TState, TPersistedState = TState>(
   const writePendingAtTeardown = () => {
     if (throttleTimer === undefined) return;
     cancelPendingWrite();
-    writeSafe(false);
+    // Nobody knows yet what is there.
+    if (!isLoading) writeSafe(false);
   };
 
   // Subscribe-write entry point: immediate without `throttleMs`; otherwise
@@ -1793,6 +1818,22 @@ export function persistSource<TState, TPersistedState = TState>(
   // reset-to-default must drop the key now) and cancel any pending write (the
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
+    if (hasMissed === true && !isOutdated) {
+      // Something that isn't saved is no reason to read again, and none to write either.
+      if (
+        known &&
+        !known.isOnItsWay &&
+        formOfState(getPersistedSlice, known) === known.form
+      )
+        return setSaveStatus("saved");
+      void hydrate(true);
+      // It has found a newer version at once.
+      if (!isLoading) return;
+      // See `keepChanges`. With nothing there, this is saved.
+      writeAfterLoad = true;
+      setSaveStatus("saving");
+      return;
+    }
     if (options.throttleMs === undefined || isOutdated) {
       writeSafe();
       return;
@@ -1874,10 +1915,11 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const forgetChanges = () => {
     cancelPendingWrite();
-    writeAfterLoad = false;
+    writeAfterLoad = hasMissed = false;
     writeGeneration++;
     latestWrite = writeOnItsWay = undefined;
-    setSaveStatus("saved");
+    // An old tab saves nothing, also when there is nothing that waits.
+    setSaveStatus(isOutdated ? "failed" : "saved");
   };
 
   /**
@@ -1926,7 +1968,7 @@ export function persistSource<TState, TPersistedState = TState>(
     if (version !== hydrationVersion) return;
     // A load that is on its way may have read what was removed. And there may be an entry
     // again, also one that this tab has saved before it heard of the removal.
-    if (isLoading) return hydrate();
+    if (isLoading) return hydrate(isQuiet);
     if (!isReset) return;
     const [mine, generation] = [known, writeGeneration];
     const entry = await peekSafely();
@@ -2065,17 +2107,44 @@ export function persistSource<TState, TPersistedState = TState>(
     return { expired, live: stored != null && !expired ? stored : null };
   };
 
+  /**
+   * People use the app while it reads for the second time. What they have changed since the
+   * first one stays, if the storage has nothing else in any of these fields. Otherwise what
+   * is saved wins as a whole, as in every load: half of a change could be an id whose entry
+   * is gone. A `merge` of the app decides for itself.
+   *
+   * Called with `{}` after the first one, it only remembers what is in each field.
+   */
+  const keepChanges = <T>(saved: T): T => {
+    if (kindOf(saved) !== "object") return saved;
+    const before = missedWith;
+    const now: Record<string, unknown[]> = {};
+    const rest = { ...saved } as Record<string, unknown>;
+    missedWith = undefined;
+    try {
+      const { state } = buildEnvelope(getPersistedSlice(), 0);
+      for (const [key, value] of Object.entries(state as object)) {
+        const was = before?.[key];
+        now[key] = listAll(value, was);
+        if (now[key] === was) continue;
+        if (key in rest && listAll(rest[key], was) !== was) return saved;
+        delete rest[key];
+      }
+      missedWith = now;
+      return rest as T;
+    } catch {
+      return saved; // Nobody can look into it, such as an object of a class.
+    }
+  };
+
   // Merge step: land the resolved state into the source via the configured
   // merge (default shallow spread). `undefined` = nothing usable — the source
   // keeps its current/initial state.
-  const applyResolvedState = (
-    migratedState: TPersistedState | undefined,
-    merged?: TState,
-  ) => {
+  const applyResolvedState = (migratedState: TPersistedState | undefined) => {
     if (migratedState === undefined) return;
     const merge = options.merge ?? shallowSpreadMerge;
     quietly(() =>
-      source.setState(() => merged ?? merge(migratedState, source.getState())),
+      source.setState(() => merge(migratedState, source.getState())),
     );
   };
 
@@ -2090,30 +2159,17 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const knowStart = (at: number) => {
     known = undefined;
-    // With `crossTab`, read the start now: a change right after the start must not hide
-    // the value that another tab's save is compared with.
-    if (options.crossTab) {
-      startAt = at;
-      startForm = formOfState(getPersistedSlice, { at, form: null });
-    }
     const mine = (starting = {});
     void Promise.resolve()
       .then(() => {
         if (starting !== mine) return;
         const form = formOfState(getPersistedSlice, { at, form: null });
         known = form === undefined ? form : { at, form };
-        startAt = at;
-        startForm = form;
       })
       .then(() => {
         if (starting === mine) starting = undefined;
       });
   };
-
-  /** Whether a load has found exactly what this tab started with. */
-  const isStartState = (state: TPersistedState): boolean =>
-    startForm != null &&
-    formOfState(() => state, { at: startAt, form: startForm }) === startForm;
 
   /** What a load has found. Asked before the merge, which may change it in place. */
   const readKnown = (
@@ -2139,10 +2195,11 @@ export function persistSource<TState, TPersistedState = TState>(
   // hydration — flip the flag or subscribe-writes stay gated forever.
   // The flag flips BEFORE the callbacks run, so that they see the end of it.
   const settleHydration = () => {
-    hasHydratedFlag = true;
+    hasHydratedFlag = hasEnded = true;
     endLoading();
     if (lookAgain) lookForNewer();
-    tellAll(finishHydrationListeners);
+    if (isQuiet) onSecondRead?.(false);
+    else tellAll(finishHydrationListeners);
   };
 
   // Returns the hydrate promise so `rehydrate()` (and the initial hydrate) can
@@ -2161,7 +2218,8 @@ export function persistSource<TState, TPersistedState = TState>(
     };
     hasLoaded = true;
     accept(stored);
-    if (stored || !storage?.peek) return;
+    // The second read has looked already, and what comes after it wasn't there at the start.
+    if (stored || isQuiet || !storage?.peek) return;
     // Nothing usable, but there may be an entry that a schema rejects. Loading doesn't
     // wait for the answer, and until then nobody can say that something is newer.
     // A reload in between doesn't change what was there, so its answer still counts.
@@ -2183,17 +2241,19 @@ export function persistSource<TState, TPersistedState = TState>(
   };
 
   const scheduleWaitingWrite = () => {
-    if (!writeAfterLoad) return;
+    // A listener may have begun another load, which sees to it when it ends.
+    if (!writeAfterLoad || isLoading) return;
     writeAfterLoad = false;
     scheduleWrite();
   };
 
-  const hydrate = async (): Promise<void> => {
+  const hydrate = async (isSecond = false): Promise<void> => {
     if (!storage) return;
     tellNow();
 
     const currentVersion = ++hydrationVersion;
     hasHydratedFlag = isWritingBack = false;
+    isQuiet = isSecond;
     if (!isLoading) writeAfterLoad = false;
     isLoading = true;
     // A pending throttled write predates this hydrate — cancel it (a stale
@@ -2212,83 +2272,88 @@ export function persistSource<TState, TPersistedState = TState>(
     // Distinguish a throwing user `migrate()` (phase "migrate") from storage
     // read failures (phase "hydrate") in the shared catch.
     let errorPhase: "hydrate" | "migrate" = "hydrate";
+    let hasRead = false;
 
     try {
-      tellAll(hydrationListeners);
+      if (isQuiet) onSecondRead?.(true);
+      else tellAll(hydrationListeners);
 
       const { name } = options;
       const start = era;
       // A save that ends meanwhile doesn't count: this may read what was there before it.
       const isReload = hasLoaded;
+      // The second read, too: this tab was open before, whatever was there at its start.
+      const isLate = isReload || isQuiet;
       lookAgain = isAskingStart;
       // A tab that has loaded before looks first: `maxAge`, `buster` and the clean-up of
       // a codec would delete the newer data.
-      let first = isReload ? peekSafely() : null;
+      let first = isLate ? peekSafely() : null;
       // No `await` for localStorage, so that a load takes no longer than before.
       if (first instanceof Promise) first = await first;
       if (currentVersion !== hydrationVersion) return;
-      if (isReload && start === era && isNewer(first)) {
+      if (isLate && start === era && isNewer(first)) {
         becomeOutdated();
         settleHydration();
         return;
       }
-      const stored = await storage!.getItem(name, (error) => {
+      const onBroken = (error: unknown) => {
         if (currentVersion === hydrationVersion) reportError(error, "hydrate");
-      });
+      };
+      const stored = await storage!.getItem(name, onBroken);
       if (currentVersion !== hydrationVersion) return;
-      if (isReload && start === era && isNewer(stored)) {
+      hasRead = true;
+      hasMissed = false;
+      if (isLate && start === era && isNewer(stored)) {
         becomeOutdated();
         settleHydration();
         return;
       }
       if (!isReload && start === era) rememberStart(stored);
 
-      const { expired, live } = partitionExpired(stored);
+      const { expired, live: found } = partitionExpired(stored);
+      let live = found;
       if (expired) {
         await storage!.removeItem(options.name);
         if (currentVersion !== hydrationVersion) return;
       }
 
       errorPhase = "migrate";
-      const resolved = live
+      let resolved = live
         ? await resolveStoredState(live)
         : { state: undefined, migrated: false };
       errorPhase = "hydrate";
 
       if (currentVersion !== hydrationVersion) return;
 
-      // `migrate` may take its time, and its result is written back.
-      if (resolved.migrated && lookAgain) {
+      // `migrate` may take its time, and its result is written back. A newer version may
+      // have saved in the meantime, or another tab may have cleared, as at a logout.
+      if (resolved.migrated) {
         lookAgain = false;
-        const stamp = await peekSafely();
+        let stamp: SavedStamp | null = live;
+        try {
+          // The look says the same of a broken entry and of none. A load tells of the first.
+          stamp = (await peek()) ?? (await storage!.getItem(name, onBroken));
+        } catch {
+          // Only a look. The entry was there a moment ago.
+        }
         if (currentVersion !== hydrationVersion) return;
         if (start === era && isNewer(stamp)) {
           becomeOutdated();
           settleHydration();
           return;
         }
+        if (!stamp) {
+          live = null;
+          resolved = { state: undefined, migrated: false };
+        }
       }
 
       const loaded = live ? readKnown(live) : undefined;
-      // What another tab has saved is no news when it is exactly what this tab started
-      // with, and the merge makes nothing else of it. A change that waits, also one
-      // right after the start, can then stay.
-      let merged: TState | undefined;
-      const isNoNews =
-        !resolved.migrated &&
-        resolved.state !== undefined &&
-        isStartState(resolved.state as TPersistedState) &&
-        (() => {
-          const merge = options.merge ?? shallowSpreadMerge;
-          merged = merge(resolved.state, source.getState()) as TState;
-          return isStartState(
-            (
-              options.partialize ??
-              ((s: TState) => s as unknown as TPersistedState)
-            )(merged),
-          );
-        })();
-      if (!isNoNews) applyResolvedState(resolved.state, merged);
+      applyResolvedState(
+        isQuiet && options.merge === shallowSpreadMerge
+          ? keepChanges(resolved.state)
+          : resolved.state,
+      );
       if (resolved.migrated) known = undefined;
       else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
@@ -2317,6 +2382,8 @@ export function persistSource<TState, TPersistedState = TState>(
       scheduleWaitingWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
+      // `rehydrate()` may fail as often as it likes, and the save still reads again.
+      hasMissed = !hasRead && (isQuiet ? "again" : true);
       reportError(error, errorPhase);
       // A throw AFTER settleHydration (such as from `partialize`) is report-only:
       // `hasHydratedFlag` is this invocation's settled-sentinel (the version guard
@@ -2325,6 +2392,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // The storage may have thrown at once. Whoever listens is added after that.
       await null;
       if (currentVersion !== hydrationVersion) return;
+      if (!isQuiet) missedWith = undefined;
+      if (hasMissed === true && !writeAfterLoad) keepChanges({});
       settleHydration();
       scheduleWaitingWrite();
     }
@@ -2379,12 +2448,13 @@ export function persistSource<TState, TPersistedState = TState>(
       for (const key of FIXED_OPTIONS) {
         if (other[key] === undefined || other[key] === options[key]) continue;
         throw new Error(
-          `[persistStore] \`${key}\` of '${options.name}' is fixed from the start. Call destroy(), then attach the store again: https://stainless-code.com/persist/guides/several-users`,
+          `[persistStore] \`${key}\` of '${options.name}' is fixed from the start. Call destroy(), then attach the store again. For another user: https://stainless-code.com/persist/guides/several-users`,
         );
       }
       change(newOptions);
     },
     async flush() {
+      tellNow();
       let hasWaited = false;
       while (true) {
         if (isLoading) {
@@ -2434,8 +2504,8 @@ export function persistSource<TState, TPersistedState = TState>(
       tell("cleared");
       return removal;
     },
-    rehydrate: hydrate,
-    hasHydrated: () => hasHydratedFlag,
+    rehydrate: () => hydrate(),
+    hasHydrated: () => hasEnded,
     onHydrate,
     onFinishHydration,
     getOptions: () => options,

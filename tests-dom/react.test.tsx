@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -127,28 +127,43 @@ describe("useHydrated — reactivity (vitest + jsdom)", () => {
     expect(source.activeFinish).toBe(0);
   });
 
-  it("rehydrate flips hydrated false → true again and rerenders", async () => {
+  it("keeps the page, its cursor and its text while another tab saves", async () => {
     const memory = new AsyncMemoryStorage();
-    memory.setItem("app:theme", JSON.stringify({ state: { theme: "dark" } }));
     const storage = createJSONStorage<{ theme: string }>(() => memory)!;
     const source = createMockSource({ theme: "light" });
-    const persist = persistSource(source, { name: "app:theme", storage });
+    let hear!: (event: never) => void;
+    const persist = persistSource(source, {
+      name: "app:theme",
+      storage,
+      crossTab: true,
+      crossTabEventTarget: {
+        addEventListener: (_: string, listener: never) => (hear = listener),
+        removeEventListener() {},
+      } as never,
+    });
     const signal = toHydrationSignal(persist)!;
-
-    render(<Probe signal={signal} />);
-    await waitFor(() => {
-      expect(screen.getByText("true")).toBeTruthy();
-    });
-
-    // A rehydrate restarts the lifecycle: false (in-flight) → true (settled).
-    void persist.rehydrate();
-    await waitFor(() => {
-      expect(screen.getByText("false")).toBeTruthy();
-    });
-    await waitFor(() => {
-      expect(screen.getByText("true")).toBeTruthy();
-    });
-
+    let mounts = 0;
+    const Page = () => {
+      React.useEffect(() => void mounts++, []);
+      return <input aria-label="text" />;
+    };
+    const App = () =>
+      useHydrated(signal).hydrated ? <Page /> : <p>Loading…</p>;
+    render(<App />);
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    const input = await screen.findByLabelText<HTMLInputElement>("text");
+    input.focus();
+    input.value = "Hello";
+    for (const theme of ["dark", "red"]) {
+      memory.setItem("app:theme", JSON.stringify({ state: { theme } }));
+      act(() => hear({ key: "app:theme", newValue: "1" } as never));
+      await waitFor(() => expect(source.getState().theme).toBe(theme));
+      // Also for a load that the app itself asks for.
+      await act(async () => persist.rehydrate());
+    }
+    expect(screen.getByLabelText("text")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect([input.value, mounts]).toEqual(["Hello", 1]);
     persist.destroy();
   });
 });

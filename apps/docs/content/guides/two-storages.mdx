@@ -112,6 +112,7 @@ if (!hasSettings || !hasBooks) return <p>Loading…</p>;
 
 A new theme writes only the settings, and a new book only the books. That needs Persist 0.7.2 or newer. Before, each change wrote both parts.
 
+- **After [a load that couldn't read](/concepts/load-and-save),** each part decides by itself what stays. So they can end up in two different states, such as a selected book that isn't in the list. Fields that belong together go into one part.
 - **A part with `maxAge`** starts [its time](/guides/old-data) again with a change in the other part, too, once a hundredth of that time has passed. Both belong to one store.
 - **If you raise `version` in one part, add [`migrate`](/guides/change-the-shape).** Without it, the old data isn't loaded. It stays in the storage until something in this part changes, and then your new state replaces it.
 - **A big part** is compared when the store changes. If you notice that, give it [`throttleMs`](/guides/save-less-often).

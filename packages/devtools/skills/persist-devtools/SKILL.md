@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: composition
   library: "@stainless-code/persist-devtools"
-  library_version: "0.1.1"
+  library_version: "0.1.2"
 sources:
   - stainless-code/persist:packages/devtools/src/index.ts
   - stainless-code/persist:packages/devtools/src/desk.ts

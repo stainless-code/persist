@@ -22,7 +22,7 @@ describe("toHydrationSignal", () => {
     expect(sync.isHydrated()).toBe(true);
   });
 
-  it("isHydrated flips across a rehydrate cycle", async () => {
+  it("isHydrated stays true across a rehydrate cycle", async () => {
     const memory = new MemoryStorage();
     const storage = createJSONStorage<{ count: number }>(() => memory)!;
     const source = createMockSource({ count: 0 });
@@ -32,9 +32,9 @@ describe("toHydrationSignal", () => {
     await waitForHydration(persist.hasHydrated);
     expect(sync.isHydrated()).toBe(true);
 
-    void persist.rehydrate();
-    expect(sync.isHydrated()).toBe(false);
-    await waitForHydration(persist.hasHydrated);
+    const isLoaded = persist.rehydrate();
+    expect(sync.isHydrated()).toBe(true);
+    await isLoaded;
     expect(sync.isHydrated()).toBe(true);
   });
 

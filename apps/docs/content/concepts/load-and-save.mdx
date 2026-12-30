@@ -23,11 +23,29 @@ To load again, call `saved.rehydrate()`. To decide yourself when to load, set `s
 
 ## Save
 
-Every change of the store is saved, or at most every [`throttleMs`](/guides/save-less-often). Nothing is written before loading has finished, so defaults never overwrite what is saved. [`saved.flush()`](/guides/save-less-often#before-someone-leaves) saves at once and tells you when it is done.
+Every change of the store is saved, or at most every [`throttleMs`](/guides/save-less-often). Nothing is written before loading has finished, so defaults don't overwrite what is saved. [`saved.flush()`](/guides/save-less-often#before-someone-leaves) saves at once and tells you when it is done.
 
 **If a change leaves what you save as it was, nothing is written.** An open menu doesn't save your theme again, and neither does a page load. Only when nothing is saved yet, the first change of anything saves your defaults once. What counts is the content, so it doesn't matter whether your store changes its objects or makes new ones. Persist only looks whether the entry is still there, and writes it again if somebody has deleted it. With [`maxAge`](/guides/old-data), it also renews the time now and then.
 
-- **In a storage that keeps objects,** such as IndexedDB, an object that Persist can't look into always counts as changed. That is an object of your own class, an `ArrayBuffer`, or a list with gaps. With JSON, the text is compared, so this doesn't matter.
+**If the storage can't be read,** the store starts with its defaults, and `onError` hears of it. The entry may still be fine, so Persist reads it again before it saves for the first time. If that works, what is saved is loaded. **Persist keeps your change if it can tell that nothing saved is lost by it. Otherwise what was saved wins.**
+
+- **The change stays:** somebody has switched to dark mode, and the entry still has the theme that your app starts with. The notes come back, and it stays dark.
+- **What was saved wins:** somebody has seen an empty list and added a note. The 100 notes come back, and the new one is gone, with everything else that has changed since the start.
+
+Persist can't tell, and what was saved wins, if:
+
+- something has changed before the first read was over, even something that isn't saved
+- your state is a list, a text or a number, and not an object with fields
+- a value is an object of your own class
+- a value is a `Date` and you save as JSON, or a value inside of another one is `undefined` at the start
+- the saved value is your starting value with its keys or `Set` items in another order
+- another tab or `rehydrate()` starts a load while it reads again
+
+With a [`merge`](/reference/options) of your own, that one decides. In a [form](/guides/drafts), what somebody types in a field stays, even if the saved draft has other text there.
+
+If reading again fails too, the change is saved, and replaces what is there. That is what happens [with a wrong key](/guides/encrypt#with-the-wrong-key). If it can't be saved either, the next change reads again first. If reading again finds data of a newer version of your app, that stays, and [this tab stops saving](/guides/change-the-shape#a-tab-that-is-still-open). While it reads again, your page stays as it is: `hasHydrated()` stays `true`, and `onHydrate` and `onFinishHydration` don't call you again.
+
+- **In a storage that keeps objects,** such as IndexedDB, an object that Persist can't look into always counts as changed. That is an object of your own class, an `ArrayBuffer`, or a list with gaps. With JSON, the text is compared, so this only matters after a failed read, as above.
 - **Data of [another version](/guides/change-the-shape#if-you-forget-it) stays** if you have no `migrate`, until something that you save changes. A broken entry, such as half a JSON text, is replaced with the next change of anything.
 
 ## When something goes wrong
@@ -48,8 +66,8 @@ Set it. Without `onError`, you see the error in the console during development, 
 
 ## Stop
 
-`saved.destroy()` stops listening and saves what was still waiting. You need it only for a store that goes away before the app does, such as [one that belongs to a component](/frameworks/react#a-store-that-belongs-to-one-component).
+`saved.destroy()` stops listening and saves what was still waiting. A change that came while the store was loading waits for that load, and `destroy()` doesn't. If it matters, call `await saved.flush()` first. You need it only for a store that goes away before the app does, such as [one that belongs to a component](/frameworks/react#a-store-that-belongs-to-one-component).
 
 ## Change options later
 
-`saved.setOptions({ … })` replaces options while the app runs. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and another one throws an error. With another name, the state of now would be saved there. For another user, [let go of the store and attach it again](/guides/several-users). The same moves a store to another storage: it keeps its state, and if nothing is saved in the new one yet, the next change saves it there.
+`saved.setOptions({ … })` replaces options while the app runs. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and another one throws an error. With another name, the state of now would be saved there. For another user, [load the page anew](/guides/several-users). To move a store to another storage, `destroy()` it and attach it again: it keeps its state, and if nothing is saved in the new one yet, the next change saves it there.
