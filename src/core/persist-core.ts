@@ -1269,6 +1269,9 @@ export function persistSource<TState, TPersistedState = TState>(
   // merge) so the subscribe gate can distinguish that notification from a user
   // `setState` during the hydrate window (see `writeAfterLoad`).
   let internalSetState = false;
+  // True while `onCrossTabRemove` runs: what the store becomes there removes nothing
+  // and saves nothing by itself (see the several-tabs guide recipe).
+  let inCrossTabRemove = false;
   // A change can't be written during a hydrate (it would race the storage read): one that
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
@@ -1707,8 +1710,9 @@ export function persistSource<TState, TPersistedState = TState>(
   // mount/scope) leaks a subscription + registry entry per mount and keeps
   // writing after unmount.
   const sourceSubscription = source.subscribe(() => {
-    // The persist-core-driven merge is not a user write.
-    if (internalSetState) return;
+    // The persist-core-driven merge is not a user write. Nor is a reset that
+    // `onCrossTabRemove` makes: the other tab already removed or saved the entry.
+    if (internalSetState || inCrossTabRemove) return;
     // Nor is the load of another part of this store, or one that the store tells of later.
     // It must not save what this tab has, since another tab may have saved something newer.
     if (
@@ -1765,10 +1769,13 @@ export function persistSource<TState, TPersistedState = TState>(
         // `setOptions` can swap it. Without the callback, fall back to
         // rehydrate — the documented keep-state divergence.
         if (event.newValue === null && options.onCrossTabRemove) {
+          inCrossTabRemove = true;
           try {
             options.onCrossTabRemove();
           } catch (error) {
             reportError(error, "crossTab");
+          } finally {
+            inCrossTabRemove = false;
           }
           return;
         }
