@@ -27,7 +27,13 @@ Every change of the store is saved, or at most every [`throttleMs`](/guides/save
 
 **If a change leaves what you save as it was, nothing is written.** An open menu doesn't save your theme again, and neither does a page load. Only when nothing is saved yet, the first change of anything saves your defaults once. What counts is the content, so it doesn't matter whether your store changes its objects or makes new ones. Persist only looks whether the entry is still there, and writes it again if somebody has deleted it. With [`maxAge`](/guides/old-data), it also renews the time now and then.
 
-**If the storage can't be read,** the store starts with its defaults, and `onError` hears of it. The entry may still be fine, so Persist reads it again before it saves for the first time. If that works, what is saved is loaded, and it wins over the change that you have just made. If it fails too, your change is saved, and replaces what is there. Your page stays as it is: `hasHydrated()` stays `true` meanwhile, and `onHydrate` and `onFinishHydration` don't call you again. That is what happens [with a wrong key](/guides/encrypt#with-the-wrong-key).
+**If the storage can't be read,** the store starts with its defaults, and `onError` hears of it. The entry may still be fine, so Persist reads it again before it saves for the first time. If that works, what is saved is loaded, and what somebody has changed since the start is put on top:
+
+- **If the entry has nothing else there,** both stay. Somebody has switched to dark mode, and the notes come back.
+- **If the entry has something else in one of the changed fields,** what is saved wins, as in every load, and all of the change is gone. Somebody has seen an empty list and added a note, and the 100 notes come back without it.
+- **With a [`merge`](/reference/options) of your own,** that one decides.
+
+If the second read fails too, the change is saved, and replaces what is there. That is what happens [with a wrong key](/guides/encrypt#with-the-wrong-key). If it finds data of a newer version of your app, that stays, and [this tab stops saving](/guides/change-the-shape#a-tab-that-is-still-open). Your page stays as it is: `hasHydrated()` stays `true` meanwhile, and `onHydrate` and `onFinishHydration` don't call you again.
 
 - **In a storage that keeps objects,** such as IndexedDB, an object that Persist can't look into always counts as changed. That is an object of your own class, an `ArrayBuffer`, or a list with gaps. With JSON, the text is compared, so this doesn't matter.
 - **Data of [another version](/guides/change-the-shape#if-you-forget-it) stays** if you have no `migrate`, until something that you save changes. A broken entry, such as half a JSON text, is replaced with the next change of anything.

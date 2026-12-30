@@ -100,6 +100,26 @@ describe("a storage that was chosen", () => {
       expect(heard[0]).toMatch(/^hydrate: .*For localStorage, leave it out/);
     });
 
+  it("is told as what it is, in plain JavaScript", async () => {
+    const promise = Promise.resolve(
+      createJSONStorage(() => new MemoryStorage()),
+    );
+    for (const [storage, text] of [
+      [null, "`storage` is `null`. For localStorage, leave it out."],
+      [
+        promise,
+        "`storage` has no `getItem`. If it is a promise, await it first.",
+      ],
+    ] as const) {
+      const { heard, isSaved, isInLocal } = await save({
+        storage: storage as never,
+      });
+      expect([isSaved, isInLocal]).toEqual([false, false]);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]).toEndWith(text);
+    }
+  });
+
   it("is localStorage when nothing was chosen", async () => {
     const { heard, isSaved, isInLocal } = await save({});
     expect([isInLocal, isSaved]).toEqual([true, true]);

@@ -961,7 +961,7 @@ describe("after a load", () => {
     expect(store.get().theme).toBe("dark");
   });
 
-  it("doesn’t take this app for an old tab, when a newer entry couldn’t be read at first", async () => {
+  it("takes this app for an old tab only when it reads again, if a newer entry couldn’t be read at first", async () => {
     const world = globalThis as { window?: unknown };
     const before = world.window;
     const page = new EventTarget();
@@ -980,10 +980,11 @@ describe("after a load", () => {
       page.dispatchEvent(new Event("focus"));
       expect(outdated).toEqual([]);
       store.set({ theme: "dark" });
-      // It reads again first, and that comes to the same.
-      expect(await api.flush()).toBe(true);
-      expect(outdated).toEqual([]);
-      expect(parse(disk)).toMatchObject({ version: 0 });
+      // Only now it reads again. Nobody knows since when the entry has been there, so it
+      // stays, and the app asks for a reload.
+      expect(await api.flush()).toBe(false);
+      expect(outdated).toEqual(["outdated"]);
+      expect(parse(disk)).toMatchObject({ version: 2 });
     } finally {
       world.window = before;
     }

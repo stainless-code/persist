@@ -91,7 +91,6 @@ export type Fact =
         | "cleared"
         | "told"
         | "failed"
-        | "read"
         | "missed"
         | "unread"
         | "faulty";
@@ -99,6 +98,7 @@ export type Fact =
     }
   /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
   | { is: "loading" | "loaded"; at: number; isReady: boolean }
+  | { is: "read"; at: number; isNewer: boolean }
   | { is: "merged"; at: number }
   /** A tab loads again, because the app or the news of another tab wants it. */
   | { is: "heard"; tab: number; name: string }
@@ -214,6 +214,16 @@ export async function play(
       return version === versionOf(tab) ? state : { other: state };
     } catch {
       return { other: "broken" };
+    }
+  };
+
+  const isNewer = (raw: unknown, tab: number): boolean => {
+    try {
+      const entry =
+        typeof raw === "string" ? JSON.parse(raw.replace(/^#*/, "")) : raw;
+      return entry.version > versionOf(tab);
+    } catch {
+      return false; // None, or a broken one.
     }
   };
 
@@ -366,7 +376,10 @@ export async function play(
     };
     const storage: StateStorage<any> = {
       getItem(itsName) {
-        const isRead = <T>(raw: T): T => (tell({ is: "read", at }), raw);
+        const isRead = <T>(raw: T): T => {
+          tell({ is: "read", at, isNewer: isNewer(raw, tab.id) });
+          return raw;
+        };
         const raw = noting("unread", () => tab.storage.getItem(itsName));
         return raw instanceof Promise ? raw.then(isRead) : isRead(raw);
       },

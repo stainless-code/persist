@@ -14,21 +14,25 @@ import { until } from "../src/testing/until";
 
 afterEach(cleanup);
 const pause = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
-/** Its first read fails, and each later one waits for `answer`. */
+/** Its first read fails, and the later ones wait for `answer`. */
 const createDisk = (state?: object) => {
   const items = new Map<string, string>();
   if (state)
     items.set("app", JSON.stringify({ state, version: 0, timestamp: 1 }));
   const waiting: (() => void)[] = [];
   let reads = 0;
+  let isHeld = true;
   return {
     reads: () => reads,
-    answer: () => waiting.splice(0).forEach((give) => give()),
+    answer() {
+      isHeld = false;
+      for (const give of waiting.splice(0)) give();
+    },
     saved: () => JSON.parse(items.get("app") ?? "{}").state,
     storage: createJSONStorage<any>(() => ({
       async getItem(name) {
         if (++reads === 1) throw new Error("the read failed");
-        await new Promise<void>((resolve) => waiting.push(resolve));
+        if (isHeld) await new Promise<void>((resolve) => waiting.push(resolve));
         return items.get(name) ?? null;
       },
       setItem: async (name, text) => void items.set(name, text),
