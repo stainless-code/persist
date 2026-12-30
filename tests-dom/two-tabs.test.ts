@@ -55,6 +55,7 @@ afterEach(() => {
 interface Tab {
   saved: PersistApi<any, any>;
   setDraft: (id: string, text?: string) => void;
+  change: (fields: Partial<State>) => void;
   read: () => State;
   /** What this tab shows. */
   texts: () => Record<string, string>;
@@ -115,7 +116,10 @@ const createBrowser = (
     )(...Object.values(scope));
     ends.push(saved.destroy);
     await saved.flush();
-    return { saved, setDraft, read, texts: () => textsOf(read().drafts) };
+    const change = (fields: Partial<State>) =>
+      store.setState((state) => ({ ...state, ...fields }));
+    const texts = () => textsOf(read().drafts);
+    return { saved, setDraft, change, read, texts };
   };
   return {
     open,
@@ -212,6 +216,20 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
           await agree(both, { ada: "abcdefghijkl", bea: "abcdefghijkl" });
         });
 
+        it("leaves it removed when one tab clears it, right after both have written", async () => {
+          for (const isFirst of [true, false]) {
+            const { disk, one, two } = await start();
+            // Both save without the other's draft, and one of them saves again.
+            one.setDraft("ada", "secret of ada");
+            two.setDraft("bea", "secret of bea");
+            await Promise.all([one.saved.flush(), two.saved.flush()]);
+            await settle(60);
+            await (isFirst ? one : two).saved.clearStorage();
+            await settle(80);
+            expect(disk.size).toBe(0);
+          }
+        });
+
         it("leaves what a newer version of the app has saved", async () => {
           const { entry, one, open, two } = await start();
           one.setDraft("ada", "Hi Ada");
@@ -236,6 +254,69 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
           expect(entry().version).toBe(1);
         });
       });
+
+  it("clears also what a load has just brought together", async () => {
+    // The load takes a newer draft of this tab, and the next one finds nothing.
+    const { disk, open } = createBrowser(make);
+    const [one, two] = [await open(), await open()];
+    one.setDraft("ada", "secret of ada");
+    two.setDraft("bea", "secret of bea");
+    await one.saved.rehydrate();
+    await two.saved.rehydrate();
+    // Both have saved again by then, and nothing is on its way any more.
+    await settle(30);
+    await two.saved.clearStorage();
+    await one.saved.rehydrate();
+    await two.saved.rehydrate();
+    await settle(80);
+    expect(disk.size).toBe(0);
+  });
+
+  it("follows the other fields of the state as ever", async () => {
+    const { open } = createBrowser(make);
+    const [one, two] = [await open(), await open()];
+    one.setDraft("ada", "Hi Ada");
+    one.change({ isOpen: true });
+    await until(() => two.read().isOpen);
+    expect(two.texts()).toEqual({ ada: "Hi Ada" });
+    two.change({ isOpen: false });
+    await until(() => !one.read().isOpen);
+  });
+
+  it("forgets after a month what was removed, in each tab", async () => {
+    const { disk, entry, open } = createBrowser(make);
+    const day = 24 * 60 * 60 * 1000;
+    const drafts = {
+      long: { at: Date.now() - 31 * day },
+      lately: { at: Date.now() - 29 * day },
+      ada: { text: "kept", at: Date.now() - 400 * day },
+    };
+    const state = { ...empty(), drafts };
+    disk.set("app:drafts", JSON.stringify({ state, version: 0, timestamp: 1 }));
+    const [one, two] = [await open(), await open()];
+    one.setDraft("bea", "Hi Bea");
+    await until(() => two.texts().bea === "Hi Bea");
+    await settle(30);
+    expect(Object.keys(entry().state.drafts).toSorted()).toEqual([
+      "ada",
+      "bea",
+      "lately",
+    ]);
+    for (const tab of [one, two])
+      expect(tab.texts()).toEqual({ ada: "kept", bea: "Hi Bea" });
+  });
+
+  it("removes a draft also for a tab that has slept for longer than that", async () => {
+    const { agree, open } = createBrowser(make);
+    const [one, two] = [await open(), await open()];
+    one.setDraft("ada", "Hi Ada");
+    await agree([one, two], { ada: "Hi Ada" });
+    two.setDraft("ada");
+    const later = Date.now() + 40 * 24 * 60 * 60 * 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    // Only now the sleeping tab hears of it.
+    await agree([one, two], {});
+  });
 
   it("saves a draft again that the other tab has saved over", async () => {
     const { agree, disk, entry, open } = createBrowser(make);
