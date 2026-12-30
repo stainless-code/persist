@@ -8,6 +8,7 @@ import { atom, createStore as createJotaiStore } from "jotai/vanilla";
 import { observable, runInAction, toJS } from "mobx";
 import { createPinia, defineStore } from "pinia";
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { writable } from "svelte/store";
 import { proxy, snapshot } from "valtio/vanilla";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -381,19 +382,22 @@ describe("the placeholder of the guide", () => {
   /** Draws the app of a user, or the placeholder, and says how to change the user. */
   type Draw = (
     app: App,
-    onMount: (user: string) => void,
+    /** The page is there. It may give back what to do when it goes. */
+    onMount: (user: string) => void | (() => void),
+    onDrawn?: (user: string) => void,
   ) => { changeUser: (next: string) => Promise<void>; root: Element };
   const UIS: Record<string, Draw> = {
-    React: (app, onMount) => {
+    React: (app, onMount, onDrawn) => {
       let changeUser!: (next: string) => Promise<void>;
       const Page = ({ user }: { user: string }) => {
+        React.useLayoutEffect(() => onDrawn?.(user), [user]);
         React.useEffect(() => onMount(user), [user]);
         return <p>{user}</p>;
       };
       const Root = () => {
         const [user, setUser] = React.useState<string | undefined>("guest");
         changeUser = async (next) => {
-          setUser(undefined);
+          flushSync(() => setUser(undefined));
           setUser(await app.switchUser(next));
         };
         return user ? <Page key={user} user={user} /> : <p>…</p>;
@@ -401,12 +405,16 @@ describe("the placeholder of the guide", () => {
       const { container } = render(<Root />);
       return { changeUser: (next) => changeUser(next), root: container };
     },
-    Vue: (app, onMount) => {
+    Vue: (app, onMount, onDrawn) => {
       const user = ref<string | undefined>("guest");
       const Page = {
         props: ["user"],
-        mounted(this: { user: string }) {
-          onMount(this.user);
+        mounted(this: { user: string; end?: void | (() => void) }) {
+          onDrawn?.(this.user);
+          this.end = onMount(this.user);
+        },
+        unmounted(this: { end?: void | (() => void) }) {
+          this.end?.();
         },
         render(this: { user: string }) {
           return h("p", this.user);
@@ -428,12 +436,16 @@ describe("the placeholder of the guide", () => {
         },
       };
     },
-    "a Svelte store": (app, onMount) => {
+    "a Svelte store": (app, onMount, onDrawn) => {
       const root = document.createElement("div");
       const user = writable<string | undefined>("guest");
+      let end: void | (() => void);
       user.subscribe((now) => {
-        if (now && root.textContent !== now) onMount(now);
+        if (root.textContent === (now ?? "…")) return;
+        end?.();
         root.textContent = now ?? "…";
+        if (now) onDrawn?.(now);
+        end = now ? onMount(now) : undefined;
       });
       return {
         root,
@@ -448,6 +460,61 @@ describe("the placeholder of the guide", () => {
   const world = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   beforeEach(() => {
     world.IS_REACT_ACT_ENVIRONMENT = false;
+  });
+
+  /** A server that answers when `answer` is called. */
+  const makeServer = () => {
+    const waiting: (() => void)[] = [];
+    return {
+      ask: (user: string, signal?: AbortSignal | null) =>
+        new Promise<string>((resolve, reject) => {
+          waiting.push(() => resolve(`${user}’s`));
+          signal?.addEventListener("abort", () =>
+            reject(signal.reason as Error),
+          );
+        }),
+      answer: async () => {
+        for (const give of waiting.splice(0)) give();
+        await settle(30);
+      },
+    };
+  };
+
+  it("cancels what the page has asked for, with the effect of the guide", async () => {
+    const app = await start(STORES["TanStack Store"]!, slow());
+    const server = makeServer();
+    const asked: string[] = [];
+    let shown = "";
+    let effect!: () => () => void;
+    new Function(
+      "useEffect",
+      "fetch",
+      "cart",
+      example("new AbortController()"),
+    )(
+      (given: typeof effect) => void (effect = given),
+      async (url: string, { signal }: RequestInit) => {
+        asked.push(url);
+        const item = await server.ask(shown, signal);
+        return { json: () => [item] };
+      },
+      app.cart,
+    );
+    const { changeUser } = UIS.React!(app, (user) => {
+      shown = user;
+      return effect();
+    });
+    await settle();
+    await server.answer();
+    expect(app.cart.state.items).toEqual(["guest’s"]);
+    await changeUser("bea");
+    await settle();
+    await changeUser("cy");
+    await settle();
+    await server.answer();
+    expect(asked).toHaveLength(3);
+    expect((await app.has("app:cart:cy"))?.items).toEqual(["cy’s"]);
+    expect(await app.has("app:cart:bea")).toBeUndefined();
   });
 
   describe.each(Object.entries(UIS))("in %s", (_ui, draw) => {
@@ -474,6 +541,51 @@ describe("the placeholder of the guide", () => {
           );
         }
         expect(await app.has("app:cart:cy")).toBeDefined();
+      },
+    );
+
+    it("writes nothing of a page that has just been drawn into the next user’s entry", async () => {
+      const app = await start(STORES["TanStack Store"]!, slow());
+      let last: Promise<void> | undefined;
+      const { changeUser, root } = draw(
+        app,
+        (user) => app.add(`${user} was here`),
+        // An answer comes, and not a click: React runs the effects of the page only later.
+        (user) => {
+          if (user === "bea")
+            queueMicrotask(() => void (last = changeUser("cy")));
+        },
+      );
+      await settle();
+      await changeUser("bea");
+      await settle(30);
+      await last;
+      await settle(30);
+      expect(root.textContent).toBe("cy");
+      expect((await app.has("app:cart:cy"))?.items).toEqual(["cy was here"]);
+    });
+
+    it.each([true, false])(
+      "writes a late answer of the old page into the next user’s entry, unless it was cancelled: %s",
+      async (isCancelled) => {
+        const app = await start(STORES["TanStack Store"]!, slow());
+        const server = makeServer();
+        const { changeUser } = draw(app, (user) => {
+          const page = new AbortController();
+          void server.ask(user, page.signal).then(app.add, () => {});
+          return () => isCancelled && page.abort();
+        });
+        await settle();
+        await server.answer();
+        await changeUser("bea");
+        await settle();
+        await changeUser("cy");
+        await settle();
+        await server.answer();
+        // Persist can't tell whose answer it is. So the guide says to cancel it.
+        const items = (await app.has("app:cart:cy"))?.items;
+        expect(items).toEqual([...(isCancelled ? [] : ["bea’s"]), "cy’s"]);
+        expect((await app.has("app:cart:bea"))?.items ?? []).toEqual([]);
       },
     );
   });
