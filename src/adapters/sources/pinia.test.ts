@@ -447,6 +447,72 @@ describe.each(["production", "development"])(
   },
 );
 
+describe("persistStore timing", () => {
+  it("a change then clearStorage() leaves nothing saved", async () => {
+    setActivePinia(createPinia());
+    const memory = new MemoryStorage();
+    const jsonStorage = createJSONStorage<{ count: number }>(() => memory)!;
+    const store = defineStore("timing-clear", {
+      state: () => ({ count: 0 }),
+    })();
+    const saved = persistStore(store, {
+      name: "timing-clear",
+      storage: jsonStorage,
+    });
+    await waitForHydration(saved.hasHydrated);
+
+    store.count = 5;
+    saved.clearStorage();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(await jsonStorage.getItem("timing-clear")).toBeNull();
+  });
+
+  it("a change then destroy() still saves the change", async () => {
+    setActivePinia(createPinia());
+    const memory = new MemoryStorage();
+    const jsonStorage = createJSONStorage<{ count: number }>(() => memory)!;
+    const store = defineStore("timing-destroy", {
+      state: () => ({ count: 0 }),
+    })();
+    const saved = persistStore(store, {
+      name: "timing-destroy",
+      storage: jsonStorage,
+    });
+    await waitForHydration(saved.hasHydrated);
+
+    store.count = 7;
+    saved.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect((await jsonStorage.getItem("timing-destroy"))?.state.count).toBe(7);
+  });
+
+  it("clearStorage() in onFinishHydration keeps the old entry gone", async () => {
+    setActivePinia(createPinia());
+    const memory = new MemoryStorage();
+    const jsonStorage = createJSONStorage<{ count: number }>(() => memory)!;
+    await jsonStorage.setItem("timing-finish", {
+      state: { count: 9 },
+      version: 0,
+    });
+    const store = defineStore("timing-finish", {
+      state: () => ({ count: 0 }),
+    })();
+    const saved = persistStore(store, {
+      name: "timing-finish",
+      storage: jsonStorage,
+    });
+    saved.onFinishHydration(() => {
+      saved.clearStorage();
+    });
+    await waitForHydration(saved.hasHydrated);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(await jsonStorage.getItem("timing-finish")).toBeNull();
+  });
+});
+
 describe("pinia dependency isolation", () => {
   itImportsOnlyFromCore(new URL("./pinia.ts", import.meta.url));
 });

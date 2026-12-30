@@ -95,7 +95,10 @@ export function persistStore<
         ) as TStore["$state"];
       },
       subscribe: (listener) => ({
-        unsubscribe: store.$subscribe(() => listener(), { detached: true }),
+        unsubscribe: store.$subscribe(() => listener(), {
+          detached: true,
+          flush: "sync",
+        }),
       }),
       toPlain: withoutProxies,
     },

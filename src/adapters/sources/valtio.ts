@@ -85,7 +85,10 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
         }
       },
       subscribe: (listener) => {
-        const unsub = subscribe(proxyObject, () => listener());
+        // `notifyInSync` makes a change reach Persist now, not a microtask later.
+        // Then `clearStorage()` right after a change clears it, and `destroy()` right
+        // after a change still saves it, as with the other stores.
+        const unsub = subscribe(proxyObject, () => listener(), true);
         return { unsubscribe: unsub };
       },
     },
