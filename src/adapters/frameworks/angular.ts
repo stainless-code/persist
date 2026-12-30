@@ -15,7 +15,8 @@ const alwaysTrue = signal(true);
 
 /**
  * Mount a `HydrationSignal` into Angular signals. Call inside a component's
- * injection context (`effect()` requires it).
+ * injection context (`effect()` requires it). Renders `true` on the server, and in the
+ * browser too for the first render of a page from a server.
  *
  * @example
  * ```ts
