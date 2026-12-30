@@ -148,7 +148,9 @@ export function persistFormSource<
   /** Sent before the storage answered, so what it brings is over. */
   let isOver = false;
   let isDetached = false;
-  /** The fields that somebody changed while the storage was answering. */
+  /** A saved draft has come in. */
+  let hasSeen = false;
+  /** The fields that somebody has changed since the last load began. */
   const changed = new Set<TField>();
 
   const isUntouched = (values: Draft, field: TField, from = base): boolean =>
@@ -173,7 +175,13 @@ export function persistFormSource<
         merged[field] = value;
       }
     }
-    return merged;
+    // Somebody has written and erased it again, and has never seen the draft. An empty form
+    // would remove it.
+    const isFirst = !hasSeen;
+    hasSeen = true;
+    if (!isFirst || !isPristine(merged)) return merged;
+    changed.clear();
+    return mergeSaved(saved, values);
   };
 
   /** Not in the middle of what the form is telling. */
@@ -263,7 +271,7 @@ export function persistFormSource<
     const isSameText = isSame(snapshot.values, shown);
     shown = copy(snapshot.values);
     const isAnew = followRecord(snapshot.defaults, values, isSameText);
-    if (isLoading && !isAnew) for (const field of written) changed.add(field);
+    if (!isAnew) for (const field of written) changed.add(field);
     const end = followSending(snapshot, values);
 
     if (next) {
@@ -316,7 +324,6 @@ export function persistFormSource<
           if (!isDetached && follow(snapshot)) listener();
         }),
       }),
-      // What was written before it counts as well, since the first read has failed.
       onSecondRead: (isReading) => {
         isLoading = isReading;
       },
