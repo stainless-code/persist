@@ -361,8 +361,13 @@ export type InspectedApi = Omit<PersistApi<any, any>, "setOptions"> & {
 export interface InspectedStore {
   source: PersistableSource<any>;
   api: InspectedApi;
-  /** The state before anything was loaded. */
-  initial: unknown;
+  /**
+   * The state before anything was loaded. Missing when nobody can say, because it changed
+   * in the same moment as the store was attached.
+   */
+  initial?: unknown;
+  /** Whether `merge` isn't the one of Persist, so nobody knows what it does. */
+  isOwnMerge?: () => boolean;
   /** The storage in use, or `undefined` when the browser has none. */
   getStorage: () => PersistStorage<any> | undefined;
   /** Write the state of now, also when the last write failed. */
@@ -932,6 +937,8 @@ function listenWeakly(
 
 interface Inspection {
   tell: (what: string, error?: unknown) => void;
+  /** Something was told before the start was sure. */
+  forgetStart: () => void;
   leave: () => void;
 }
 
@@ -1026,6 +1033,16 @@ function listAll(value: unknown, old: unknown[] = []): unknown[] {
 }
 
 function joinInspectHub(store: InspectedStore): Inspection {
+  // Later, and in two steps, for the same reasons as `knowStart`.
+  let isSure = true;
+  let start: unknown;
+  void Promise.resolve()
+    .then(() => void (start = copyPlain(store.source.getState())))
+    .then(() => {
+      if (isSure) store.initial = start;
+    })
+    .catch(() => {});
+
   const hub = (inspectWorld()[INSPECT_KEY()] ??= {
     stores: new Set(),
     log: [],
@@ -1053,6 +1070,9 @@ function joinInspectHub(store: InspectedStore): Inspection {
       if (what === "saved") store.saves++;
       changed();
     },
+    forgetStart() {
+      isSure = false;
+    },
     leave() {
       hub.stores.delete(entry);
       changed();
@@ -1067,7 +1087,10 @@ function joinInspectHub(store: InspectedStore): Inspection {
 function inspect(
   source: PersistableSource<any>,
   api: InspectedApi,
-  rest?: Pick<InspectedStore, "getStorage" | "isOutdated" | "save">,
+  rest?: Pick<
+    InspectedStore,
+    "getStorage" | "isOutdated" | "isOwnMerge" | "save"
+  >,
 ): Inspection | undefined {
   try {
     if (
@@ -1077,7 +1100,6 @@ function inspect(
       return joinInspectHub({
         source,
         api,
-        initial: copyPlain(source.getState()),
         getStorage: () => undefined,
         isOutdated: () => false,
         save() {},
@@ -1697,7 +1719,10 @@ export function persistSource<TState, TPersistedState = TState>(
         : starting)
     )
       return;
-    if (starting) known = starting = undefined;
+    if (starting) {
+      known = starting = undefined;
+      inspection?.forgetStart();
+    }
     if (!hasHydratedFlag) {
       // A user setState during an async hydrate — the gate drops it (a stale
       // flush would race the storage read); re-scheduled after settle.
@@ -1955,6 +1980,12 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  const scheduleWaitingWrite = () => {
+    if (!writeAfterLoad) return;
+    writeAfterLoad = false;
+    scheduleWrite();
+  };
+
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
 
@@ -2060,7 +2091,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // setState that the subscribe gate dropped during the async window: the
       // state it captured is still the current state (post-merge), and dropping
       // it would leave storage stale until the next setState.
-      if (writeAfterLoad) scheduleWrite();
+      scheduleWaitingWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase);
@@ -2069,13 +2100,13 @@ export function persistSource<TState, TPersistedState = TState>(
       // invocation's settled-sentinel (the version guard above excludes a
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
-      if (hasHydratedFlag) return;
+      if (hasHydratedFlag) return scheduleWaitingWrite();
       try {
         settleHydration();
       } catch (settleError) {
         reportError(settleError, "hydrate");
       } finally {
-        if (writeAfterLoad) scheduleWrite();
+        scheduleWaitingWrite();
       }
     }
   };
@@ -2119,6 +2150,7 @@ export function persistSource<TState, TPersistedState = TState>(
       change(newOptions);
     },
     async flush() {
+      let hasWaited = false;
       while (true) {
         if (isLoading) {
           await new Promise<void>((resolve) => loadWaiters.add(resolve));
@@ -2132,6 +2164,12 @@ export function persistSource<TState, TPersistedState = TState>(
           const mine = looking;
           await mine;
           if (looking === mine) looking = undefined;
+          continue;
+        }
+        // Valtio and Pinia tell their last change only in a moment.
+        if (!hasWaited) {
+          hasWaited = true;
+          await null;
           continue;
         }
         if (saveStatus !== "saving" || !writeOnItsWay)
@@ -2205,6 +2243,7 @@ export function persistSource<TState, TPersistedState = TState>(
     {
       getStorage: () => storage,
       isOutdated: () => isOutdated,
+      isOwnMerge: () => options.merge !== shallowSpreadMerge,
       save() {
         known = undefined;
         if (hasHydratedFlag) writeSafe();

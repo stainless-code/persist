@@ -6,14 +6,17 @@ import type {
   StorageValue,
 } from "@stainless-code/persist";
 
-import { compare, copyOf, kindOf, show } from "./compare";
+import { compare, copyOf, isAction, isBag, kindOf, show } from "./compare";
 import type { Row } from "./compare";
 
 /** What the storage does: as always, or as if something was wrong with it. */
 export type Mode = "works" | "full" | "blocked";
 
-/** `failed` is lost after a reload, `partly` comes back, but not as it was. */
-type State = "safe" | "waiting" | "partly" | "failed" | "empty";
+/**
+ * `failed` is lost after a reload, `partly` comes back, but not as it was. `unsure`: it
+ * depends on the state of the start, and nobody knows that one.
+ */
+type State = "safe" | "waiting" | "partly" | "failed" | "empty" | "unsure";
 
 /** One store, as the panel shows it. */
 export interface Look {
@@ -253,7 +256,32 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     return undefined;
   };
 
-  /** The state after a reload: what is saved, merged into the state of the start. */
+  /**
+   * Why nobody can say what a reload brings back: the start isn't known, and it counts.
+   * `undefined` if it doesn't.
+   */
+  const doubtOf = (
+    store: InspectedStore,
+    saved: StorageValue<unknown> | undefined,
+    app: unknown,
+    slice: unknown,
+  ): string | undefined => {
+    if ("initial" in store) return undefined;
+    if (store.isOwnMerge?.() !== false)
+      return ", and your `merge` may use that";
+    if (!isBag(app)) return undefined;
+    const has = (bag: unknown, key: string) => isBag(bag) && key in bag;
+    const missing = Object.keys(app).find(
+      (key) =>
+        !has(saved?.state, key) && has(slice, key) && !isAction(app[key]),
+    );
+    return missing && `, and “${missing}” isn’t saved`;
+  };
+
+  /**
+   * The state after a reload: what is saved, merged into the state of the start. If nobody
+   * knows that one, into the state of now: `doubtOf` tells what that can't answer.
+   */
   const afterReload = (
     store: InspectedStore,
     saved: StorageValue<unknown> | undefined,
@@ -265,7 +293,9 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     }
     // Copies: `merge` is a function of the app, and may change what it gets.
     const merged = attempt(() => ({
-      state: merge ? merge(copyOf(saved.state), start) : saved.state,
+      state: merge
+        ? merge(copyOf(saved.state), start ?? copyOf(store.source.getState()))
+        : saved.state,
     }));
     return merged ? merged.state : copyOf(store.initial);
   };
@@ -275,6 +305,7 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     { saved, isBroken }: Found,
     isSkipped: boolean,
     rows: Row[],
+    doubt: string | undefined,
   ): Pick<Look, "state" | "short" | "long"> => {
     const { api, problem } = store;
     const { skipHydration, version } = api.getOptions();
@@ -333,7 +364,7 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
     if (isDropped) return failed(isDropped.short, isDropped.why);
     const off = rows.filter((row) => row.isOff);
     const isGuess = rows.some((row) => row.isGuess);
-    if (status === "failed" && (off.length > 0 || !saved || isGuess)) {
+    if (status === "failed" && (off.length > 0 || !saved || isGuess || doubt)) {
       return failed(
         "Not saved",
         `Not saved: ${reason ?? "the storage said no"}.`,
@@ -362,11 +393,21 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
             long: "It has its default values, so there is nothing to bring back.",
           };
     }
+    if (doubt) {
+      return {
+        state: "unsure",
+        short: "Can’t say yet",
+        long: `The store changed in the moment it was attached. So nobody knows what it starts with${doubt}. Reload once to see.`,
+      };
+    }
     if (off.length === 0) {
       return {
         state: "safe",
         short: "Survives a reload",
-        long: "After a reload, people see exactly this.",
+        long:
+          "initial" in store
+            ? "After a reload, people see exactly this."
+            : "What is saved comes back.",
       };
     }
     const other = off.find((row) => row.isOtherKind);
@@ -417,13 +458,14 @@ export function createDesk(hub: InspectHub = getHub()): Desk {
           typeof saved.version === "number" &&
           saved.version !== version &&
           !dropped(store, saved));
+      const doubt = doubtOf(store, saved, app, slice);
       const rows = compare({
         app,
         after: isUnknown ? app : afterReload(store, saved),
         slice,
         saved: saved?.state,
       });
-      const verdict = judge(store, found, isSkipped, rows);
+      const verdict = judge(store, found, isSkipped, rows, doubt);
       const { state } = verdict;
       const kept = state === "waiting" || !saved ? slice : saved.state;
       const print = state === "empty" ? "" : textOf(kept);

@@ -133,6 +133,72 @@ it("deletes, and brings back", async () => {
   expect(localStorage.getItem("cart")).toBe(before);
 });
 
+/** It changes in the same moment, so nobody can say what was there before. */
+const saveAndChange = <T>(start: T, now: T, options: PersistOptions<T>) => {
+  const store = save(start, options);
+  store.source.setState(() => now);
+  draw();
+  return store;
+};
+
+it("can’t say what a `merge` of the app takes from a start that isn’t known", async () => {
+  const start = { count: 0, isOpen: false };
+  const { source } = saveAndChange(
+    start,
+    { count: 1, isOpen: true },
+    {
+      name: "cart",
+      merge: (saved, now) => ({
+        count: (saved as typeof start).count,
+        isOpen: now.isOpen,
+      }),
+    },
+  );
+  await see(() => expect(answer()).toBe("Can’t say yet."));
+  expect(text(".row")).toEqual(["cartCan’t say yet"]);
+  expect(text(".leaf.off")).toEqual([]);
+
+  // What couldn’t be saved is lost, whatever the start was.
+  press("is full");
+  source.setState(() => ({ count: 1, isOpen: false }));
+  await see(() => expect(answer()).toBe("No."));
+  expect(text(".row")).toEqual(["cartNot saved"]);
+});
+
+it("can’t say what a field was at the start that isn’t saved", async () => {
+  interface Cart {
+    count: number;
+    note?: string;
+  }
+  // JSON leaves `undefined` out. After a reload, the note is there again.
+  saveAndChange<Cart>(
+    { count: 0, note: "Hi" },
+    { count: 1, note: undefined },
+    { name: "cart" },
+  );
+  await see(() => expect(answer()).toBe("Can’t say yet."));
+  expect(text(".top p")[0]).toContain("“note”");
+});
+
+it.each(["all of it", "a part"])(
+  "knows what is saved without the start, for %s",
+  async (what) => {
+    // An action is never saved, and nobody expects it to be.
+    const start = { count: 0, isOpen: false, add() {} };
+    const partialize = ({ count }: typeof start) => ({ count }) as typeof start;
+    const { source } = saveAndChange(
+      start,
+      { ...start, count: 1, isOpen: true },
+      { name: "cart", ...(what === "a part" && { partialize }) },
+    );
+    await see(() => expect(answer()).toBe("Yes."));
+    expect(text(".top p")[0]).toContain("What is saved comes back.");
+    source.setState(() => ({ ...start, count: 2 }));
+    await settle(100);
+    expect(answer()).toBe("Yes.");
+  },
+);
+
 it("tells what is wrong with what is saved", async () => {
   localStorage.setItem("broken", "{{{");
   localStorage.setItem("old", '{"state":{"a":2},"version":1}');

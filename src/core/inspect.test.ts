@@ -129,7 +129,40 @@ describe("what the devtools see", () => {
     expect(store?.getStorage()).toBe(other);
   });
 
-  it("has a start that doesn’t change with a state that changes in place", () => {
+  it("has no start when something changes before it is sure", async () => {
+    setUp("development", true);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 1));
+    const { source } = save();
+    source.setState(() => ({ count: 1 }));
+    await settle();
+    expect(stores()[0]?.initial).toBeUndefined();
+
+    // A store that tells it a moment later, as Valtio and Vue do.
+    delete world[KEY];
+    const late = createMockSource({ count: 0 });
+    const { subscribe } = late;
+    late.subscribe = (listener) =>
+      subscribe(() => queueMicrotask(() => listener()));
+    const storage = createJSONStorage<{ count: number }>(() => memory);
+    persistSource(late, { name: "late", storage });
+    late.setState(() => ({ count: 1 }));
+    await settle();
+    expect(stores()[0]?.initial).toBeUndefined();
+  });
+
+  it("is a store that can’t be read, too", async () => {
+    setUp("development", true);
+    const source = createMockSource({ count: 0 });
+    source.getState = () => {
+      throw new Error("not ready");
+    };
+    const storage = createJSONStorage<{ count: number }>(() => memory);
+    persistSource(source, { name: "cart", storage, onError() {} });
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    expect(stores()).toHaveLength(1);
+  });
+
+  it("has a start that doesn’t change with a state that changes in place", async () => {
     setUp("development", true);
     const state = {
       items: [{ count: 0 }],
@@ -142,10 +175,13 @@ describe("what the devtools see", () => {
       name: "live",
       storage: createJSONStorage<typeof state>(() => memory),
     });
+    // It is read right after the call, and a store that changes in place tells it.
+    await null;
     state.items[0]!.count = 5;
     state.since.setTime(99);
     state.tags.add("b");
     state.sizes.get("m")!.left = 0;
+    await null; // Sure now.
     expect(stores()[0]?.initial).toEqual({
       items: [{ count: 0 }],
       since: new Date(0),

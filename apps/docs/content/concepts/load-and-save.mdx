@@ -19,7 +19,7 @@ When you call `persistStore`, it asks the storage. What comes back goes through 
 3. `merge` puts it over the current state.
 4. The signal says that the state is in. This also happens when nothing was saved or something failed, so your UI never waits forever.
 
-To load again, call `saved.rehydrate()`. To decide yourself when to load, set [`skipHydration`](/guides/several-users).
+To load again, call `saved.rehydrate()`. To decide yourself when to load, set `skipHydration: true`, and call it then. Until that, nothing is saved either.
 
 ## Save
 
