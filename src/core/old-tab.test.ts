@@ -480,7 +480,8 @@ describe("a tab that is older than what is saved", () => {
     saveNewer();
     page.look();
     late.api.destroy();
-    await wait(40);
+    // Twice as long as two reads.
+    await wait(80);
     expect(late.heard).toEqual([]);
   });
 

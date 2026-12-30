@@ -47,6 +47,8 @@ export interface Setup {
   throttleMs?: number;
   /** `skipPersist` for the defaults, and the guide's reset when another tab removes them. */
   skipsDefaults: boolean;
+  /** The app's `skipPersist` throws while `a` is 3. */
+  isFragile?: boolean;
 }
 
 /** What passes after an action: `all` is every microtask that needs no answer. */
@@ -84,7 +86,7 @@ export type Fact =
       isReset: boolean;
     }
   | {
-      is: "outdated" | "cleared" | "told" | "failed" | "unread";
+      is: "outdated" | "cleared" | "told" | "failed" | "unread" | "faulty";
       at: number;
     }
   /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
@@ -105,7 +107,7 @@ export type Fact =
       isReady: boolean;
     }
   | { is: "rest"; entries: Record<string, Entry> }
-  | { is: "broken"; law: "throws" | "reads" | "silent"; why: string };
+  | { is: "broken"; law: "throws" | "ends" | "reads" | "silent"; why: string };
 
 const DEFAULTS: State = { a: 0, b: 0, menu: 0 };
 export const isDefault = (slice: object) =>
@@ -391,7 +393,8 @@ export async function play(
       version: versionOf(tab.id),
       throttleMs: setup.throttleMs,
       partialize: (state) => {
-        if (isInCall)
+        // Nothing runs again because of what is read in Valtio.
+        if (isInCall && setup.store !== "Valtio")
           tell({
             is: "broken",
             law: "reads",
@@ -415,8 +418,16 @@ export async function play(
       onOutdated: () => tell({ is: "outdated", at }),
       crossTab: hasChannel || setup.tabs === "two",
       ...(channel && { crossTabEventTarget: channel.crossTabEventTarget }),
+      ...((setup.skipsDefaults || setup.isFragile) && {
+        skipPersist(slice: Slice) {
+          if (setup.isFragile && slice.a === 3) {
+            tell({ is: "faulty", at });
+            throw new Error("a fault of the app");
+          }
+          return setup.skipsDefaults && isDefault(slice);
+        },
+      }),
       ...(setup.skipsDefaults && {
-        skipPersist: isDefault,
         onCrossTabRemove: () =>
           change(tab, Object.fromEntries(keys.map((key) => [key, 0])), true),
       }),
@@ -433,16 +444,24 @@ export async function play(
       isMigration = false;
       tell({ is: "loaded", at, isReady: api.hasHydrated() });
     });
+    /** Whatever the app's own code throws. */
+    const finish = (what: string, work: () => void) => {
+      try {
+        work();
+      } catch {
+        tell({ is: "broken", law: "ends", why: `${what} threw` });
+      }
+    };
     const end = () => {
       tell({ is: "destroyed", at });
-      api.destroy();
+      finish("destroy()", api.destroy);
       if (channel) channel.close();
     };
     const clearStorage = () => {
-      tell({ is: "cleared", at });
       isInCall = true;
-      void api.clearStorage();
+      finish("clearStorage()", () => void api.clearStorage());
       isInCall = false;
+      tell({ is: "cleared", at });
     };
     tab.live.push({ at, name, keys, api: { ...api, clearStorage }, end });
   };
@@ -572,6 +591,8 @@ export async function play(
       tell({ is: "action", action });
       // No two actions are in the same millisecond.
       clock.tick();
+      // A timer, an answer and news are tasks: each microtask that waits comes before them.
+      if (action.do === "wait" || action.do === "arrive") await run();
       act(action);
       if (action.do === "rest") await rest();
       else if (action.passes === "a tick") await Promise.resolve();

@@ -1,5 +1,5 @@
 // valtio source adapter — peer `valtio` >=1.0.0.
-import { snapshot, subscribe } from "valtio/vanilla";
+import { getVersion, snapshot, subscribe } from "valtio/vanilla";
 
 import type { PersistApi, PersistOptions } from "../../core/persist-core";
 import { persistSource } from "../../core/persist-core";
@@ -87,8 +87,23 @@ export function persistProxy<TState extends object, TPersistedState = TState>(
         }
       },
       subscribe: (listener) => {
-        const unsub = subscribe(proxyObject, () => listener());
-        return { unsubscribe: unsub };
+        // Valtio tells it a moment later. The version goes up at once with each change.
+        const version = () => getVersion(proxyObject) ?? 0;
+        let told = version();
+        const tell = () => {
+          if (version() <= told) return;
+          told = version();
+          listener();
+        };
+        const stop = subscribe(proxyObject, tell);
+        return {
+          tellNow: tell,
+          unsubscribe: () => {
+            stop();
+            // Valtio 1.0 still calls after that.
+            told = Infinity;
+          },
+        };
       },
     },
     options,

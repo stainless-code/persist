@@ -41,6 +41,7 @@ export const prefsReady = toHydrationSignal(saved);
 - `setState` gets a function that turns the current state into the next one.
 - `subscribe` returns an object with `unsubscribe`, not a function.
 - Call the listeners after each change, also when the change came through `setState`.
+- If your store calls its listeners a moment later, also give back `tellNow` from `subscribe`: a function that calls the listener at once, if there is a change it hasn't heard of. Otherwise a change on the line before `destroy()` is lost.
 - If your store wraps its values in proxies, add `toPlain`. It gets what is about to be saved and returns it without them, because IndexedDB can't save a proxy.
 - If you [save one store in two places](/guides/save-a-part) and make a source for each, add `store: yourStore` to both. Then Persist doesn't take the load of one part for a change of the other. One source for both needs nothing.
 

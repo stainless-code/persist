@@ -506,7 +506,15 @@ export interface PersistApi<TState, TPersistedState = TState> {
 export interface PersistableSource<TState> {
   getState: () => TState;
   setState: (updater: (prev: TState) => TState) => void;
-  subscribe: (listener: () => void) => { unsubscribe: () => void };
+  subscribe: (listener: () => void) => {
+    unsubscribe: () => void;
+    /**
+     * For a store that calls its listeners a moment later, such as Valtio: call `listener`
+     * now, if something has changed that it hasn't been told yet. Asked before a load, a
+     * clear, a reset by another tab, and `destroy()`.
+     */
+    tellNow?: () => void;
+  };
   /**
    * Turn what is about to be written, the result of `partialize`, into plain data.
    * You need it if your store wraps its values in proxies, because IndexedDB
@@ -1780,7 +1788,13 @@ export function persistSource<TState, TPersistedState = TState>(
       writeSafe();
       return;
     }
-    if (options.skipPersist?.(getPersistedSlice())) {
+    let isNow = true;
+    try {
+      isNow = !!options.skipPersist?.(getPersistedSlice());
+    } catch {
+      // The write meets the same error, and tells it. Here, it would break the app's code.
+    }
+    if (isNow) {
       cancelPendingWrite();
       writeSafe(); // takes writeToStorage's removeItem branch
       return;
@@ -1836,6 +1850,15 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   });
 
+  /** Whatever it throws, the load, the clear or `destroy()` that asks for it goes on. */
+  const tellNow = () => {
+    try {
+      sourceSubscription?.tellNow?.();
+    } catch (error) {
+      reportError(error, "write");
+    }
+  };
+
   /**
    * Forget what waits to be written: it is older than a clear, or than the reset that
    * another tab has asked for.
@@ -1874,6 +1897,7 @@ export function persistSource<TState, TPersistedState = TState>(
    * write or a removal would replace it.
    */
   const reset = async (onRemove: () => void) => {
+    tellNow();
     const { at } = NOTHING;
     const version = hydrationVersion;
     const before = formOfState(getPersistedSlice, NOTHING);
@@ -2141,6 +2165,7 @@ export function persistSource<TState, TPersistedState = TState>(
 
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
+    tellNow();
 
     const currentVersion = ++hydrationVersion;
     hasHydratedFlag = isWritingBack = false;
@@ -2353,6 +2378,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // Cancel any pending throttled write + supersede in-flight retryWrite
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
+      tellNow();
       forgetChanges();
       if (isLoading) endClearedLoad();
       // A write that is still on its way is older than this.
@@ -2372,6 +2398,7 @@ export function persistSource<TState, TPersistedState = TState>(
     getOptions: () => options,
     destroy() {
       inspection?.leave();
+      tellNow();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
       for (const listener of listening) listener?.stop();
@@ -2388,6 +2415,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // pending async getItem/migrate would still setState, flip the flag, and
       // (on the migrated path) re-write the storage key after teardown.
       hydrationVersion++;
+      // Nor may the answer about the start look for a newer version any more.
+      latestQuestion = undefined;
       endLoading();
       // Supersede any in-flight retryWrite loop — it abandons silently at its
       // next generation check instead of writing after teardown.

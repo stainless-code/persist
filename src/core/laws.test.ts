@@ -31,6 +31,7 @@ const LAWS = {
   ready: ["Says whether the saved state is in", OPTIONS],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
+  ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
   throws: ["never breaks the code that changes your store", LOAD_AND_SAVE],
   outdated: [
     "a tab that meets data from a newer version stops saving",
@@ -265,6 +266,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         me.hasFailed = me.isUntold = true;
         break;
       }
+      // The app's own code throws while the state is so. Nothing can be saved then.
+      case "faulty": {
+        Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
+        me.hasFailed = true;
+        break;
+      }
       case "unread": {
         // Open (#119): what a load that has failed leaves in the storage.
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
@@ -355,6 +362,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       // Two tabs at once: a storage that answers at once has them in order, unless one waits.
       const isInOrder =
         setup.storage === "text" &&
+        setup.store !== "Valtio" &&
         othersOf(it).every(
           (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
         );
@@ -481,20 +489,7 @@ interface Known {
 }
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
-const KNOWN: Record<string, Known> = {
-  "#130": {
-    laws: ["kept", "cleared", "saved", "idle"],
-    setup: { store: "Valtio" },
-    actions: [
-      { do: "rest" },
-      { do: "set", field: "a", to: 1, passes: "nothing" },
-      { do: "destroy" },
-    ],
-    mayBe: ({ setup, actions }) =>
-      setup.store === "Valtio" &&
-      actions.some(({ passes }) => passes !== "all"),
-  },
-};
+const KNOWN: Record<string, Known> = {};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
@@ -516,7 +511,6 @@ const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
   },
   "a change right after a reset that is taken back": {
     setup: {
-      storage: "objects",
       tabs: "two",
       entry: "saved",
       throttleMs: 50,
@@ -526,10 +520,8 @@ const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
       { do: "rest" },
       { do: "clear", tab: 1, passes: "nothing" },
       { do: "set", field: "a", to: 3, passes: "nothing" },
-      { do: "arrive", which: 0 },
       { do: "flush" },
-      { do: "arrive", which: 0 },
-      { do: "arrive", which: 1 },
+      { do: "arrive", which: 0, passes: "nothing" },
       { do: "set", field: "a", to: 3 },
       { do: "set", field: "a", to: 0 },
     ],
@@ -576,6 +568,7 @@ const HISTORIES = fc.record({
     migrate: one("no", "at once", "slow"),
     throttleMs: one(undefined, 50),
     skipsDefaults: fc.boolean(),
+    isFragile: one(false, false, true),
   }),
   actions: fc.array(
     fc.oneof(

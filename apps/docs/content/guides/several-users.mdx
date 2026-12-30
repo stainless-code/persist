@@ -77,7 +77,7 @@ export async function logout() {
 - **Another open tab has it in memory, too.** `onCrossTabRemove` loads that tab anew. End the session before `clearAll`, so that it comes back without the user. IndexedDB doesn't tell other tabs anything: [there it takes a few more lines](/guides/several-tabs#indexeddb).
 - **If an entry can't be removed,** `clearAll` tries the others and rejects after that. The page is left all the same.
 
-For one store, call `clearStorage()` on what `persistStore` has returned.
+For one store, call `clearStorage()` on what `persistStore` has returned. With Pinia, [wait for `flush()`](/stores/pinia#before-you-let-go-of-it) before that.
 
 ## Without a reload
 

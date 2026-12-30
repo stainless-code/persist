@@ -9,11 +9,13 @@ type MockProxy<T extends object> = T & {
   __state: T;
 };
 
+let version = 0;
 mock.module("valtio/vanilla", () => ({
   snapshot: <T extends object>(proxyObj: T): T => {
     const state = (proxyObj as MockProxy<T>).__state ?? proxyObj;
     return { ...state };
   },
+  getVersion: () => version,
   subscribe: (proxyObj: object, callback: () => void) => {
     const listeners = (proxyObj as MockProxy<object>).__listeners;
     listeners.add(callback);
@@ -36,6 +38,7 @@ function createMockProxy<T extends object>(initial: T): MockProxy<T> {
     set(target, prop, value) {
       if (prop === "__listeners" || prop === "__state") return true;
       (target as Record<string, unknown>)[prop as string] = value;
+      version++;
       listeners.forEach((l) => l());
       return true;
     },
@@ -81,6 +84,21 @@ describe("persistProxy", () => {
     });
     await waitForHydration(rehydrate.hasHydrated);
     expect(freshProxy.count).toBe(8);
+  });
+
+  it("saves nothing after destroy(), also if Valtio 1.0 still calls", async () => {
+    const proxy = createMockProxy({ count: 0 });
+    const persist = persistProxy(proxy, {
+      name: "late-proxy",
+      storage: createJSONStorage<{ count: number }>(() => memory)!,
+    });
+    await waitForHydration(persist.hasHydrated);
+    const [late] = proxy.__listeners;
+    persist.destroy();
+    proxy.count = 5;
+    late!();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(memory.getItem("late-proxy")).toBeNull();
   });
 
   it("subscribe fires on setState", async () => {
