@@ -152,6 +152,11 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * Storage layer to read/write. When no backend is available at all (SSR,
    * tests), `persistSource` returns a no-op `PersistApi`. For `Set`/`Map`/
    * `Date` round-trips pass `createSerovalStorage` (from `./codecs/seroval`).
+   * Leave it out for JSON-encoded `localStorage`. When you give a storage and
+   * it is `undefined` (for example `createSessionStorage()` returned
+   * `undefined` in a browser that blocks it), nothing is saved and `onError`
+   * gets the "storage unavailable" error; Persist never falls back to
+   * `localStorage`.
    * @default JSON-encoded `localStorage` (`createJSONStorage`)
    */
   storage?: PersistStorage<TPersistedState>;
@@ -1132,8 +1137,12 @@ function createNoopApi<TState, TPersistedState>(
 
 function resolveDefaultStorage<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
+  chosen: boolean,
 ): PersistStorage<TPersistedState> | undefined {
   if (options.storage) return options.storage;
+  // A storage was asked for and could not be made: nothing is saved, and the
+  // store never quietly falls back to another storage such as localStorage.
+  if (chosen) return undefined;
   // No `typeof` guard: it throws too where the browser blocks site data.
   // `createStorage` reads the global in its own try and returns `undefined`.
   // JSON default keeps the core zero-dep — a seroval default would drag a
@@ -1204,7 +1213,10 @@ export function persistSource<TState, TPersistedState = TState>(
     baseOptions,
   );
 
-  let storage = resolveDefaultStorage(options);
+  let storage = resolveDefaultStorage(
+    options,
+    Object.prototype.hasOwnProperty.call(baseOptions, "storage"),
+  );
   let inspection: Inspection | undefined;
 
   // Error sink — full contract on the `onError` option JSDoc (dev-only

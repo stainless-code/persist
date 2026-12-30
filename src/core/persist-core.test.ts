@@ -2577,3 +2577,115 @@ describe("persistSource write-during-async-hydrate", () => {
     persist.destroy();
   });
 });
+
+describe("chosen storage unavailable (#121)", () => {
+  const withLocalStorage = async (
+    memory: MemoryStorage,
+    run: () => Promise<void>,
+  ) => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: memory,
+    });
+    try {
+      await run();
+    } finally {
+      // @ts-expect-error restore the undefined global
+      delete globalThis.localStorage;
+      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    }
+  };
+
+  it("uses localStorage when storage is left out, as before", async () => {
+    const memory = new MemoryStorage();
+    await withLocalStorage(memory, async () => {
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, { name: "left-out" });
+      source.setState(() => ({ count: 1 }));
+      expect(await persist.flush()).toBe(true);
+      expect(memory.getItem("left-out")).not.toBeNull();
+      persist.destroy();
+    });
+  });
+
+  it("storage given as undefined saves nothing and reports storage unavailable", async () => {
+    const memory = new MemoryStorage();
+    await withLocalStorage(memory, async () => {
+      const errors: Array<{ phase: string; message: string }> = [];
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, {
+        name: "chosen-undefined",
+        storage: undefined,
+        onError: (error, context) =>
+          errors.push({
+            phase: context.phase,
+            message: (error as Error).message,
+          }),
+      });
+      source.setState(() => ({ count: 1 }));
+      expect(await persist.flush()).toBe(false);
+      expect(persist.getSaveStatus()).toBe("failed");
+      expect(memory.getItem("chosen-undefined")).toBeNull();
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toContain("storage unavailable");
+      persist.destroy();
+    });
+  });
+
+  it("a blocked sessionStorage does not fall back to localStorage", async () => {
+    const memory = new MemoryStorage();
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Access is denied", "SecurityError");
+      },
+    });
+    try {
+      await withLocalStorage(memory, async () => {
+        const errors: string[] = [];
+        const source = createMockSource({ count: 0 });
+        const persist = persistSource(source, {
+          name: "blocked-session",
+          storage: createSessionStorage<{ count: number }>(),
+          onError: (error) => errors.push((error as Error).message),
+        });
+        source.setState(() => ({ count: 1 }));
+        expect(await persist.flush()).toBe(false);
+        expect(memory.getItem("blocked-session")).toBeNull();
+        expect(errors[0]).toContain("storage unavailable");
+        persist.destroy();
+      });
+    } finally {
+      // @ts-expect-error restore the real global
+      delete globalThis.sessionStorage;
+      if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
+    }
+  });
+
+  it("a JSON storage over missing sessionStorage saves nothing", async () => {
+    const memory = new MemoryStorage();
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+    // @ts-expect-error force the missing global
+    delete globalThis.sessionStorage;
+    try {
+      await withLocalStorage(memory, async () => {
+        const errors: string[] = [];
+        const source = createMockSource({ count: 0 });
+        const persist = persistSource(source, {
+          name: "forgot-arrow",
+          storage: createJSONStorage<{ count: number }>(() => sessionStorage),
+          onError: (error) => errors.push((error as Error).message),
+        });
+        source.setState(() => ({ count: 1 }));
+        expect(await persist.flush()).toBe(false);
+        expect(memory.getItem("forgot-arrow")).toBeNull();
+        expect(errors[0]).toContain("storage unavailable");
+        persist.destroy();
+      });
+    } finally {
+      if (saved) Object.defineProperty(globalThis, "sessionStorage", saved);
+    }
+  });
+});

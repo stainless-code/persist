@@ -65,3 +65,7 @@ const storage = createStorage<Notes>(
   jsonCodec(),
 );
 ```
+
+## When the storage can't be made
+
+`createEncryptedStorage(...)` without `crypto.subtle`, a compressed storage without `CompressionStream`, or `createSessionStorage()` in a browser that blocks it all return `undefined`. If you give that `undefined` as `storage`, Persist saves nothing and never falls back to `localStorage` (clear text there would be the worst result). `onError` gets the "storage unavailable" error, and `flush()` says `false`. Leave `storage` out to keep the default `localStorage`.
