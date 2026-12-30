@@ -1404,6 +1404,9 @@ export function persistSource<TState, TPersistedState = TState>(
 
   /** `undefined` when nobody can say what the storage has. Then the next change is saved. */
   let known: Known | undefined;
+  /** What this tab started with, as it is saved. A load of exactly that is no news. */
+  let startForm: Form | undefined;
+  let startAt = NOTHING.at;
   /** While `knowStart` isn't sure yet. */
   let starting: object | undefined;
   let lastTime = 0;
@@ -2059,11 +2062,14 @@ export function persistSource<TState, TPersistedState = TState>(
   // Merge step: land the resolved state into the source via the configured
   // merge (default shallow spread). `undefined` = nothing usable — the source
   // keeps its current/initial state.
-  const applyResolvedState = (migratedState: TPersistedState | undefined) => {
+  const applyResolvedState = (
+    migratedState: TPersistedState | undefined,
+    merged?: TState,
+  ) => {
     if (migratedState === undefined) return;
     const merge = options.merge ?? shallowSpreadMerge;
     quietly(() =>
-      source.setState(() => merge(migratedState, source.getState())),
+      source.setState(() => merged ?? merge(migratedState, source.getState())),
     );
   };
 
@@ -2078,17 +2084,30 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const knowStart = (at: number) => {
     known = undefined;
+    // With `crossTab`, read the start now: a change right after the start must not hide
+    // the value that another tab's save is compared with.
+    if (options.crossTab) {
+      startAt = at;
+      startForm = formOfState(getPersistedSlice, { at, form: null });
+    }
     const mine = (starting = {});
     void Promise.resolve()
       .then(() => {
         if (starting !== mine) return;
         const form = formOfState(getPersistedSlice, { at, form: null });
         known = form === undefined ? form : { at, form };
+        startAt = at;
+        startForm = form;
       })
       .then(() => {
         if (starting === mine) starting = undefined;
       });
   };
+
+  /** Whether a load has found exactly what this tab started with. */
+  const isStartState = (state: TPersistedState): boolean =>
+    startForm != null &&
+    formOfState(() => state, { at: startAt, form: startForm }) === startForm;
 
   /** What a load has found. Asked before the merge, which may change it in place. */
   const readKnown = (
@@ -2245,7 +2264,25 @@ export function persistSource<TState, TPersistedState = TState>(
       }
 
       const loaded = live ? readKnown(live) : undefined;
-      applyResolvedState(resolved.state);
+      // What another tab has saved is no news when it is exactly what this tab started
+      // with, and the merge makes nothing else of it. A change that waits, also one
+      // right after the start, can then stay.
+      let merged: TState | undefined;
+      const isNoNews =
+        !resolved.migrated &&
+        resolved.state !== undefined &&
+        isStartState(resolved.state as TPersistedState) &&
+        (() => {
+          const merge = options.merge ?? shallowSpreadMerge;
+          merged = merge(resolved.state, source.getState()) as TState;
+          return isStartState(
+            (
+              options.partialize ??
+              ((s: TState) => s as unknown as TPersistedState)
+            )(merged),
+          );
+        })();
+      if (!isNoNews) applyResolvedState(resolved.state, merged);
       if (resolved.migrated) known = undefined;
       else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
