@@ -4,7 +4,7 @@ description: A change in one tab shows up in the others. It takes one option wit
 sidebar:
   label: Several tabs
 search:
-  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event"]
+  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event", "throttleMs", "lost change"]
 related:
   - /storage
   - /reference/options
@@ -17,14 +17,12 @@ You can try it on the [home page](/): open it in two tabs and type.
 ## localStorage
 
 ```ts
-persistStore(store, {
+const saved = persistStore(store, {
   name: "app:prefs",
   storage: createJSONStorage(() => localStorage),
   crossTab: true,
 });
 ```
-
-With [`throttleMs`](/guides/save-less-often), a change waits before it is saved. If the other tab saves in that moment, its state wins, and the waiting change is lost. So keep the time short when several tabs change the same store.
 
 ## IndexedDB
 
@@ -49,6 +47,41 @@ You need the same lines when you [encrypt or compress](/guides/encrypt) localSto
 IndexedDB takes a moment to answer. If someone changes something in this tab in that very moment, the change from the other tab wins.
 
 If the store goes away before the app does, call `saved.destroy()` and `tabs.close()`.
+
+## With `throttleMs`
+
+A change that [waits to be saved](/guides/save-less-often) is lost when the other tab saves first. That tab saves its whole state, and this one loads all of it.
+
+**If people switch between the tabs,** save when they leave one:
+
+```ts
+const save = () => void saved.flush();
+document.addEventListener("visibilitychange", save); // another tab
+window.addEventListener("blur", save); // another window next to it
+```
+
+A change is still lost if the other tab changes something on its own meanwhile, such as new messages from a server.
+
+**If each tab changes something else,** give each part a name of its own. Then a tab loads only the part that was saved:
+
+```ts
+const shared = { storage, crossTab: true, throttleMs: 1000 };
+
+persistStore(store, {
+  ...shared,
+  name: "app:draft",
+  partialize: ({ draft }) => ({ draft }),
+});
+persistStore(store, {
+  ...shared,
+  name: "app:messages",
+  partialize: ({ messages }) => ({ messages }),
+});
+```
+
+If both tabs change the same part, one of them still loses. The first save of a part can do that once, too, if the app is open in two tabs for the first time.
+
+**Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something at almost the same moment. With a slow storage, that moment is longer.
 
 ## One store in two storages
 

@@ -21,6 +21,8 @@ persistStore(store, { name: "app:canvas", storage, throttleMs: 250 });
 
 The first change starts the 250 ms. When they are over, Persist writes once, with the latest state.
 
+With `crossTab`, a change that waits is lost when another tab saves. [Here is what to do](/guides/several-tabs#with-throttlems).
+
 ## Before someone leaves
 
 What waits in that time is lost if the page goes away first. `flush` saves it at once:
@@ -31,7 +33,7 @@ document.addEventListener("visibilitychange", () => {
 });
 ```
 
-A page is hidden when someone closes the tab, follows a link or switches to another app on a phone. If they come back, Persist simply goes on.
+A page is hidden when someone closes the tab, switches to another one, follows a link or opens another app on a phone. If they come back, Persist simply goes on.
 
 ## Is it saved yet?
 
