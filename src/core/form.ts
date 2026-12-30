@@ -1,9 +1,11 @@
 import type {
+  PersistableSource,
   PersistApi,
   PersistOptions,
   PersistStorage,
 } from "./persist-core";
 import { createJSONStorage, persistSource } from "./persist-core";
+import type { SecondReadSource } from "./second-read";
 
 /** What a form says about itself, whatever library made it. */
 export interface FormSnapshot<TValues> {
@@ -146,7 +148,9 @@ export function persistFormSource<
   /** Sent before the storage answered, so what it brings is over. */
   let isOver = false;
   let isDetached = false;
-  /** The fields that somebody changed while the storage was answering. */
+  /** A saved draft has come in. */
+  let hasSeen = false;
+  /** The fields that somebody has changed since the last load began. */
   const changed = new Set<TField>();
 
   const isUntouched = (values: Draft, field: TField, from = base): boolean =>
@@ -171,7 +175,15 @@ export function persistFormSource<
         merged[field] = value;
       }
     }
-    return merged;
+    // Somebody has written and erased it again, and has never seen the draft. An empty form
+    // would remove it.
+    const isFirst = !hasSeen;
+    // A form may tell its defaults before a draft has come in, as with a field that appears
+    // later. That is not the draft.
+    hasSeen ||= saved != null;
+    if (!isFirst || !hasSeen || !isPristine(merged)) return merged;
+    changed.clear();
+    return mergeSaved(saved, values);
   };
 
   /** Not in the middle of what the form is telling. */
@@ -261,7 +273,7 @@ export function persistFormSource<
     const isSameText = isSame(snapshot.values, shown);
     shown = copy(snapshot.values);
     const isAnew = followRecord(snapshot.defaults, values, isSameText);
-    if (isLoading && !isAnew) for (const field of written) changed.add(field);
+    if (!isAnew) for (const field of written) changed.add(field);
     const end = followSending(snapshot, values);
 
     if (next) {
@@ -314,7 +326,10 @@ export function persistFormSource<
           if (!isDetached && follow(snapshot)) listener();
         }),
       }),
-    },
+      onSecondRead: (isReading) => {
+        isLoading = isReading;
+      },
+    } as PersistableSource<Draft> & SecondReadSource,
     {
       ...options,
       ...((isChosen || storage) && { storage }),

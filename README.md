@@ -50,7 +50,7 @@ module.exports = {
 
 Angular and Svelte need more than these lines: Angular itself is made of ES modules, and Svelte has a compiler. Use the Jest setup of your framework, and let it compile `@stainless-code` too.
 
-With React Native, it is this. With pnpm, install `babel-jest` too.
+With React Native, it is this. With pnpm or Bun's isolated folders, install `babel-jest` too.
 
 ```js
 // jest.config.js

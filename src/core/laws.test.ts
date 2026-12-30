@@ -29,6 +29,11 @@ const LAWS = {
     LOAD_AND_SAVE,
   ],
   ready: ["Says whether the saved state is in", OPTIONS],
+  again: ["reads it again before it saves for the first time", LOAD_AND_SAVE],
+  quiet: [
+    "your page stays as it is: `hasHydrated()` stays `true`",
+    LOAD_AND_SAVE,
+  ],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
@@ -75,6 +80,8 @@ interface Name {
   isCleared: boolean;
   /** A write has failed, or came after its time, and nothing has made up for it. */
   isOff: boolean;
+  /** The entry is from an instance that was let go, and has an older time than expected. */
+  isLate: boolean;
   /** Which instance of the newer version has written, while the old one was listening. */
   newer: number;
 }
@@ -83,9 +90,11 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** How many loads the start, the app and other tabs have asked for, and are to come. */
+  asked: number;
   /** No microtask has passed since it was attached. A change now may be one of anything. */
   isNew: boolean;
-  /** This load has begun before a clear. */
+  /** Nothing has begun to load since a clear. */
   isStale: boolean;
   /** What it has changed while it loads. It counts if the load finds nothing. */
   meanwhile?: Slice;
@@ -101,6 +110,16 @@ interface Instance {
   isUntold: boolean;
   /** A read has failed, so it may not know what was there at its start. */
   isBlind: boolean;
+  /** This load couldn't read the entry. */
+  isUnread: boolean;
+  /** How many loads couldn't, one after the other, since the last save or clear. */
+  misses: number;
+  /** A read has worked since then. */
+  hasRead: boolean;
+  /** A load that was asked for has found one. An app may start with that, and go on saving. */
+  hasAccepted: boolean;
+  /** The second read has found an entry of a newer version. */
+  hasMet: boolean;
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
@@ -141,11 +160,16 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   for (const fact of facts) {
     if (broken) return broken;
     if (fact.is === "seen") seen.push(fact);
-    else if (fact.is === "rest") judgeRest(seen, fact.entries);
-    else seen = [];
+    else if (fact.is === "rest") {
+      judgeRest(seen, fact.entries);
+      for (const it of instances.values()) it.asked = 0;
+    } else seen = [];
 
     if (fact.is === "broken") must(fact.law, false, fact.why);
     if (fact.is === "changed") change(fact);
+    if (fact.is === "heard")
+      for (const it of instances.values())
+        if (it.tab === fact.tab && it.name === names.get(fact.name)) it.asked++;
     // The guide "Several tabs" says that a change which waits may lose against a load.
     if (fact.is === "heard")
       for (const { tab, name, waiting } of instances.values())
@@ -161,6 +185,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isWishNews: false,
         isCleared: false,
         isOff: false,
+        isLate: false,
         newer: -1,
       };
       names.set(fact.name, name);
@@ -172,6 +197,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         name,
         keys,
         isLoading: true,
+        asked: 1,
         isStale: false,
         isNew: true,
         isOver: false,
@@ -179,6 +205,11 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         hasFailed: hasNone,
         isUntold: false,
         isBlind: false,
+        isUnread: false,
+        misses: 0,
+        hasRead: false,
+        hasAccepted: false,
+        hasMet: false,
       });
     }
     if (!("at" in fact)) continue;
@@ -190,6 +221,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     switch (fact.is) {
       case "loading": {
         must("ready", !fact.isReady, "it says it has loaded, and begins to");
+        must("quiet", me.asked > 0, "it begins to load, and nobody has asked");
+        me.asked--;
+        me.hasMet = false;
         me.isLoading = true;
         me.isStale = false;
         break;
@@ -198,6 +232,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         must("ready", fact.isReady, "it tells that it has loaded, and says no");
         must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
+        // However often the app loads, the save still reads once more.
+        me.misses = me.isUnread ? 1 : 0;
+        if (me.isUnread) me.hasRead = me.isUnread = false;
         if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
           name.wish = me.meanwhile;
           name.isWishNews = me.hasNews;
@@ -217,6 +254,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "a load has changed the store after destroy()",
         );
         Object.assign(me, NO_NEWS, { meanwhile: undefined });
+        // The second read tells nobody that it is over.
+        if (!me.isLoading) me.misses = 0;
         break;
       }
       case "write": {
@@ -231,7 +270,18 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !me.isLoading || isMigration || me.isOver,
           `${text(slice)} was written while it loaded`,
         );
+        must(
+          "outdated",
+          !me.hasMet || me.isOver,
+          "a tab has found a newer version, and has written over it",
+        );
         name.isWritten ||= slice !== null;
+        must(
+          "again",
+          me.misses !== 1 || me.hasRead || me.isOver,
+          `${text(slice)} was written over an entry that couldn't be read`,
+        );
+        me.misses = 0;
         name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
@@ -250,6 +300,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           [...instances].some(
             ([at, it]) => it.name === name && it.tab === me.tab && at > fact.at,
           );
+        name.isLate = isLate;
         if (isLate) Object.assign(name, { isOff: true, isCleared: false });
         // Another version brings the entry along, and a save that has failed is made up for,
         // also over a change of the other tab.
@@ -272,8 +323,22 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         me.hasFailed = true;
         break;
       }
+      case "read": {
+        me.hasRead = true;
+        me.hasAccepted ||= fact.isNewer && me.isLoading;
+        me.hasMet ||=
+          fact.isNewer && !me.isLoading && me.misses === 1 && !me.hasAccepted;
+        // A new load may have overtaken the one that couldn't.
+        if (me.isLoading) me.isUnread = false;
+        break;
+      }
+      case "missed": {
+        if (me.isLoading) me.isUnread = true;
+        else me.misses++;
+        break;
+      }
       case "unread": {
-        // Open (#119): what a load that has failed leaves in the storage.
+        // The first change after it may lose, and a second read may fail as well.
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
         me.isBlind = true;
         break;
@@ -287,8 +352,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // A change that still waits in another tab may be taken back there: no news then.
         for (const it of [me, ...others])
           if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
-        me.isStale = me.isLoading;
+        me.isStale = true;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
+        Object.assign(me, { misses: 0, isUnread: false, hasMet: false });
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -318,7 +384,14 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "seen": {
         me.isNew = false;
         must("ready", fact.isReady !== me.isLoading, "it says it, untold");
+        must(
+          "outdated",
+          !me.isOutdated || fact.status !== "saved",
+          "a tab that knows it is old says that it has saved",
+        );
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
+        // Such as a change of something that isn't saved. No write follows, and nothing waits.
+        if (fact.status === "saved") me.waiting = undefined;
         break;
       }
       default:
@@ -333,13 +406,14 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     isReset,
   }: Extract<Fact, { is: "changed" }>) {
     for (const it of instances.values()) {
+      if (tab === it.tab && isReset) it.asked++;
       if (tab !== it.tab || it.isOver || it.isOutdated) continue;
       const { name, keys } = it;
       if (isReset) {
         // No change of the app. One that waits for `throttleMs` may lose, as against a load.
         if (setup.throttleMs !== undefined && name.changedBy.has(tab))
           name.wish = undefined;
-        Object.assign(it, NO_NEWS, { meanwhile: undefined });
+        Object.assign(it, NO_NEWS, { meanwhile: undefined, hasRead: true });
         name.wasReset = true;
         continue;
       }
@@ -364,10 +438,16 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         setup.storage === "text" &&
         setup.store !== "Valtio" &&
         othersOf(it).every(
-          (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
+          (other) =>
+            !other.waiting &&
+            !other.meanwhile &&
+            !other.hasFailed &&
+            // It may have read already, and save in a moment.
+            other.misses === 0,
         );
       const mayLose =
         it.isLoading ||
+        it.misses > 0 ||
         (name.changedBy.size > 1 && !isInOrder) ||
         othersMigrate(it) ||
         // What was on its way before the reset is loaded again.
@@ -392,6 +472,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     // another tab has waiting is written over this one.
     const isSure =
       hasNews &&
+      !name.isLate &&
       isSame(name.wish, slice) &&
       name.changedBy.has(tab) &&
       othersOf(me).every(({ waiting }) => !waiting) &&
@@ -469,7 +550,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
             status === "saved" && isSame(entry, owed(slice)),
         )
       )
-        name.isOff = false;
+        name.isOff = name.isLate;
     }
   }
 }
@@ -493,6 +574,47 @@ const KNOWN: Record<string, Known> = {};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a change while the start is being saved after a failed read": {
+    setup: { storage: "coded", reactsTo: "error" },
+    actions: [
+      { do: "set", field: "a", to: 1 },
+      { do: "rest" },
+      { do: "fail a read" },
+      { do: "attach", user: 1, empty: false },
+      { do: "set", field: "a", to: 0 },
+      { do: "arrive", which: 0 },
+    ],
+  },
+  "a change that Valtio tells after the status of another one": {
+    setup: { store: "Valtio", throttleMs: 50, reactsTo: "status" },
+    actions: [
+      { do: "rest" },
+      { do: "fail a read" },
+      { do: "attach", user: 0, empty: true },
+      { do: "set", field: "menu", to: 1, passes: "nothing" },
+      { do: "flush" },
+    ],
+  },
+  "a menu that closes before another tab clears": {
+    setup: { store: "Valtio", tabs: "old and new", throttleMs: 50 },
+    actions: [
+      { do: "set", tab: 1, field: "a", to: 3 },
+      { do: "set", tab: 1, field: "menu", to: 1 },
+      { do: "flush", tab: 1 },
+      { do: "set", tab: 1, field: "menu", to: 1 },
+      { do: "clear" },
+      { do: "set", tab: 1, field: "a", to: 3 },
+    ],
+  },
+  "a newer version that the second read finds": {
+    setup: { tabs: "old and new", storage: "slow" },
+    actions: [
+      { do: "fail a read" },
+      { do: "rest" },
+      { do: "set", tab: 1, field: "a", to: 1 },
+      { do: "set", field: "a", to: 1 },
+    ],
+  },
   "a change right after a reset, over an entry of its own": {
     setup: {
       tabs: "two",
@@ -569,6 +691,7 @@ const HISTORIES = fc.record({
     throttleMs: one(undefined, 50),
     skipsDefaults: fc.boolean(),
     isFragile: one(false, false, true),
+    reactsTo: one(undefined, undefined, "loading", "loaded", "status", "error"),
   }),
   actions: fc.array(
     fc.oneof(

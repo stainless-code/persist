@@ -54,7 +54,7 @@ No barrel — importing a subpath is the dependency opt-in. Each subpath entry o
 
 `src/` splits at the dependency-direction boundary:
 
-- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter. `form.ts` holds what the two form adapters share: when a draft is worth saving, and when it is over. `transformed.ts` holds what the encrypted and the compressed storage share: the calls for one name reach the storage below in the order they came in, though each text takes a moment. The `.` entry exports neither.
+- **`core/`** — the zero-dep engine (`persist-core.ts`, `hydration.ts`) plus `index.ts` (the `.` entry that re-exports both). Nothing in `core/` imports an adapter. `form.ts` holds what the two form adapters share: when a draft is worth saving, and when it is over. `transformed.ts` holds what the encrypted and the compressed storage share: the calls for one name reach the storage below in the order they came in, though each text takes a moment. `second-read.ts` is the one word between the core and a form that no app needs. The `.` entry exports none of them.
 - **`adapters/<seam>/`** — opt-in entries that own an optional peer and import only from `core/`:
   - `codecs/` — `StorageCodec` adapters (seroval, Standard Schema) + Standard Schema `PersistStorage` wraps
   - `backends/` — `StateStorage` adapters + wrappers (idb, async-storage, mmkv, secure-store, encrypted, compressed, node-fs)
@@ -102,6 +102,14 @@ A store says only _that_ something has changed. So the core remembers what the s
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
 
 **Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. That is so for the part whose entry is gone: for another part of the same store, one of its own fields that changes is a change. After it, the tab looks whether there is an entry again, and loads that one. If the slice isn't what the reset has made any more when the answer comes, somebody has changed it since. That is newer, so there is no load, and `known` becomes `undefined`, so that taking the change back is written too.
+
+**A save after a failed read asks again.** `hasMissed` says that the last load couldn't read the entry. The first save that would write something begins a load instead (`isQuiet`). With nothing there, or if that load fails too, the change is written. Once is enough if that write arrives, since an app whose key is lost has to go on. If it fails too, the next save reads again. A `rehydrate()` that fails doesn't count. Until then, a change of something that isn't saved does nothing at all, not even save the defaults once: there would be a write that no read came before. Whatever this tab writes itself, or a clear, ends it. Nobody outside hears of that load: the app is in use, and a page that shows a placeholder until `hasHydrated()` would be gone while somebody types in it. Inside, all is as in any load, so nothing is written before it ends. Only a form is told, with `onSecondRead`, as it keeps what somebody writes while its draft loads. A broken entry, or a `migrate` that throws, is no failed read.
+
+**What people change around the second read is put on top** (`keepChanges`), as in a merge of Git: `missedWith` has what was in each saved field after the first read. If the entry has the same as that in each field that has changed since, both sides stay. If not, what is saved wins as a whole. Field by field would be wrong: somebody adds a todo and selects it, the entry has other todos and none selected, and the result would select a todo that is gone, after each reload. To let every change win would be worse: one note, added to a list that was empty only because of the failed read, would replace all the others. That is the fault that the second read is for.
+
+**The second read counts as a reload for a newer version.** Nobody knows whether that entry was there at the start. So an app that has gone back to an older version, and couldn't read at first, asks for one reload that it wouldn't need.
+
+**A migration looks right before it writes.** It may have taken its time. If the entry is gone by then, another tab has cleared, and the load ends as with an empty storage. If that look fails, the result is written, as the entry was there a moment ago. A gap of one call is left.
 
 **A store that tells later is asked first.** Valtio calls its listeners one microtask after a change. A load, a clear, a reset or `destroy()` in between would come before the change that the app has made first. So the core calls `tellNow` of the subscription, which compares the version of the proxy. Pinia has nothing to compare, and finding out would cost a second walk through the state for each change. So its page says to wait for `flush()`. Whatever `tellNow` throws, such as an error in the app's `skipPersist`, goes to `onError`, and the clear or `destroy()` goes on: a logout has to end.
 
@@ -174,7 +182,7 @@ A test shows one case that somebody thought of. `src/core/laws.test.ts` states w
 - **What is broken and known** is in `KNOWN`, by issue, each with the laws that it breaks. A fix has to take its line out, or a test fails.
 - **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
 
-It leaves out what the docs leave open: what follows a load that has failed, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
+It leaves out what the docs leave open: which change is lost to the second read after a failed load, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
 
 ## Reference
 

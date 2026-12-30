@@ -174,6 +174,6 @@ If your server changes the text and you reset to its answer, call `draft.clearSt
 
 `persistForm` takes [the options](/reference/options) of every store, such as `storage`, `throttleMs` and `version`. The draft decides `partialize`, `merge` and `skipPersist` itself.
 
-- **Another storage:** with one that answers later, such as IndexedDB, what someone has already typed isn't replaced.
+- **Another storage:** with one that answers later, such as IndexedDB, what someone has already typed isn't replaced. That goes field by field, also when the draft [couldn't be read at first](/concepts/load-and-save). What they type replaces the saved text of that field, even text they haven't seen yet.
 - **Dates:** as JSON they come back as text. [Keep them as dates](/guides/set-map-date).
 - **Two tabs** with the same form share one draft, and the last change wins. They don't follow each other while someone writes, so there is no `crossTab` here.
