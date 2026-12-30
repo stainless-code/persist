@@ -222,11 +222,11 @@
     "version": "changeset version && bun scripts/sync-skill-versions.ts && bun install --lockfile-only && bun run format CHANGELOG.md packages/devtools/CHANGELOG.md"
   },
   "devDependencies": {
-    "@angular/common": "22.1.0",
-    "@angular/compiler": "22.1.0",
-    "@angular/core": "22.1.0",
-    "@angular/platform-browser": "22.1.0",
-    "@angular/platform-server": "22.1.0",
+    "@angular/common": "22.1.6",
+    "@angular/compiler": "22.1.6",
+    "@angular/core": "22.1.6",
+    "@angular/platform-browser": "22.1.6",
+    "@angular/platform-server": "22.1.6",
     "@arethetypeswrong/cli": "0.18.4",
     "@changesets/changelog-github": "1.0.0",
     "@changesets/cli": "3.0.1",
