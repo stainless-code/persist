@@ -34,11 +34,11 @@ import { persistStore } from "@stainless-code/persist/sources/zustand";
 
 type Auth = { token: string };
 const useAuth = create<Auth>(() => ({ token: "" }));
-const storage = createSecureStoreStorage<string>()!;
+const storage = createSecureStoreStorage<Pick<Auth, "token">>()!;
 persistStore(useAuth, {
   name: "auth:token:v1",
   storage,
-  partialize: (s) => s.token,
+  partialize: ({ token }) => ({ token }),
 });
 ```
 
