@@ -367,6 +367,47 @@ describe("first use with two tabs", () => {
     expect(JSON.parse(entry!).state.draft).toBe("newer");
   });
 
+  it("loads a value that this tab could not save itself", async () => {
+    let entry: string | null = null;
+    let isFull = false;
+    const hear = new Set<(event: CrossTabStorageEvent) => void>();
+    const tab = createTabState();
+    const api = persistSource(tab.source, {
+      name: "app:settings",
+      partialize: ({ theme }) => ({ theme }),
+      storage: createJSONStorage<{ theme: string }>(() => ({
+        getItem: () => entry,
+        async setItem(_name, raw) {
+          if (isFull) throw new Error("full");
+          entry = raw;
+        },
+        removeItem: () => void (entry = null),
+      }))! as PersistStorage<{ theme: string }>,
+      crossTab: true,
+      crossTabEventTarget: {
+        addEventListener: (_type, listener) => void hear.add(listener),
+        removeEventListener: (_type, listener) => void hear.delete(listener),
+      },
+      throttleMs: 60_000,
+      onError() {},
+    });
+    await settle(5);
+    isFull = true;
+    tab.set({ theme: "dark" });
+    expect(await api.flush()).toBe(false);
+    tab.set({ theme: "light" });
+    // Another tab has saved "dark" in the meantime.
+    entry = JSON.stringify({
+      state: { theme: "dark" },
+      version: 0,
+      timestamp: Date.now() + 1,
+    });
+    for (const listener of hear)
+      listener({ key: "app:settings", newValue: "1", storageArea: null });
+    await settle(10);
+    expect(tab.read().theme).toBe("dark");
+  });
+
   it("migrates an old entry that another tab saves once more", async () => {
     const place = createPlace();
     const { storage, target } = place.openTab();

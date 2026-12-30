@@ -52,7 +52,7 @@ If the store goes away before the app does, call `saved.destroy()` and `tabs.clo
 
 A change that [waits to be saved](/guides/save-less-often) is lost when the other tab saves first. That tab saves its whole state, and this one loads all of it.
 
-If another tab only saves what this one has already saved or started with, such as the same defaults, a change that waits here stays.
+If another tab only saves what this one last knew as saved, such as the defaults that both started with, a change that waits here stays.
 
 **If people switch between the tabs,** save when they leave one:
 

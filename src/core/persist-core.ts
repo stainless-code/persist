@@ -2359,6 +2359,7 @@ export function persistSource<TState, TPersistedState = TState>(
         resolved.migrated ||
         !live ||
         !known ||
+        known.isOnItsWay ||
         formOf({ ...live, timestamp: known.at }, known.form) !== known.form;
       if (isNews)
         applyResolvedState(
