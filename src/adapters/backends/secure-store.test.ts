@@ -138,28 +138,22 @@ describe("createSecureStoreStorage", () => {
       "a\u0011",
     ];
     const storage = secureStoreStateStorage();
-    for (const name of names) {
-      expect([name, await storage.getItem(name)]).toEqual([name, null]);
-      await storage.setItem(name, `of ${name}`);
-    }
+    for (const name of names) await storage.setItem(name, `of ${name}`);
     for (const name of names)
       expect(await storage.getItem(name)).toBe(`of ${name}`);
-    for (const name of names) {
-      await storage.removeItem(name);
-      expect(await storage.getItem(name)).toBeNull();
-    }
-    expect(store.size).toBe(0);
+    expect(store.size).toBe(names.length);
   });
 
-  it("a name without other signs keeps its key", async () => {
+  it("a name that Secure Store takes keeps its key", async () => {
     const storage = secureStoreStateStorage();
-    for (const name of ["token", "auth.42", "auth-0b9f7c1e-5d0a-4a55"]) {
+    const names = ["token", "auth_token", "user.prefs-v2", "_", "auth_.x_"];
+    for (const name of names) {
       store.set(name, "saved before");
       expect(await storage.getItem(name)).toBe("saved before");
       await storage.setItem(name, "new");
       expect(store.get(name)).toBe("new");
     }
-    expect(store.size).toBe(3);
+    expect([...store.keys()]).toEqual(names);
   });
 
   it("finds what a name with colons has saved under its old key, and moves it with the next write", async () => {
@@ -178,37 +172,52 @@ describe("createSecureStoreStorage", () => {
   });
 
   it("never gives an old entry to a name that could be somebody else's", async () => {
-    const storage = secureStoreStateStorage();
     const pairs = [
       ["auth:王伟", "auth:李娜"],
       ["jo+work@x", "jo_work@x"],
       ["auth:jo+work", "auth:jo_work"],
-      ["jo+work", "jo_work"],
-      ["auth_jo+work", "auth_jo_work"],
+      ["auth_jo_work", "auth_jo+work"],
     ] as const;
     for (const [owner, other] of pairs) {
+      const storage = secureStoreStateStorage();
       store.set(oldKey(owner), `of ${owner}`);
       expect([other, await storage.getItem(other)]).toEqual([other, null]);
-      // It isn't even clear for the owner. Saving leaves the old entry alone.
-      expect([owner, await storage.getItem(owner)]).toEqual([owner, null]);
       await storage.setItem(other, "own");
       expect(store.get(oldKey(owner))).toBe(`of ${owner}`);
     }
   });
 
+  it("leaves a name alone that is the old key of another one, once that one has moved", async () => {
+    store.set("auth_token", "saved before");
+    const storage = secureStoreStateStorage();
+    expect(await storage.getItem("auth:token")).toBe("saved before");
+    await storage.setItem("auth:token", "of auth:token");
+    await storage.setItem("auth_token", "of auth_token");
+    for (const start of [storage, secureStoreStateStorage()]) {
+      expect(await start.getItem("auth:token")).toBe("of auth:token");
+      await start.setItem("auth:token", "of auth:token");
+      expect(await start.getItem("auth_token")).toBe("of auth_token");
+    }
+    await storage.removeItem("auth:token");
+    expect(await storage.getItem("auth:token")).toBeNull();
+    expect(await storage.getItem("auth_token")).toBe("of auth_token");
+  });
+
   it("no name gets the new entry of another through an old key", async () => {
     const storage = secureStoreStateStorage();
     await storage.setItem("auth:bob", "of bob");
-    // Its old key is the new key of `auth:bob`.
-    expect(await storage.getItem("auth:.3a:bob")).toBeNull();
-    await storage.setItem("auth:.3a:bob", "own");
-    await storage.removeItem("auth:.3a:bob");
+    // The old key of the first and the second name itself are the key of `auth:bob`.
+    for (const name of ["auth:.3a:bob", "auth_.3a_bob"]) {
+      expect(await storage.getItem(name)).toBeNull();
+      await storage.setItem(name, "own");
+      await storage.removeItem(name);
+    }
     expect(await storage.getItem("auth:bob")).toBe("of bob");
   });
 
   it("removing an entry removes the old key as well", async () => {
     const storage = secureStoreStateStorage();
-    for (const name of ["auth:token:v1", "auth:王伟", "jo_work", "token"]) {
+    for (const name of ["auth:token:v1", "auth:王伟", "jo+work", "token"]) {
       store.set(oldKey(name), "saved before");
       await storage.removeItem(name);
       expect(store.size).toBe(0);

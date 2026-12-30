@@ -4,31 +4,38 @@ import * as SecureStore from "expo-secure-store";
 import type { PersistStorage, StateStorage } from "../../core/persist-core";
 import { createJSONStorage } from "../../core/persist-core";
 
-/**
- * Each sign that Secure Store doesn't take becomes its code: `auth:token` is
- * `auth_.3a_token`. A `_` becomes one too, so that it always begins or ends a code, and
- * two names never have the same key.
- */
-const keyOf = (name: string): string =>
-  name.replace(
-    /[^a-zA-Z\d.-]/g,
-    (sign) => `_.${sign.charCodeAt(0).toString(16)}_`,
-  );
+/** What a key has that `keyOf` has made. */
+const CODE = /_\.[\da-f]+_/;
 
 /**
- * Up to 0.8.0, each such sign became `_`, so several names could share this key.
- * `undefined` if it is the key of today, for this name or for another one.
+ * A name that Secure Store takes is its own key. In any other one, each sign that isn't
+ * allowed becomes its code: `auth:token` is `auth_.3a_token`. There, a `_` becomes one
+ * too, so that it always begins or ends a code. A name that looks like such a key is
+ * written in this way as well, so two names never have the same key.
+ */
+const keyOf = (name: string): string =>
+  /^[\w.-]*$/.test(name) && !CODE.test(name)
+    ? name
+    : name.replace(
+        /[^a-zA-Z\d.-]/g,
+        (sign) => `_.${sign.charCodeAt(0).toString(16)}_`,
+      );
+
+/**
+ * Up to 0.8.0, each sign that isn't allowed became `_`, so several names could share this
+ * key. `undefined` if it is the key of today, or one that `keyOf` makes for another name.
  */
 const oldKeyOf = (name: string): string | undefined => {
   const old = name.replace(/[^\w.-]/g, "_");
-  return old === keyOf(name) || /_\.[\da-f]+_/.test(old) ? undefined : old;
+  return old === name || CODE.test(old) ? undefined : old;
 };
 
 /**
- * Only with `:` between the parts, an old entry goes to the name that asks for it. A `_`
- * or another sign may come from the name of a user, and then nobody can say whose it is.
+ * Only with `:` between the parts, an old entry goes to the name that asks for it. Another
+ * sign, or a `_` next to a `:`, may come from the name of a user, and then nobody can say
+ * whose it is.
  */
-const isPlain = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
+const findsOld = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
 
 /**
  * `StateStorage` over `expo-secure-store` — fully async, string-wire, backed
@@ -38,10 +45,10 @@ const isPlain = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
  * (auth tokens, short prefs), not large state. Oversized writes reject; pair
  * `partialize` to persist only a small slice.
  *
- * SecureStore keys must match `/^[\w.-]+$/`. Letters, digits, `.` and `-` of a Persist
- * name stay, and each other character becomes its code (`auth:token` is saved under
- * `auth_.3a_token`), so names that differ never share an entry. What 0.8.0 and older
- * saved is still found for names with only `:` between the parts.
+ * SecureStore keys must match `/^[\w.-]+$/`. A Persist name that does is its own key. In
+ * any other one, each character that isn't allowed becomes its code (`auth:token` is saved
+ * under `auth_.3a_token`), so names that differ never have the same key. What 0.8.0 and
+ * older saved is still found for names with only `:` between the parts.
  *
  * @example
  * ```ts
@@ -51,27 +58,37 @@ const isPlain = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
  * ```
  */
 export function secureStoreStateStorage(): StateStorage {
+  // Names that have nothing under their old key any more. From then on, that key belongs to
+  // the name that looks like it: `auth_token` for `auth:token`.
+  const moved = new Set<string>();
+
   return {
     getItem: async (name) => {
       const value = await SecureStore.getItemAsync(keyOf(name));
       const old = oldKeyOf(name);
-      if (value !== null || !old || !isPlain(name)) return value;
-      return SecureStore.getItemAsync(old);
+      if (!old || !findsOld(name) || moved.has(name)) return value;
+      if (value === null) return SecureStore.getItemAsync(old);
+      moved.add(name);
+      return value;
     },
     setItem: async (name, value) => {
       await SecureStore.setItemAsync(keyOf(name), value);
       const old = oldKeyOf(name);
+      if (!old || !findsOld(name) || moved.has(name)) return;
       // The state is saved, whatever happens to the old one. The next write tries again.
-      if (old && isPlain(name))
-        await SecureStore.deleteItemAsync(old).catch(() => {});
+      await SecureStore.deleteItemAsync(old).then(
+        () => moved.add(name),
+        () => {},
+      );
     },
     removeItem: async (name) => {
-      const old = oldKeyOf(name);
+      const old = moved.has(name) ? undefined : oldKeyOf(name);
       // At once, as the app may be closed right after it.
       await Promise.all([
         old && SecureStore.deleteItemAsync(old),
         SecureStore.deleteItemAsync(keyOf(name)),
       ]);
+      moved.add(name);
     },
   };
 }

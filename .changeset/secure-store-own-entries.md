@@ -6,11 +6,11 @@
 
 What your users have saved:
 
-| `name`                                                            | After the update                                                    |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Letters, digits, `.` and `-`, such as `token` or `user-42`        | Nothing changes                                                     |
-| The same with `:`, such as `auth:token:v1`                        | The old entry is found, and moves with the next save                |
-| With `_` or another sign, such as `auth_token` or `auth:jo@x.com` | **Starts empty once**, since nobody can tell whose the old entry is |
+| `name`                                                                            | After the update                                                    |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Letters, digits, `.`, `-` and `_`, such as `auth_token` or `user-42`              | Nothing changes                                                     |
+| Letters, digits, `.` and `-`, with `:` between the parts, such as `auth:token:v1` | The old entry is found, and moves with the next save                |
+| Any other one, such as `auth:jo@x.com`, `auth_jo+work` or `app:user_prefs`        | **Starts empty once**, since nobody can tell whose the old entry is |
 
 If you know that an old entry belongs to a name of the last kind, bring it over before you attach the store:
 
@@ -18,12 +18,13 @@ If you know that an old entry belongs to a name of the last kind, bring it over 
 import * as SecureStore from "expo-secure-store";
 import { secureStoreStateStorage } from "@stainless-code/persist/backends/secure-store";
 
+const name = "app:user_prefs";
+const oldKey = "app_user_prefs";
+
 const storage = secureStoreStateStorage();
-const old = await SecureStore.getItemAsync("auth_token");
-if (old && !(await storage.getItem("auth_token"))) {
-  await storage.setItem("auth_token", old);
-}
-await SecureStore.deleteItemAsync("auth_token");
+const old = await SecureStore.getItemAsync(oldKey);
+if (old && !(await storage.getItem(name))) await storage.setItem(name, old);
+await SecureStore.deleteItemAsync(oldKey);
 ```
 
 The old key is the name with `_` in place of each sign other than letters, digits, `_`, `.` and `-`. Don't do this for a name with a user in it.
