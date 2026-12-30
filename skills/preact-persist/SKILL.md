@@ -5,7 +5,7 @@ license: MIT
 metadata:
   type: framework
   library: "@stainless-code/persist"
-  library_version: "0.8.0"
+  library_version: "0.8.1"
   framework: "preact"
 requires:
   - persist

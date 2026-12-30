@@ -1,5 +1,72 @@
 # @stainless-code/persist
 
+## 0.8.1
+
+### Patch Changes
+
+- [#149](https://github.com/stainless-code/persist/pull/149) [`9bf4845`](https://github.com/stainless-code/persist/commit/9bf48450da7f71755d364d88bb302dcccd833b57) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **A store whose whole state is a list, a number or a text comes back as it was saved.** The default `merge` spread everything into an object: `["milk"]` came back as `{ 0: "milk" }`, and `5` as `{}`, and the next change saved that. Now only objects are combined field by field, as always, and everything else is taken as it was saved: a list with TanStack Store, Redux, Zustand, Valtio and MobX, and with the first three also a number, a text, or a `Map`, a `Set` or a `Date` with a codec that keeps them. If an app has saved such a damaged state already, the store starts with its defaults, and `onError` hears of it, see below.
+
+  **What is saved isn't loaded any more when it is of another kind than the state,** such as a list where the store now has an object. The store keeps its state, and `onError` hears of it, with the phase `hydrate`. Over a number, a text or a boolean, only damage from earlier versions is refused: a saved `5` over `""` loads. A saved `null` or `false` is no fault: `partialize: (state) => state.draft && …` had nothing to save, and the state stays as it is. If your `partialize` returns another kind of value than the state, for example only a token, add a `merge`:
+
+  ```ts
+  partialize: (state) => state.token,
+  merge: (token, state) => ({ ...state, token: token as string }),
+  ```
+
+- [#137](https://github.com/stainless-code/persist/pull/137) [`f6e7da2`](https://github.com/stainless-code/persist/commit/f6e7da2cc9b500e24b85c638eb8bce4e99beaeb3) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Two fixes for data that came back, or got lost.
+
+  - **A logout while a store still loads.** `clearAll()` and `clearStorage()` removed the entry, but the load had read it already, and saved it again if `version` was raised with `migrate`, or if anything had changed in the meantime. So the data of the last user was back on the device. Now a clear ends a load that is on its way: it brings nothing in, and it migrates, removes and reports nothing. What waited to be saved is forgotten, and the store keeps what it has. This concerns storages that answer later: IndexedDB, encrypted, compressed, files.
+  - **A reset in several tabs.** With `skipPersist` and `onCrossTabRemove: () => store.setState(initial)`, as in [the guide](https://stainless-code.com/persist/guides/several-tabs#when-another-tab-clears-it), a tab that went back to the defaults deleted what the other tab had saved since. The change was gone from both tabs. Now, what a store becomes inside `onCrossTabRemove` saves and removes nothing. After it, the tab loads the entry if there is one again, unless somebody has changed something in the meantime. If a store is saved in two parts, [put back only the fields of the part](https://stainless-code.com/persist/guides/two-storages#several-tabs) that was removed: the other part takes the rest for a change.
+
+- [#143](https://github.com/stainless-code/persist/pull/143) [`8dfe5ec`](https://github.com/stainless-code/persist/commit/8dfe5ecb86f3ea82e4d8036153d5403ff0054126) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Errors reach the app, and only there.
+
+  - **A broken entry is told.** When the saved entry was half a text, or a schema rejected it, the store started with its defaults, and nobody heard of it. Now `onError` gets the reason, with the phase `hydrate`, once for each load. Without `onError`, you see it in the console during development. What happens to the entry stays as it was, also with `clearCorruptOnFailure`.
+  - **An `onError` that throws** no longer reaches the code that changes your store, `flush()` no longer says `true` in that case, and a store no longer loads forever. The error isn't swallowed: it shows up as an uncaught one, a moment later. So a test with `onError: (error) => { throw error }` sees it as an uncaught error now, and no longer at the line that changed the store.
+  - **`onFinishHydration` always calls you.** When the browser blocked the storage, or there was none, a listener on the line after `persistStore()` was never called, so an app that waited for it never started. Without a storage, `hasHydrated()` was `true` from the start. In a browser, it is `false` now until the listeners are told, once, as with every other storage. On a server without a storage, and in a worker, it stays `true`, and nobody is called. And one listener that throws no longer keeps the others from being called.
+
+  If you have written a `PersistStorage` of your own, `getItem` now gets a second argument, `onBroken`. Call it with the error when an entry is there and can't be used. You don't have to.
+
+- [#135](https://github.com/stainless-code/persist/pull/135) [`653b616`](https://github.com/stainless-code/persist/commit/653b616043d239310e145539dbaac6a22b37fff0) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - The skill for a store of your own tells its listeners about each change, so that changes are saved and your UI hears of the load. The skill for Secure Store saves `{ token }` instead of the bare text, which came back as single letters.
+
+- [#126](https://github.com/stainless-code/persist/pull/126) [`23b2fdb`](https://github.com/stainless-code/persist/commit/23b2fdbb0ff31d6dd9f8e235d420974853b1eb80) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **If you use `nodeFsStateStorage`, please update.** With files in Node, a saved state could be lost:
+
+  - **Two quick changes could destroy the file.** The second save began while the first was still running, and both wrote to the same file. The next start loaded an older state or none, though `flush()` had said `true`. Saves of one name now run one after another, and two names never wait for each other.
+  - **A full disk could delete the last good entry.** The file was emptied before the new state was written. Now the new state goes to a file of its own first, and then takes the place of the old one. If that fails, the old one stays.
+  - **Another program could read half a file** during a save. Now it gets the old state or the new one.
+
+  Your files keep their names and are read as before. The folder now needs room for one more entry during a save, and your program must be allowed to make files in it.
+
+- [#127](https://github.com/stainless-code/persist/pull/127) [`aec8c72`](https://github.com/stainless-code/persist/commit/aec8c72fbde4cc92c56b57f1015464b11d721ddc) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **If you use Secure Store with the name of a user in `name`, please update.** One person could load the token of another on the same phone, because every sign that Secure Store doesn't allow became `_`: `auth:王伟` and `auth:李娜` were both `auth___`, and `jo+work@x` was the same as `jo_work@x`. Now such names have an entry of their own.
+
+  They start empty once, so these people log in again. That is every name with a sign other than letters, digits, `_`, `.`, `-` and `:`. All others keep what they have, such as `auth_token` and `auth:token:v1`.
+
+- [#132](https://github.com/stainless-code/persist/pull/132) [`6d3d242`](https://github.com/stainless-code/persist/commit/6d3d2424000f9aab4d5921449e9615f46ca18928) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - `useHydrated` works in Solid 2. Before, the page stayed empty there, with `[REACTIVITY_HALTED]` in the console, because Solid 2 changed a function that Persist used. The same code now runs in Solid 1, from 1.6 on, and in Solid 2, and you have nothing to change.
+
+- [#115](https://github.com/stainless-code/persist/pull/115) [`9b7a369`](https://github.com/stainless-code/persist/commit/9b7a3690af92a07005de92624dfe5e84ff1a5f4c) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - The description of `throttleMs` says what happens with `crossTab`: a change that waits is lost when another tab saves. [The guide](https://stainless-code.com/persist/guides/several-tabs#with-throttlems) shows three ways around it.
+
+- [#147](https://github.com/stainless-code/persist/pull/147) [`b71f436`](https://github.com/stainless-code/persist/commit/b71f436489705715fcc6fb684531963550d7163b) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **On a server, `useHydrated` now says `true` in Vue, Svelte, Solid, Angular and Lit**, as it does in React. Before, it was `false` there if the store had a storage that answers later or `skipHydration`, and the server rendered your placeholder instead of the page.
+
+  In Vue, Solid, Angular and Lit, the first render in the browser now says the same as the server, and the real value comes right after it. Before, Vue warned of a difference, Solid didn't show the placeholder, and Angular kept the page next to the placeholder while a request was running. An app without a server waits from the start, as before.
+
+  A test of yours that runs without a DOM (such as Vitest with `environment: "node"`) and expects `false` at first gets `true` now in Svelte and Lit, because it looks like a server.
+
+  Preact stays as it is, since it gives a hook no way to do this. [The page about Preact](https://stainless-code.com/persist/frameworks/preact#with-a-server) says what that means for a page from a server.
+
+- [#152](https://github.com/stainless-code/persist/pull/152) [`3052776`](https://github.com/stainless-code/persist/commit/3052776b645049b5749c8ac8da66ebb6a78dbf55) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **With Valtio, a change counts from the moment you make it,** as with the other stores. Valtio tells others of it a moment later, so what you called on the next line came first:
+
+  - a change, then `destroy()`: the change was lost. Now it is saved. So let go of the store before you empty it: `state.items = []` and then `destroy()` saves the empty list now, as with Zustand.
+  - a change, then `clearStorage()`: the change was saved after the clear. Now nothing is.
+  - a change, then `rehydrate()`: the change was lost. Now it is saved, and then loaded. With `throttleMs`, what is saved still wins over a change that waits, as with every store.
+  - `clearStorage()` in `onFinishHydration`: the old entry came back. Now it stays gone.
+
+  Pinia tells later as well, and can't be asked, so the first three are still so there: call `await saved.flush()` before.
+
+  **With `throttleMs`, an error in your `skipPersist` or `partialize` goes to `onError`,** with every store. Before, it was thrown at the line that changed the store, and nobody else heard of it. In production, an app without `onError` hears nothing of it now, so pass one. `clearStorage()` and `destroy()` always finish, whatever your code throws.
+
+  **After `destroy()`, a tab no longer hears that a newer version has saved.** That could happen when a store was let go of right after it had loaded from an empty storage that answers later.
+
+  If you have connected a store of your own that calls its listeners later, `subscribe` can now give back `tellNow` next to `unsubscribe`. You don't have to.
+
 ## 0.8.0
 
 ### Minor Changes
