@@ -50,7 +50,7 @@ const persist = persistSource(
 ## Contracts agents must not invent
 
 - **Hydration write gate** — `setState` before hydrate settles does not clobber storage. Don't double-gate manually.
-- **`throttleMs`** — trailing-only; first write waits out the window. `flush()` writes a pending change now, and the store goes on being saved. `destroy()` flushes too, and ends it.
+- **`throttleMs`** — trailing-only; first write waits out the window. `flush()` writes a pending change now, and the store goes on being saved. `destroy()` flushes too, and ends it. With `crossTab`, a waiting change is lost when another tab saves: `flush()` on `visibilitychange` and `blur`, save what each tab changes under a name of its own, or leave `throttleMs` out.
 - **Leaving the page** — `flush()` on `visibilitychange` when `document.visibilityState === "hidden"`. Never `destroy()` there: a page that comes back would not be saved any more.
 - **Only changes are written** — a `setState` that leaves the partialized slice as it was doesn't write it again, also when it hands over new objects. Compared by content, so in-place stores are safe. A deleted entry comes back with the next change of anything. Never add your own equality check or a "last saved" copy. In IndexedDB, an object of a class of your own always counts as changed.
 - **`maxAge`** — opt-in; prefs should not silently expire. Each change of the store starts it again, also of a field that isn't saved (to a hundredth of `maxAge`). A page load alone doesn't.

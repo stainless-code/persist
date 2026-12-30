@@ -303,7 +303,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * write is cancelled, the removal supersedes it) and the one-shot
    * post-migrate write-back. `destroy()` flushes a pending write immediately
    * (initiated at teardown; an async backend's `setItem` is fired, not
-   * awaited) so no coalesced state is silently dropped.
+   * awaited) so no coalesced state is silently dropped. With {@link crossTab},
+   * a change that waits is lost when another tab saves: `flush()` when the user
+   * leaves the tab, or save the parts under names of their own.
    * @default undefined (no throttling — every change is written at once)
    */
   throttleMs?: number;
