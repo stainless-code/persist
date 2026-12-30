@@ -1,5 +1,30 @@
 # @stainless-code/persist
 
+## 0.7.3
+
+### Patch Changes
+
+- [#105](https://github.com/stainless-code/persist/pull/105) [`13b81b2`](https://github.com/stainless-code/persist/commit/13b81b2bf7d04e57c1824d800416ed330c496c2e) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Attaching Persist inside an effect no longer hangs the app during development. In a Vue `watchEffect` or a MobX `autorun`, the effect ran again with each change of the store, and with Pinia it never ended.
+
+  If a store changes in the same moment as it is attached, nobody knows what it starts with. The panel says "Can’t say yet" then, when that counts.
+
+- [#107](https://github.com/stainless-code/persist/pull/107) [`dab0034`](https://github.com/stainless-code/persist/commit/dab0034a8a684e44041b23de27f9c4579f17ccbd) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **If you use `createEncryptedStorage` or `createCompressedStorage`, please update.** Encrypting and compressing take a moment, and other calls could overtake a save in it:
+
+  - **A deleted entry could stay on the device.** `clearStorage()` or `clearAll()` right after a change removed the entry, and the save put it back after that, encrypted or compressed as always. A logout is such a moment.
+  - **An old state could replace a newer one.** If someone deleted most of a large state, the larger save from before could end last. The deleted data was back after the next page load. From about 50 KB on, two changes in the same moment were enough.
+  - **A load could miss a save that was still on its way.**
+
+  Now a storage keeps the calls for one name in order, also if you put both around each other. Two storages that you create separately over IndexedDB don't know of each other, so take one for everything that uses the same entry. If an entry of a user who has logged out may still be on a device, call `storage.removeItem` with its name once.
+
+  Two more fixes, for every storage:
+
+  - With Valtio and Pinia, `await saved.flush()` right after a change waits for that change too. Before, it could say `true` although a slow storage didn't have it yet, or a full one refused it.
+  - If a listener of `onFinishHydration` throws, a change that was waiting for the load is saved all the same. Before, it waited for the next change.
+
+- [#110](https://github.com/stainless-code/persist/pull/110) [`a28a652`](https://github.com/stainless-code/persist/commit/a28a6522f9287f4fff3e15729047a2177e8061fe) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **If you use `createBroadcastCrossTab` with an encrypted or compressed storage, please update.** The other tabs heard of a removal only after `clearStorage()` or `clearAll()` was over. If the page was left right then, as at a logout, they never heard of it. They kept the data of the user who had logged out, and could save it again.
+
+  Now the message is sent before the call is over, with every storage.
+
 ## 0.7.2
 
 ### Patch Changes
