@@ -38,6 +38,12 @@ There is nothing more to install. The folder is made with the first write, and e
 
 Writing takes a moment, too. Give the last write time to finish before you call `process.exit()`, or let the program end by itself.
 
+## If a save fails
+
+The new state goes to a file of its own first, and then takes the place of the old one. So with a full disk or after a crash, the last entry that worked is still there. During a save, the folder needs room for both, and your program must be allowed to make files in it.
+
+A crash can leave a file such as `.persist-….tmp` in the folder. A later start of your program deletes it with its first write, once the file is an hour old.
+
 ## On a server
 
 All requests share these files. Don't keep the state of a single user in them.

@@ -15,7 +15,7 @@ sources:
 
 # SecureStore backend
 
-For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. Keys sanitized to `/^[\w.-]+$/` (`:` → `_`).
+For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. In a name, `:` counts as `_` (`auth:token` → `auth_token`), so don't use two names that differ only in that. With any other character (`@`, a space, `é`), a name has a key of its own, so names of users don't collide.
 
 ## Install
 
@@ -47,6 +47,7 @@ persistStore(useAuth, {
 - **Storing large documents** — wrong backend.
 - **Skipping `partialize`.**
 - **Assuming colon keys are stored literally.**
+- **Updating from 0.8.0 or older with another character than letters, digits, `_`, `.`, `-` and `:` in `name`** (`auth:jo@x.com`) — it starts empty once, since the old entry could be another name's.
 
 ## API surface
 
