@@ -112,11 +112,13 @@ const load = async (
   await wait();
   expect(api.hasHydrated()).toBe(true);
   const entry = () => (storage.getItem("app") as any)?.state;
+  const version = () => (storage.getItem("app") as any)?.version;
   return {
     ...store,
     api,
     heard,
     entry,
+    version,
     isSame: () => memory.getItem("app") === before,
   };
 };
@@ -142,6 +144,8 @@ describe("a state that isn’t an object", () => {
       ["", "dark"],
       [false, true],
       [null, { id: 1 }],
+      ["dark", null],
+      [1, null],
       [null, ["milk"]],
       ["one", 2],
     ];
@@ -215,6 +219,94 @@ describe("what is saved, over the state", () => {
       expect(await api.flush()).toBe(true);
       expect(entry()).toEqual(next);
     });
+
+  it("leaves the state as it is, and is no fault, when there was nothing to save", async () => {
+    for (const start of [{ draft: "" }, ["bread"]])
+      for (const saved of [null, false, 0, ""]) {
+        const { get, heard, isSame } = await load(mock, start, saved, {
+          partialize: () => saved,
+        });
+        expect(get()).toBe(start);
+        expect(heard).toEqual([]);
+        expect(isSame()).toBe(true);
+      }
+  });
+
+  it("goes field by field over a class that names itself", async () => {
+    class Prefs {
+      theme = "light";
+      menu = true;
+      get [Symbol.toStringTag]() {
+        return "Prefs";
+      }
+    }
+    for (const make of [mock, LISTS.Zustand!]) {
+      const { get, heard } = await load(make, new Prefs(), { theme: "dark" });
+      expect({ ...(get() as Prefs) }).toEqual({ theme: "dark", menu: true });
+      expect(heard).toEqual([]);
+    }
+  });
+
+  it("isn’t loaded when 0.8.0 has made an object of a text, a number or a boolean", async () => {
+    const all: [unknown, unknown][] = [
+      ["", { 0: "h", 1: "i" }],
+      ["", {}],
+      [0, {}],
+      [false, {}],
+    ];
+    for (const [start, saved] of all) {
+      const { get, set, heard, entry } = await load(mock, start, saved);
+      expect(get()).toBe(start);
+      expect(heard).toHaveLength(1);
+      set("new");
+      expect(entry()).toBe("new");
+    }
+  });
+
+  it("is loaded over a text or `null` when it is a real object or a list", async () => {
+    const all: [unknown, unknown][] = [
+      ["", { token: "secret" }],
+      ["", { 0: "a", name: "b" }],
+      ["", { 1: "a" }],
+      ["", ["milk"]],
+      ["", []],
+      [null, {}],
+      [null, { 0: "a" }],
+    ];
+    for (const [start, saved] of all) {
+      const { get, heard } = await load(mock, start, saved);
+      expect(get()).toEqual(saved);
+      expect(heard).toEqual([]);
+    }
+  });
+
+  it("is migrated to nothing with `null`: the state stays, under the new version", async () => {
+    const start = { theme: "light" };
+    const { get, heard, api, entry, version } = await load(
+      mock,
+      start,
+      { theme: "dark" },
+      { version: 1, migrate: () => null },
+    );
+    expect(await api.flush()).toBe(true);
+    expect(get()).toEqual(start);
+    expect(entry()).toEqual(start);
+    expect(version()).toBe(1);
+    expect(heard).toEqual([]);
+  });
+
+  it("adds no `length` to a Valtio object when a `merge` returns a list", async () => {
+    const state = proxy<Record<string, unknown>>({ menu: true });
+    const make = (): Handle => ({
+      get: () => ({ ...state }),
+      set: (next) => void Object.assign(state, next),
+      persist: (options) => persistProxy(state, options),
+    });
+    const { get } = await load(make, undefined, ["milk"], {
+      merge: (saved) => saved,
+    });
+    expect(get()).toEqual({ menu: true, 0: "milk" });
+  });
 
   it("is loaded from a `partialize` that returns a text, with a `merge` of the app", async () => {
     const { get, set, heard, entry } = await load(

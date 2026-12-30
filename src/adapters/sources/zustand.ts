@@ -27,10 +27,12 @@ export function persistStore<TState, TPersistedState = TState>(
       getState: () => store.getState(),
       setState: (updater) => {
         const state = updater(store.getState());
-        // Zustand spreads every object, also a list or a `Map`.
-        const kind = Object.prototype.toString.call(state);
-        if (kind === "[object Object]") store.setState(() => state);
-        else store.setState(() => state, true);
+        // Zustand would spread these into an object.
+        const isWhole =
+          Array.isArray(state) ||
+          [Map, Set, Date].some((kind) => state instanceof kind);
+        if (isWhole) store.setState(() => state, true);
+        else store.setState(() => state);
       },
       subscribe: (listener) => {
         const unsub = store.subscribe(() => listener());
