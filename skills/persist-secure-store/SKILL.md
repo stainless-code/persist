@@ -15,7 +15,7 @@ sources:
 
 # SecureStore backend
 
-For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. A name with only letters, digits, `.`, `-` and `_` is its own key, unless it looks like a key that Persist makes. In any other one, each character that isn't allowed becomes its code (`auth:token` → `auth_.3a_token`), so names never have the same key.
+For **tokens / small secrets**, not full app state (~**2KB/key**). Async → gate UI. In a name, `:` counts as `_` (`auth:token` → `auth_token`), so don't use two names that differ only in that. With any other character (`@`, a space, `é`), a name has a key of its own, so names of users don't collide.
 
 ## Install
 
@@ -47,7 +47,7 @@ persistStore(useAuth, {
 - **Storing large documents** — wrong backend.
 - **Skipping `partialize`.**
 - **Assuming colon keys are stored literally.**
-- **Updating from 0.8.0 or older with another sign than `:` in `name`** (`+`, `@`, a space, `王伟`) — the old entry isn't read, since it could be another name's. Names such as `auth_token` and `auth:access_token` keep what they have.
+- **Updating from 0.8.0 or older with another character than letters, digits, `_`, `.`, `-` and `:` in `name`** (`auth:jo@x.com`) — it starts empty once, since the old entry could be another name's.
 
 ## API surface
 
