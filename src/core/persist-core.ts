@@ -460,7 +460,12 @@ export interface PersistApi<TState, TPersistedState = TState> {
   hasHydrated: () => boolean;
   /** Listen for hydration START (per (re)hydrate). Returns an unsubscribe fn. */
   onHydrate: (fn: (state: TState) => void) => () => void;
-  /** Listen for hydration END — success or failure. Returns an unsubscribe fn. */
+  /**
+   * Listen for hydration END — success, failure, a blocked storage or no
+   * storage at all. Add it right after `persistStore()` (or `persistForm`) to
+   * hear the first load; a listener added after the end is not called for that
+   * past load. Returns an unsubscribe fn.
+   */
   onFinishHydration: (fn: (state: TState) => void) => () => void;
   getOptions: () => PersistOptions<TState, TPersistedState>;
   /**
@@ -1114,7 +1119,25 @@ function inspect(
 
 function createNoopApi<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
+  source: PersistableSource<TState>,
+  reportError: (
+    error: unknown,
+    phase: "write" | "hydrate" | "migrate" | "crossTab",
+  ) => void,
 ): PersistApi<TState, TPersistedState> {
+  // The load is already over (the store starts hydrated), but a listener
+  // added on the line after `persistStore()` is before the end of this tick:
+  // it hears the end, as it does with a storage that throws at once.
+  const finishHydrationListeners = new Set<(state: TState) => void>();
+  queueMicrotask(() => {
+    for (const fn of finishHydrationListeners) {
+      try {
+        fn(source.getState());
+      } catch (error) {
+        reportError(error, "hydrate");
+      }
+    }
+  });
   return {
     setOptions() {},
     flush: () => Promise.resolve(false),
@@ -1124,7 +1147,10 @@ function createNoopApi<TState, TPersistedState>(
     rehydrate() {},
     hasHydrated: () => true,
     onHydrate: () => () => {},
-    onFinishHydration: () => () => {},
+    onFinishHydration(fn) {
+      finishHydrationListeners.add(fn);
+      return () => finishHydrationListeners.delete(fn);
+    },
     getOptions: () => options,
     destroy() {},
   };
@@ -1235,7 +1261,7 @@ export function persistSource<TState, TPersistedState = TState>(
     } else if (process.env.NODE_ENV !== "production") {
       console.warn(message);
     }
-    const noopApi = createNoopApi(options);
+    const noopApi = createNoopApi(options, source, reportError);
     inspection = inspect(source, noopApi);
     return { ...noopApi, destroy: () => inspection?.leave() };
   }
@@ -2101,6 +2127,11 @@ export function persistSource<TState, TPersistedState = TState>(
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
       if (hasHydratedFlag) return scheduleWaitingWrite();
+      // A throw before the first await (a storage whose getItem throws at once)
+      // lands here in the same tick as persistStore(). Wait a microtask so a
+      // listener added on the next line still hears the end of the load.
+      await null;
+      if (currentVersion !== hydrationVersion) return;
       try {
         settleHydration();
       } catch (settleError) {

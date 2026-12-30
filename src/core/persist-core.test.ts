@@ -2577,3 +2577,77 @@ describe("persistSource write-during-async-hydrate", () => {
     persist.destroy();
   });
 });
+
+describe("onFinishHydration when storage is blocked or unavailable", () => {
+  const tick = () => new Promise((resolve) => queueMicrotask(resolve));
+
+  it("calls a listener added right after persistStore when the storage is missing", async () => {
+    const saved = globalThis.localStorage;
+    // @ts-expect-error force the no-default-storage path
+    delete globalThis.localStorage;
+    try {
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, { name: "missing-finish" });
+      const calls: number[] = [];
+      persist.onFinishHydration((state) => calls.push(state.count));
+      expect(persist.hasHydrated()).toBe(true);
+      await tick();
+      expect(calls).toEqual([0]);
+      // A listener added long after loading behaves as before: not called for the past load.
+      const late: number[] = [];
+      persist.onFinishHydration((state) => late.push(state.count));
+      await tick();
+      expect(late).toEqual([]);
+    } finally {
+      if (saved !== undefined) globalThis.localStorage = saved;
+    }
+  });
+
+  it("calls a listener added right after persistStore when localStorage throws (blocked)", async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Access is denied", "SecurityError");
+      },
+    });
+    try {
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, {
+        name: "blocked-finish",
+        onError() {},
+      });
+      const calls: number[] = [];
+      persist.onFinishHydration((state) => calls.push(state.count));
+      await tick();
+      expect(calls).toEqual([0]);
+    } finally {
+      // @ts-expect-error restore the undefined global
+      delete globalThis.localStorage;
+      if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    }
+  });
+
+  it("calls a listener added right after persistStore when getItem throws at once", async () => {
+    const blocked: StateStorage = {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    const storage = createJSONStorage<{ count: number }>(() => blocked)!;
+    const source = createMockSource({ count: 0 });
+    const persist = persistSource(source, {
+      name: "throwing-get-item",
+      storage,
+      onError() {},
+    });
+    const calls: number[] = [];
+    persist.onFinishHydration((state) => calls.push(state.count));
+    await tick();
+    await tick();
+    expect(calls).toEqual([0]);
+    expect(persist.hasHydrated()).toBe(true);
+  });
+});
