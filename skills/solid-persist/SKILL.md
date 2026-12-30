@@ -15,7 +15,7 @@ sources:
 
 # Solid hydration gate
 
-`@stainless-code/persist/frameworks/solid` returns an `Accessor<boolean>` — call `hydrated()` inside tracking scopes (`createEffect`, JSX, …).
+`@stainless-code/persist/frameworks/solid` returns an `Accessor<boolean>` — call `hydrated()` inside tracking scopes (JSX, `createMemo`, `createEffect`, …). In Solid 2, `createEffect` takes two functions: read `hydrated()` in the first.
 
 ## Install
 
@@ -23,14 +23,15 @@ sources:
 bun add @stainless-code/persist solid-js
 ```
 
-Peer: `solid-js` `>=1.6.0`.
+Peer: `solid-js` `>=1.6.0`. The same code runs in Solid 1 (from 1.6) and Solid 2.
 
 ## Minimal wiring
 
 ```tsx
+import { Show } from "solid-js";
 import { useHydrated } from "@stainless-code/persist/frameworks/solid";
 
-const hydrated = useHydrated(prefsHydration);
+const hydrated = useHydrated(prefsHydration); // in a component, or another place with an owner
 // <Show when={hydrated()} fallback={<Skeleton />}>…</Show>
 ```
 
