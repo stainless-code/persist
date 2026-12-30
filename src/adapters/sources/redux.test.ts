@@ -217,6 +217,44 @@ describe("persistStore", () => {
     ).toBe(true);
     warn.mockRestore();
   });
+
+  /** How often it warns when `saved` is loaded over `start`. */
+  const warnings = async (
+    start: unknown,
+    saved: unknown,
+    isWrapped: boolean,
+  ) => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const storage = createJSONStorage<any>(() => memory)!;
+    await storage.setItem("warn-store", { state: saved, version: 0 });
+    const reducer = (state: unknown = start) => state;
+    const store = createStore(
+      isWrapped ? persistableReducer(reducer) : reducer,
+    );
+    const persist = persistStore(store, { name: "warn-store", storage });
+    await waitForHydration(persist.hasHydrated);
+    persist.destroy();
+    const { length } = warn.mock.calls;
+    warn.mockRestore();
+    return length;
+  };
+
+  const loads: [string, unknown, unknown][] = [
+    ["0 over 0", 0, 0],
+    ["null over an object", { a: 1 }, null],
+    ["an equal object", { a: 1 }, { a: 1 }],
+    ["an equal list", ["milk"], ["milk"]],
+    ["another number", 0, 5],
+  ];
+  for (const [what, start, saved] of loads)
+    it(`doesn’t warn with persistableReducer: ${what}`, async () => {
+      expect(await warnings(start, saved, true)).toBe(0);
+    });
+
+  for (const [what, start, saved] of loads.slice(2))
+    it(`warns without persistableReducer: ${what}`, async () => {
+      expect(await warnings(start, saved, false)).toBe(1);
+    });
 });
 
 describe("redux dependency isolation", () => {
