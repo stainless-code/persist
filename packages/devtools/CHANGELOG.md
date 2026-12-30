@@ -1,5 +1,16 @@
 # @stainless-code/persist-devtools
 
+## 0.1.1
+
+### Patch Changes
+
+- [#105](https://github.com/stainless-code/persist/pull/105) [`13b81b2`](https://github.com/stainless-code/persist/commit/13b81b2bf7d04e57c1824d800416ed330c496c2e) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - Attaching Persist inside an effect no longer hangs the app during development. In a Vue `watchEffect` or a MobX `autorun`, the effect ran again with each change of the store, and with Pinia it never ended.
+
+  If a store changes in the same moment as it is attached, nobody knows what it starts with. The panel says "Can’t say yet" then, when that counts.
+
+- Updated dependencies [[`13b81b2`](https://github.com/stainless-code/persist/commit/13b81b2bf7d04e57c1824d800416ed330c496c2e), [`dab0034`](https://github.com/stainless-code/persist/commit/dab0034a8a684e44041b23de27f9c4579f17ccbd), [`a28a652`](https://github.com/stainless-code/persist/commit/a28a6522f9287f4fff3e15729047a2177e8061fe)]:
+  - @stainless-code/persist@0.7.3
+
 ## 0.1.0
 
 ### Minor Changes
