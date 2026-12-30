@@ -8,7 +8,7 @@
 - **An old state could replace a newer one.** If someone deleted most of a large state, the larger save from before could end last. The deleted data was back after the next page load. From about 50 KB on, two changes in the same moment were enough.
 - **A load could miss a save that was still on its way.**
 
-Now the calls for one name keep their order, also if you put both storages around each other. If an entry of a user who has logged out may still be on a device, call `removeItem` with its name once.
+Now a storage keeps the calls for one name in order, also if you put both around each other. If you encrypt IndexedDB for several stores, create the storage once and give it to all of them. If an entry of a user who has logged out may still be on a device, call `storage.removeItem` with its name once.
 
 Two more fixes, for every storage:
 
