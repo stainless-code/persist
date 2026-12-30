@@ -156,7 +156,10 @@ export interface PersistOptions<TState, TPersistedState = TState> {
   name: string;
   /**
    * Storage layer to read/write. When no backend is available at all (SSR,
-   * tests), `persistSource` returns a no-op `PersistApi`. For `Set`/`Map`/
+   * tests), `persistSource` returns a no-op `PersistApi`. `undefined` is not the same as
+   * leaving it out: a storage that was chosen and can't be made, such as
+   * `createSessionStorage()` where the browser blocks it, saves nothing, and `onError`
+   * hears of it. For `Set`/`Map`/
    * `Date` round-trips pass `createSerovalStorage` (from `./codecs/seroval`).
    * @default JSON-encoded `localStorage` (`createJSONStorage`)
    */
@@ -1191,7 +1194,8 @@ function createNoopApi<TState, TPersistedState>(
 function resolveDefaultStorage<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
 ): PersistStorage<TPersistedState> | undefined {
-  if (options.storage) return options.storage;
+  // One that was chosen and can't be made is `undefined`. It is never swapped for another.
+  if ("storage" in options) return options.storage;
   // No `typeof` guard: it throws too where the browser blocks site data.
   // `createStorage` reads the global in its own try and returns `undefined`.
   // JSON default keeps the core zero-dep — a seroval default would drag a
@@ -1262,7 +1266,7 @@ export function persistSource<TState, TPersistedState = TState>(
     baseOptions,
   );
 
-  let storage = resolveDefaultStorage(options);
+  let storage = resolveDefaultStorage(baseOptions);
   let inspection: Inspection | undefined;
 
   // Error sink — full contract on the `onError` option JSDoc (dev-only
@@ -1313,7 +1317,10 @@ export function persistSource<TState, TPersistedState = TState>(
   const onFinishHydration = listenTo(finishHydrationListeners);
 
   if (!storage) {
-    const message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
+    const isServer = typeof window === "undefined";
+    let message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
+    if ("storage" in baseOptions && !isServer)
+      message += " `storage` is `undefined`. For localStorage, leave it out.";
     if (options.onError) {
       reportError(new Error(message), "hydrate");
     } else if (process.env.NODE_ENV !== "production") {
@@ -1321,7 +1328,6 @@ export function persistSource<TState, TPersistedState = TState>(
     }
     // A server never has a storage, so there is nothing to wait for. In a browser, it goes as
     // with a storage that can't be read: loading ends a moment later, and that is told once.
-    const isServer = typeof window === "undefined";
     let hasHydrated = isServer;
     let latest = 0;
     const rehydrate = async () => {

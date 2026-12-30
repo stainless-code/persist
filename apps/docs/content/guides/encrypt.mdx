@@ -35,6 +35,8 @@ const key = await crypto.subtle.generateKey(
 );
 ```
 
+A page over plain `http` can't encrypt. It has no `crypto.subtle`, so making the key throws there. If your app goes on without a key, nothing is saved, and `onError` hears of it. It never ends up in localStorage as plain text.
+
 This protects data on the disk. It doesn't protect it from a script that runs in your page, because that script can use the key as well.
 
 With the wrong key, nothing is loaded, and `onError` gets the error.
