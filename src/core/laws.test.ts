@@ -110,12 +110,11 @@ interface Instance {
   waiting?: Slice;
   isOver: boolean;
   isOutdated: boolean;
-  /**
-   * What is saved isn't what it was before the first change since a rest, a load, a clear
-   * or a save of its own.
-   */
+  /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
   hasNews: boolean;
   base?: Slice;
+  /** What it has saved last, unless that write has failed. */
+  own?: Slice;
   /** Its app has changed something that is saved here, or has cleared it, ever. */
   hasChanged: boolean;
   /** It told something in its first moment, so nobody knows what it has started with. */
@@ -138,7 +137,7 @@ interface Instance {
 }
 
 const READY = "it doesn't say whether the first load has ended";
-const NO_NEWS = { hasNews: false, base: undefined };
+const NO_NEWS = { hasNews: false, base: undefined, own: undefined };
 const QUIET = {
   hasMetStart: false,
   wish: undefined,
@@ -321,7 +320,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         );
         me.misses = 0;
         // Whoever goes back to it has no news, and the change of another tab stays.
-        if (slice && !isMigration) me.base = slice as Slice;
+        if (slice && !isMigration) me.own = slice as Slice;
         name.isStart = !me.hasChanged && !me.isStartUnknown;
         name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
@@ -354,6 +353,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "failed": {
+        me.own = undefined;
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
         me.hasFailed = me.isUntold = true;
         break;
@@ -472,7 +472,10 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       if (setup.throttleMs !== undefined) it.waiting = slice;
       if (it.isLoading) it.meanwhile = slice;
       // It saves its own state if it finds nothing, and else the change of the other tab stays.
-      const isNoNews = isSame(was, slice) || !it.hasNews;
+      const isNoNews =
+        isSame(was, slice) ||
+        !it.hasNews ||
+        (!!it.own && isSame(it.own, slice));
       if (name.changedBy.size > 1 && isNoNews) {
         if (it.hasChanged || !isJudgingStart || !isDefault(slice))
           name.wish = undefined;
@@ -621,6 +624,7 @@ interface Known {
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
 const KNOWN: Record<string, Known> = {
   // A tab saves its start value, and a change that waits in another one is replaced by it.
+  // The 5000 don't find it. So with the fix, this history moves to `FOUND`.
   "#116": {
     laws: ["kept", "saved"],
     setup: { tabs: "two", throttleMs: 50 },
