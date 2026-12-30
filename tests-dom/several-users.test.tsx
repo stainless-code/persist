@@ -8,7 +8,7 @@ import { atom, createStore as createJotaiStore } from "jotai/vanilla";
 import { observable, runInAction, toJS } from "mobx";
 import { createPinia, defineStore } from "pinia";
 import * as React from "react";
-import { get, writable } from "svelte/store";
+import { writable } from "svelte/store";
 import { proxy, snapshot } from "valtio/vanilla";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createApp, h, ref } from "vue";
@@ -43,6 +43,7 @@ const example = (text: string): string => {
   return code!
     .replaceAll(/^import .*\n/gm, "")
     .replaceAll(/^export /gm, "")
+    .replaceAll(": Promise<string> | undefined", "")
     .replaceAll(": string", "");
 };
 
@@ -184,9 +185,9 @@ interface App {
   went: string[];
   has: (name: string) => Promise<State | undefined>;
   add: (item: string) => void;
-  switchUser: (user: string) => Promise<void>;
+  switchUser: (user: string) => Promise<string>;
   onLogin: () => Promise<void>;
-  onGuestLogin: (user: string) => Promise<void>;
+  onGuestLogin: (user: string) => Promise<string>;
   logout: () => Promise<void>;
 }
 const start = async (
@@ -204,7 +205,10 @@ const start = async (
     storage,
     createPersistRegistry,
     currentUser: () => undefined,
-    location: { assign: (to: string) => went.push(to) },
+    location: {
+      assign: (to: string) => went.push(to),
+      reload: () => went.push("reload"),
+    },
     persistStore: (store: Handle, given: Options) => {
       const api = store.persist({ ...given, ...options });
       opened.push(api);
@@ -218,8 +222,7 @@ const start = async (
       "async function logout",
       `${example("let saved =").match(/^let saved.*$/m)![0]}\nasync function logout`,
     ),
-    example("async function saveAll()"),
-    example("async function switchUser"),
+    example("function switchUser"),
     example("async function onLogin()"),
     example("async function onGuestLogin"),
   ].join("\n");
@@ -322,103 +325,160 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
   });
 });
 
+it("loads another tab anew at a logout, before it can save the entry again", async () => {
+  const [one, two] = [
+    await start(STORES.Zustand!, localStorage),
+    await start(STORES.Zustand!, localStorage),
+  ];
+  await one.switchUser("ada");
+  await two.switchUser("ada");
+  one.add("ada's");
+  await settle();
+  const names = ["app:prefs:ada", "app:cart:ada"];
+  await one.logout();
+  // What the browser does in the other tab.
+  for (const key of names)
+    window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
+  expect(two.went).toEqual(["reload", "reload"]);
+  for (const name of names) expect(localStorage.getItem(name)).toBeNull();
+});
+
+it("leaves the page at a logout, also when an entry can't be removed", async () => {
+  const app = await start(STORES.Zustand!, {
+    getItem: () => null,
+    setItem() {},
+    removeItem() {
+      throw new Error("blocked");
+    },
+  });
+  await expect(app.logout()).rejects.toThrow("blocked");
+  expect(app.went).toEqual(["/login"]);
+});
+
+it("takes a guest's items along once, also after a double click", async () => {
+  const app = await start(STORES["TanStack Store"]!, slow());
+  app.add("the guest's");
+  await settle();
+  const both = await Promise.all([
+    app.onGuestLogin("ada"),
+    app.onGuestLogin("ada"),
+  ]);
+  expect(both).toEqual(["ada", "ada"]);
+  expect((await app.has("app:cart:ada"))?.items).toEqual(["the guest's"]);
+  expect(await app.has("app:cart:guest")).toBeUndefined();
+  // Somebody else comes in between: nobody gets the items, and the guest keeps them.
+  await app.switchUser("guest");
+  app.add("the next guest's");
+  await settle();
+  const last = await Promise.all([
+    app.onGuestLogin("bea"),
+    app.switchUser("cy"),
+  ]);
+  expect(last).toEqual(["cy", "cy"]);
+  expect(app.cart.state.items).toEqual([]);
+  expect((await app.has("app:cart:guest"))?.items).toEqual([
+    "the next guest's",
+  ]);
+});
+
 describe("the placeholder of the guide", () => {
-  /** What was on the screen, in which order. */
-  const follow = (read: () => string) => {
-    const seen: string[] = [];
-    const look = () => {
-      if (seen.at(-1) !== read()) seen.push(read());
-    };
-    return { seen, look };
-  };
-  const begin = async () => {
-    const app = await start(STORES["TanStack Store"]!, slow());
-    app.add("the guest's");
-    await settle();
-    return app;
-  };
-  const EXPECTED = ["the guest's", "…", "nothing", "bea's", "…", "the guest's"];
-  const show = (app: App) => app.cart.state.items.join() || "nothing";
-
-  it("shows nobody a cart that isn’t theirs, in React", async () => {
-    const app = await begin();
-    // As in a browser: each state is drawn, and not only the last one.
-    const world = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    world.IS_REACT_ACT_ENVIRONMENT = false;
-    let changeUser!: (next: string) => Promise<void>;
-    let drawAgain!: () => void;
-    const Cart = () => <p>{show(app)}</p>;
-    const Page = () => {
-      const [user, setUser] = React.useState<string | undefined>("guest");
-      const [, draw] = React.useReducer((count: number) => count + 1, 0);
-      drawAgain = draw;
-      changeUser = async (next) => {
-        setUser(undefined);
-        await app.switchUser(next);
-        setUser(next);
+  /** Draws the app of a user, or the placeholder, and says how to change the user. */
+  type Draw = (
+    app: App,
+    onMount: (user: string) => void,
+  ) => { changeUser: (next: string) => Promise<void>; root: Element };
+  const UIS: Record<string, Draw> = {
+    React: (app, onMount) => {
+      let changeUser!: (next: string) => Promise<void>;
+      const Page = ({ user }: { user: string }) => {
+        React.useEffect(() => onMount(user), [user]);
+        return <p>{user}</p>;
       };
-      return user ? <Cart key={user} /> : <p>…</p>;
-    };
-    const { container } = render(<Page />);
-    await settle();
-    const { look, seen } = follow(() => container.textContent!);
-    const timer = setInterval(look, 0);
-    look();
-    await changeUser("bea");
-    await settle();
-    app.add("bea's");
-    drawAgain();
-    await settle();
-    await changeUser("guest");
-    await settle();
-    clearInterval(timer);
-    world.IS_REACT_ACT_ENVIRONMENT = true;
-    expect(seen).toEqual(EXPECTED);
+      const Root = () => {
+        const [user, setUser] = React.useState<string | undefined>("guest");
+        changeUser = async (next) => {
+          setUser(undefined);
+          setUser(await app.switchUser(next));
+        };
+        return user ? <Page key={user} user={user} /> : <p>…</p>;
+      };
+      const { container } = render(<Root />);
+      return { changeUser: (next) => changeUser(next), root: container };
+    },
+    Vue: (app, onMount) => {
+      const user = ref<string | undefined>("guest");
+      const Page = {
+        props: ["user"],
+        mounted(this: { user: string }) {
+          onMount(this.user);
+        },
+        render(this: { user: string }) {
+          return h("p", this.user);
+        },
+      };
+      const root = document.createElement("div");
+      const page = createApp({
+        render: () =>
+          user.value
+            ? h(Page, { key: user.value, user: user.value })
+            : h("p", "…"),
+      });
+      page.mount(root);
+      return {
+        root,
+        changeUser: async (next) => {
+          user.value = undefined;
+          user.value = await app.switchUser(next);
+        },
+      };
+    },
+    "a Svelte store": (app, onMount) => {
+      const root = document.createElement("div");
+      const user = writable<string | undefined>("guest");
+      user.subscribe((now) => {
+        if (now && root.textContent !== now) onMount(now);
+        root.textContent = now ?? "…";
+      });
+      return {
+        root,
+        changeUser: async (next) => {
+          user.set(undefined);
+          user.set(await app.switchUser(next));
+        },
+      };
+    },
+  };
+  // As in a browser: each state is drawn, and not only the last one.
+  const world = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  beforeEach(() => {
+    world.IS_REACT_ACT_ENVIRONMENT = false;
   });
 
-  it("does the same in Vue", async () => {
-    const app = await begin();
-    const user = ref<string | undefined>("guest");
-    const count = ref(0);
-    const root = document.createElement("div");
-    const page = createApp({
-      render: () => h("p", { key: count.value }, user.value ? show(app) : "…"),
-    });
-    page.mount(root);
-    const { look, seen } = follow(() => root.textContent!);
-    const timer = setInterval(look, 0);
-    const changeUser = async (next: string) => {
-      user.value = undefined;
-      await app.switchUser(next);
-      user.value = next;
-      await settle();
-    };
-    look();
-    await changeUser("bea");
-    app.add("bea's");
-    count.value++;
-    await settle();
-    await changeUser("guest");
-    clearInterval(timer);
-    page.unmount();
-    expect(seen).toEqual(EXPECTED);
-  });
-
-  it("does the same with a Svelte store", async () => {
-    const app = await begin();
-    const user = writable<string | undefined>("guest");
-    const { look, seen } = follow(() => (get(user) ? show(app) : "…"));
-    const stop = user.subscribe(look);
-    const changeUser = async (next: string) => {
-      user.set(undefined);
-      await app.switchUser(next);
-      user.set(next);
-    };
-    await changeUser("bea");
-    app.add("bea's");
-    look();
-    await changeUser("guest");
-    stop();
-    expect(seen).toEqual(EXPECTED);
+  describe.each(Object.entries(UIS))("in %s", (_ui, draw) => {
+    it.each([0, 1, 4, 9])(
+      "writes nothing of one user into the entry of another, with a second click after %s ms",
+      async (ms) => {
+        const app = await start(STORES["TanStack Store"]!, slow());
+        // An app that saves something as soon as it is there.
+        const { changeUser, root } = draw(app, (user) =>
+          app.add(`${user} was here`),
+        );
+        await settle();
+        const first = changeUser("bea");
+        if (ms > 0) await settle(ms);
+        await Promise.all([first, changeUser("cy")]);
+        await settle(30);
+        expect(root.textContent).toBe("cy");
+        await changeUser("guest");
+        await settle(30);
+        for (const user of ["guest", "bea", "cy"]) {
+          const items = (await app.has(`app:cart:${user}`))?.items ?? [];
+          expect(items.filter((item) => item !== `${user} was here`)).toEqual(
+            [],
+          );
+        }
+        expect(await app.has("app:cart:cy")).toBeDefined();
+      },
+    );
   });
 });
