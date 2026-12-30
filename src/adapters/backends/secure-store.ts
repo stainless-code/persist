@@ -4,7 +4,31 @@ import * as SecureStore from "expo-secure-store";
 import type { PersistStorage, StateStorage } from "../../core/persist-core";
 import { createJSONStorage } from "../../core/persist-core";
 
-const sanitizeKey = (name: string): string => name.replace(/[^\w.-]/g, "_");
+/**
+ * Each sign that Secure Store doesn't take becomes its code: `auth:token` is
+ * `auth_.3a_token`. A `_` becomes one too, so that it always begins or ends a code, and
+ * two names never have the same key.
+ */
+const keyOf = (name: string): string =>
+  name.replace(
+    /[^a-zA-Z\d.-]/g,
+    (sign) => `_.${sign.charCodeAt(0).toString(16)}_`,
+  );
+
+/**
+ * Up to 0.8.0, each such sign became `_`, so several names could share this key.
+ * `undefined` if it is the key of today, for this name or for another one.
+ */
+const oldKeyOf = (name: string): string | undefined => {
+  const old = name.replace(/[^\w.-]/g, "_");
+  return old === keyOf(name) || /_\.[\da-f]+_/.test(old) ? undefined : old;
+};
+
+/**
+ * Only with `:` between the parts, an old entry goes to the name that asks for it. A `_`
+ * or another sign may come from the name of a user, and then nobody can say whose it is.
+ */
+const isPlain = (name: string): boolean => /^[a-zA-Z\d.:-]+$/.test(name);
 
 /**
  * `StateStorage` over `expo-secure-store` — fully async, string-wire, backed
@@ -14,9 +38,10 @@ const sanitizeKey = (name: string): string => name.replace(/[^\w.-]/g, "_");
  * (auth tokens, short prefs), not large state. Oversized writes reject; pair
  * `partialize` to persist only a small slice.
  *
- * SecureStore keys must match `/^[\w.-]+$/`. Persist names using colons (e.g.
- * `auth:token:v1`) are sanitized — characters outside that set become `_` — so
- * colon-style names round-trip consistently across get/set/remove.
+ * SecureStore keys must match `/^[\w.-]+$/`. Letters, digits, `.` and `-` of a Persist
+ * name stay, and each other character becomes its code (`auth:token` is saved under
+ * `auth_.3a_token`), so names that differ never share an entry. What 0.8.0 and older
+ * saved is still found for names with only `:` between the parts.
  *
  * @example
  * ```ts
@@ -27,10 +52,27 @@ const sanitizeKey = (name: string): string => name.replace(/[^\w.-]/g, "_");
  */
 export function secureStoreStateStorage(): StateStorage {
   return {
-    getItem: (name) => SecureStore.getItemAsync(sanitizeKey(name)),
-    setItem: (name, value) =>
-      SecureStore.setItemAsync(sanitizeKey(name), value),
-    removeItem: (name) => SecureStore.deleteItemAsync(sanitizeKey(name)),
+    getItem: async (name) => {
+      const value = await SecureStore.getItemAsync(keyOf(name));
+      const old = oldKeyOf(name);
+      if (value !== null || !old || !isPlain(name)) return value;
+      return SecureStore.getItemAsync(old);
+    },
+    setItem: async (name, value) => {
+      await SecureStore.setItemAsync(keyOf(name), value);
+      const old = oldKeyOf(name);
+      // The state is saved, whatever happens to the old one. The next write tries again.
+      if (old && isPlain(name))
+        await SecureStore.deleteItemAsync(old).catch(() => {});
+    },
+    removeItem: async (name) => {
+      const old = oldKeyOf(name);
+      // At once, as the app may be closed right after it.
+      await Promise.all([
+        old && SecureStore.deleteItemAsync(old),
+        SecureStore.deleteItemAsync(keyOf(name)),
+      ]);
+    },
   };
 }
 
