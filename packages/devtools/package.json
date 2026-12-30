@@ -1,6 +1,6 @@
 {
   "name": "@stainless-code/persist-devtools",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Persist panel for TanStack Devtools: see what is saved, what a reload would bring back, and what your app does when the storage is full or blocked.",
   "keywords": [
     "angular",
@@ -79,7 +79,7 @@
   },
   "peerDependencies": {
     "@angular/core": ">=21.0.0",
-    "@stainless-code/persist": ">=0.7.3",
+    "@stainless-code/persist": ">=0.9.0",
     "svelte": ">=5.0.0",
     "vue": ">=3.3.0"
   },
