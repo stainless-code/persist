@@ -251,7 +251,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * `skipPersist` reset-to-default). A removal can't be expressed through
    * `rehydrate()` — "no stored state" keeps the current state, correct for
    * initial hydrate but stale here — so reset to your initial state in this
-   * callback. Without it, removal events fall back to `rehydrate()` and the
+   * callback. What this part of the store becomes in it is no change: it saves and removes
+   * nothing, since the other tab may have saved again. Another part of the same store
+   * takes its own fields for a change, so leave them out. Without it, removal events fall back to `rehydrate()` and the
    * local tab keeps its state (tabs diverge on reset-to-default). Pair with
    * {@link skipPersist} whenever {@link crossTab} is on. Throws are contained
    * and reported to `onError` (phase `"crossTab"`).
@@ -444,7 +446,10 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * `localStorage`, doesn't pass through `saving`. Returns an unsubscribe fn.
    */
   onSaveStatus: (fn: (status: SaveStatus) => void) => () => void;
-  /** Remove this store's key from storage (state stays in memory). */
+  /**
+   * Remove this store's key from storage. The state stays in memory, and the next change
+   * saves it again. A load that is on its way brings in nothing any more.
+   */
   clearStorage: () => void | Promise<void>;
   /**
    * Re-run hydration from storage. Awaitable — resolves after the merge
@@ -1733,6 +1738,77 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   });
 
+  /**
+   * Forget what waits to be written: it is older than a clear, or than the reset that
+   * another tab has asked for.
+   */
+  const forgetChanges = () => {
+    cancelPendingWrite();
+    writeAfterLoad = false;
+    writeGeneration++;
+    latestWrite = writeOnItsWay = undefined;
+    setSaveStatus("saved");
+  };
+
+  /**
+   * What the store becomes in `work` is no change of the app. Another part of the store
+   * still saves it, if it is one of its own fields that has changed.
+   */
+  const quietly = (work: () => void) => {
+    // Mark this as persist-core's own setState so the subscribe gate doesn't
+    // record it as a user write to re-schedule (the merge is not a write event).
+    internalSetState = true;
+    merging = store;
+    loading.add(store);
+    try {
+      work();
+    } finally {
+      internalSetState = false;
+      merging = undefined;
+      // Some stores, such as Valtio, tell it only after this.
+      setTimeout(() => loading.delete(store), 0);
+    }
+  };
+
+  /**
+   * Another tab has removed the entry, and `onCrossTabRemove` may put the store back to the
+   * defaults. That is no news: the other tab may have saved something newer since, and a
+   * write or a removal would replace it.
+   */
+  const reset = async (onRemove: () => void) => {
+    const { at } = NOTHING;
+    const version = hydrationVersion;
+    const before = formOfState(getPersistedSlice, NOTHING);
+    try {
+      quietly(onRemove);
+    } catch (error) {
+      reportError(error, "crossTab");
+    }
+    const form = formOfState(getPersistedSlice, { at, form: before ?? null });
+    // An outdated tab saves nothing anyway, and goes on saying so.
+    const isReset = !isOutdated && (form === undefined || form !== before);
+    if (isReset) {
+      known = form === undefined ? form : { at, form };
+      starting = undefined;
+      forgetChanges();
+    }
+    if (version !== hydrationVersion) return;
+    // A load that is on its way may have read what was removed. And there may be an entry
+    // again, also one that this tab has saved before it heard of the removal.
+    if (isLoading) return hydrate();
+    if (!isReset) return;
+    const [mine, generation] = [known, writeGeneration];
+    const entry = await peekSafely();
+    if (!entry || version !== hydrationVersion || known !== mine) return;
+    const isStillReset = mine
+      ? formOfState(getPersistedSlice, mine) === mine.form
+      : generation === writeGeneration;
+    if (isStillReset) return hydrate();
+    // A change since the reset is newer than the entry, and waits to be saved. If it is
+    // taken back before that, this is one to save, too.
+    known = undefined;
+  };
+
   // Cross-tab listener (behavioral contract documented on the `crossTab`
   // option). Guard mirrors TanStack DB's `local-storage.ts` reference:
   // `event.key === name` AND `event.storageArea === raw backend` — the codec
@@ -1765,11 +1841,7 @@ export function persistSource<TState, TPersistedState = TState>(
         // `setOptions` can swap it. Without the callback, fall back to
         // rehydrate — the documented keep-state divergence.
         if (event.newValue === null && options.onCrossTabRemove) {
-          try {
-            options.onCrossTabRemove();
-          } catch (error) {
-            reportError(error, "crossTab");
-          }
+          void reset(options.onCrossTabRemove);
           return;
         }
         void api.rehydrate();
@@ -1873,19 +1945,9 @@ export function persistSource<TState, TPersistedState = TState>(
   const applyResolvedState = (migratedState: TPersistedState | undefined) => {
     if (migratedState === undefined) return;
     const merge = options.merge ?? shallowSpreadMerge;
-    // Mark this as persist-core's own setState so the subscribe gate doesn't
-    // record it as a user write to re-schedule (the merge is not a write event).
-    internalSetState = true;
-    merging = store;
-    loading.add(store);
-    try {
-      source.setState(() => merge(migratedState, source.getState()));
-    } finally {
-      internalSetState = false;
-      merging = undefined;
-      // Some stores, such as Valtio, tell it only after this.
-      setTimeout(() => loading.delete(store), 0);
-    }
+    quietly(() =>
+      source.setState(() => merge(migratedState, source.getState())),
+    );
   };
 
   /**
@@ -2101,14 +2163,33 @@ export function persistSource<TState, TPersistedState = TState>(
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
       if (hasHydratedFlag) return scheduleWaitingWrite();
-      try {
-        settleHydration();
-      } catch (settleError) {
-        reportError(settleError, "hydrate");
-      } finally {
-        scheduleWaitingWrite();
-      }
+      settleSafely();
     }
+  };
+
+  const settleSafely = () => {
+    try {
+      settleHydration();
+    } catch (settleError) {
+      reportError(settleError, "hydrate");
+    } finally {
+      scheduleWaitingWrite();
+    }
+  };
+
+  /**
+   * What a load has read before a clear is gone. So it stops at the race guard after its
+   * next answer: it says nothing about a newer version, and removes and migrates nothing.
+   * Loading is over, a moment later: `clearStorage` calls no listener, and reads no store.
+   */
+  const endClearedLoad = () => {
+    const version = ++hydrationVersion;
+    isWritingBack = false;
+    void Promise.resolve().then(() => {
+      if (version !== hydrationVersion) return;
+      if (!hasLoaded) rememberStart(null);
+      settleSafely();
+    });
   };
 
   // Register the clear callback only when a `registry` is wired. The closure
@@ -2186,13 +2267,10 @@ export function persistSource<TState, TPersistedState = TState>(
       // Cancel any pending throttled write + supersede in-flight retryWrite
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
-      cancelPendingWrite();
+      forgetChanges();
+      if (isLoading) endClearedLoad();
       // A write that is still on its way is older than this.
       knowStart(nextTime());
-      writeGeneration++;
-      latestWrite = undefined;
-      writeOnItsWay = undefined;
-      setSaveStatus("saved");
       const removal = storage?.removeItem(options.name);
       if (!inspection) return removal;
       const { tell } = inspection;

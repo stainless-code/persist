@@ -178,6 +178,23 @@ describe("a tab that is older than what is saved", () => {
     expect(memory.getItem("notes")).toBeNull();
   });
 
+  it("goes on saying `failed` after a reset by the other tab", async () => {
+    const { api, source } = await open({
+      crossTab: true,
+      onCrossTabRemove: () => source.setState(() => ({ notes: [] })),
+    });
+    source.setState(() => ({ notes: ["x"] }));
+    saveNewer();
+    tell();
+    await settle();
+    expect(api.getSaveStatus()).toBe("failed");
+    memory.removeItem("notes");
+    tell();
+    await settle();
+    expect(source.getState()).toEqual({ notes: [] });
+    expect(api.getSaveStatus()).toBe("failed");
+  });
+
   it("goes on saving when the app starts with newer data, as after a rollback", async () => {
     saveNewer();
     const { heard, source } = await open();

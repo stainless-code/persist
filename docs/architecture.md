@@ -96,9 +96,14 @@ A store says only _that_ something has changed. So the core remembers what the s
 - At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is. It is read one microtask later, never in the call: Vue, MobX and signals would make an effect that attaches a store or clears its storage run again with each change. Valtio and Vue tell a change one microtask late. So whatever is told before a second microtask is over makes `known` `undefined`, and is written, except for what a store tells at the very moment when another part of it loads (`merging`).
 - A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
+- `onCrossTabRemove` sets it, if it has changed the slice: to the state it has made, older than any entry.
 - A migration, another storage or another name make it `undefined`.
 
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
+
+**Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. That is so for the part whose entry is gone: for another part of the same store, one of its own fields that changes is a change. After it, the tab looks whether there is an entry again, and loads that one. If the slice isn't what the reset has made any more when the answer comes, somebody has changed it since. That is newer, so there is no load, and `known` becomes `undefined`, so that taking the change back is written too.
+
+**A clear ends what came before it.** A change that waits is forgotten, and so is a load that is on its way: `clearStorage` takes its number (`hydrationVersion`), so it stops at the first line after the next answer. It says nothing about a newer version, and removes, migrates and reports nothing. Loading is over a moment later, and the store keeps what it has. If the load went on instead, it would bring the data of somebody who has logged out back into the store, and the next change of anything would save it.
 
 **The look** (`isMissing`) is for what no store tells:
 
@@ -156,6 +161,16 @@ Two runners, split by what they need:
 | `vitest` + jsdom + @testing-library/react | `{,packages/*/}tests-dom/**` | `bun run test:dom` | The React `useHydrated` rerender + unmount-detach path needs a DOM + a client renderer (`useSyncExternalStore` reactivity).            |
 
 The split is structural — `tests-dom/` is a top-level directory outside `bun test ./src`'s scan, so the two runners never pick up the same file. `check` runs both in parallel; CI runs them as separate jobs (`Test`, `Test (DOM)`) gated by the single `CI complete` job. The bun suite's `src/adapters/frameworks/react.test.ts` header documents which contracts it pins and which it deliberately leaves to the vitest suite.
+
+### The laws
+
+A test shows one case that somebody thought of. `src/core/laws.test.ts` states what Persist promises for every case, and checks it with 5000 histories of an app that changes, clears, loads, lets go and comes back, on slow and failing storages and in two tabs. `src/testing/device.ts` plays them: no answer, timer or message moves until the history says so.
+
+- **When it fails**, it names the law, the sentence in the docs that promises it, the shortest history, and a command that plays only this one and prints all that happens. Then either the code is wrong, or the law is: change the docs first in that case, since a test compares the words.
+- **What is broken and known** is in `KNOWN`, by issue, each with the laws that it breaks. A fix has to take its line out, or a test fails.
+- **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
+
+It leaves out what the docs leave open: two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
 
 ## Reference
 
