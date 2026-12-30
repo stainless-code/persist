@@ -106,7 +106,7 @@ export function createBroadcastCrossTab<S>(
         }
       };
       return {
-        getItem: (name) => storage.getItem(name),
+        getItem: (name, onBroken) => storage.getItem(name, onBroken),
         ...(storage.peek && { peek: (name) => storage.peek!(name) }),
         raw: storage.raw,
         setItem(name, value) {

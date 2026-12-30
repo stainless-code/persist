@@ -37,7 +37,7 @@ export interface Setup {
   /** Tells a change at once, changes its state in place, or is Valtio, which tells later. */
   store: "at once" | "in place" | "Valtio";
   /** `coded` is what the encrypted and the compressed storage do, `twice` is both. */
-  storage: "text" | "slow" | "objects" | "coded" | "coded twice";
+  storage: "text" | "slow" | "objects" | "coded" | "coded twice" | "none";
   /** `old and new`: the second tab has a newer version of the app. */
   tabs: "one" | "two" | "old and new";
   /** `a` and `b` in one entry, or in one each. */
@@ -53,7 +53,8 @@ export interface Setup {
 type Passes = "nothing" | "a tick" | "all";
 export type Action = { tab: 0 | 1; passes: Passes } & (
   | { do: "set"; field: keyof State; to: number }
-  | { do: "flush" | "clear" | "rehydrate" | "fail a write" }
+  | { do: "flush" | "clear" | "rehydrate" }
+  | { do: "fail a write" | "fail a read" }
   /** Lets go of the store, and attaches it for this user, empty or as it is. */
   | { do: "attach"; user: 0 | 1; empty: boolean }
   | { do: "destroy" }
@@ -82,8 +83,13 @@ export type Fact =
       state: State;
       isReset: boolean;
     }
-  | { is: "loading" | "outdated" | "cleared" | "told" | "failed"; at: number }
-  | { is: "merged" | "loaded"; at: number }
+  | {
+      is: "outdated" | "cleared" | "told" | "failed" | "unread";
+      at: number;
+    }
+  /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
+  | { is: "loading" | "loaded"; at: number; isReady: boolean }
+  | { is: "merged"; at: number }
   /** A tab loads again, because the app or the news of another tab wants it. */
   | { is: "heard"; tab: number; name: string }
   | { is: "write"; at: number; slice: Entry; isMigration: boolean }
@@ -183,7 +189,10 @@ export async function play(
   const versionOf = (tab: number) =>
     setup.tabs === "old and new" ? 1 + tab : 1;
   let instances = 0;
-  let failing = 0;
+  const failing = { write: 0, read: 0 };
+  const failIfAsked = (what: keyof typeof failing) => {
+    if (failing[what] > 0 && failing[what]--) throw new Error(`no ${what}`);
+  };
 
   const read = (raw: unknown, tab: number): Entry => {
     if (raw == null) return null;
@@ -265,10 +274,14 @@ export async function play(
 
   function open(tab: number) {
     const bottom: StateStorage<any> = {
-      getItem: (name) => answer(() => structuredClone(disk.get(name)) ?? null),
+      getItem: (name) =>
+        answer(() => {
+          failIfAsked("read");
+          return structuredClone(disk.get(name)) ?? null;
+        }),
       setItem: (name, value) =>
         answer(() => {
-          if (failing > 0 && failing--) throw new Error("full");
+          failIfAsked("write");
           disk.set(name, structuredClone(value));
           if (!hasChannel) toOthers(tab, { key: name, newValue: "1" });
         }),
@@ -326,20 +339,24 @@ export async function play(
     let isInCall = true;
     const write = (raw: unknown) =>
       tell({ is: "write", at, slice: read(raw, tab.id), isMigration });
+    const noting = (is: "failed" | "unread", call: () => any) => {
+      const fail = (error: unknown) => {
+        tell({ is, at });
+        throw error;
+      };
+      try {
+        const result = call();
+        return result instanceof Promise ? result.catch(fail) : result;
+      } catch (error) {
+        return fail(error);
+      }
+    };
     const storage: StateStorage<any> = {
-      ...tab.storage,
+      getItem: (itsName) =>
+        noting("unread", () => tab.storage.getItem(itsName)),
       setItem(itsName, value) {
         write(value);
-        const fail = (error: unknown) => {
-          tell({ is: "failed", at });
-          throw error;
-        };
-        try {
-          const result = tab.storage.setItem(itsName, value);
-          return result instanceof Promise ? result.catch(fail) : result;
-        } catch (error) {
-          return fail(error);
-        }
+        return noting("failed", () => tab.storage.setItem(itsName, value));
       },
       removeItem: (itsName) => {
         if (!isInCall) write(null);
@@ -370,7 +387,7 @@ export async function play(
     });
     const options: PersistOptions<State, Slice> = {
       name,
-      storage: stored,
+      storage: setup.storage === "none" ? undefined : stored,
       version: versionOf(tab.id),
       throttleMs: setup.throttleMs,
       partialize: (state) => {
@@ -408,11 +425,13 @@ export async function play(
       tab.persist(options),
     );
     isInCall = false;
-    tell({ is: "loading", at });
-    api.onHydrate(() => tell({ is: "loading", at }));
+    const tellLoading = () =>
+      tell({ is: "loading", at, isReady: api.hasHydrated() });
+    tellLoading();
+    api.onHydrate(tellLoading);
     api.onFinishHydration(() => {
       isMigration = false;
-      tell({ is: "loaded", at });
+      tell({ is: "loaded", at, isReady: api.hasHydrated() });
     });
     const end = () => {
       tell({ is: "destroyed", at });
@@ -504,8 +523,12 @@ export async function play(
         if (action.empty) change(tab, DEFAULTS);
         return attachAll(tab, action.user);
       }
+      case "fail a read": {
+        failing.read++;
+        return;
+      }
       case "fail a write": {
-        failing++;
+        failing.write++;
         return;
       }
       case "arrive": {
@@ -528,6 +551,7 @@ export async function play(
     // An object is never half of a text.
     if (
       setup.entry !== "none" &&
+      setup.storage !== "none" &&
       !(setup.entry === "broken" && setup.storage === "objects")
     )
       for (const key of setup.parts === 1 ? ["ab"] : ["a", "b"]) {

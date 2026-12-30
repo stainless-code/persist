@@ -11,6 +11,7 @@ import type { Action, Entry, Fact, Setup, Slice } from "../testing/device";
 // docs/architecture.md § The laws says what this is for, and what to do when it fails.
 
 const LOAD_AND_SAVE = "apps/docs/content/concepts/load-and-save.mdx";
+const OPTIONS = "apps/docs/content/reference/options.mdx";
 const guide = (name: string) => `apps/docs/content/guides/${name}.mdx`;
 
 /** Each law, with the words that promise it, and where they are. */
@@ -27,6 +28,7 @@ const LAWS = {
     "If a change leaves what you save as it was, nothing is written",
     LOAD_AND_SAVE,
   ],
+  ready: ["Says whether the saved state is in", OPTIONS],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   throws: ["never breaks the code that changes your store", LOAD_AND_SAVE],
@@ -92,6 +94,8 @@ interface Instance {
   /** As long as the status says so. */
   hasFailed: boolean;
   isUntold: boolean;
+  /** A read has failed, so it may not know what was there at its start. */
+  isBlind: boolean;
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
@@ -150,6 +154,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         newer: -1,
       };
       names.set(fact.name, name);
+      const hasNone = setup.storage === "none";
+      name.isOff ||= hasNone;
       instances.set(at, {
         ...NO_NEWS,
         tab,
@@ -159,8 +165,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isStale: false,
         isOver: false,
         isOutdated: false,
-        hasFailed: false,
+        hasFailed: hasNone,
         isUntold: false,
+        isBlind: false,
       });
     }
     if (!("at" in fact)) continue;
@@ -171,11 +178,14 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     const hasChangedIt = name.changedBy.has(me.tab);
     switch (fact.is) {
       case "loading": {
+        must("ready", !fact.isReady, "it says it has loaded, and begins to");
         me.isLoading = true;
         me.isStale = false;
         break;
       }
       case "loaded": {
+        must("ready", fact.isReady, "it tells that it has loaded, and says no");
+        must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
         if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
           name.wish = me.meanwhile;
@@ -220,7 +230,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
             before.other === "broken" || isSame(slice, before.other),
             `a migration has made ${text(slice)} of ${text(before.other)}`,
           );
-        const isHeard = others.every(({ isLoading }) => !isLoading);
+        const isHeard = others.every((it) => !it.isLoading && !it.isBlind);
         if (me.tab === 1 && slice && isHeard) name.newer = fact.at;
         // What a store still had on its way comes after the next one has begun.
         const isLate =
@@ -242,6 +252,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "failed": {
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
         me.hasFailed = me.isUntold = true;
+        break;
+      }
+      case "unread": {
+        // Open (#119): what a load that has failed leaves in the storage.
+        Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
+        me.isBlind = true;
         break;
       }
       case "told": {
@@ -280,6 +296,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "seen": {
+        must("ready", fact.isReady !== me.isLoading, "it says it, untold");
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
         break;
       }
@@ -371,6 +388,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       const { tab, name, isOutdated } = me;
       const mayFail = me.hasFailed || isOutdated;
       must("rests", isReady, "nothing is on its way, and it still loads");
+      must("rests", !me.isLoading, "it has loaded, and nobody was told");
       must(
         "rests",
         status === "saved" || (status === "failed" && mayFail),
@@ -542,7 +560,7 @@ const act = (weight: number, shape: object) => ({
 const HISTORIES = fc.record({
   setup: fc.record({
     store: one("at once", "in place", "Valtio"),
-    storage: one("text", "slow", "objects", "coded", "coded twice"),
+    storage: one("text", "slow", "objects", "coded", "coded twice", "none"),
     tabs: one("one", "one", "two", "old and new"),
     parts: one(1, 2),
     entry: one("none", "saved", "other version", "broken"),
@@ -559,7 +577,14 @@ const HISTORIES = fc.record({
       }),
       act(6, { do: one("arrive"), which: fc.nat(3) }),
       act(5, {
-        do: one("flush", "clear", "rehydrate", "destroy", "fail a write"),
+        do: one(
+          "flush",
+          "clear",
+          "rehydrate",
+          "destroy",
+          "fail a write",
+          "fail a read",
+        ),
       }),
       act(4, { do: one("rest") }),
       act(3, {
