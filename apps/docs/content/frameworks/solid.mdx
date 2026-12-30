@@ -1,6 +1,6 @@
 ---
 title: Wait for the saved state in Solid
-description: Show a placeholder in Solid until the saved state is in, with an accessor for Show, createEffect and your own code.
+description: Show a placeholder in Solid until the saved state is in, with an accessor for Show, your effects and your own code. For Solid 1 and 2.
 sidebar:
   label: Solid
 search:
@@ -26,6 +26,6 @@ export function CartPanel() {
 }
 ```
 
-`useHydrated` returns an accessor, so call it: `hydrated()`. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
+This code runs in Solid 1, from 1.6 on, and in Solid 2. `useHydrated` returns an accessor, so call it: `hydrated()`. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
 
 Call `useHydrated` in a component or in another place with an owner. It stops listening when that owner goes away.
