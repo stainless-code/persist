@@ -149,6 +149,18 @@ export function setDraft(id: string, text?: string) {
 
 Show the drafts that have a text. With IndexedDB, take `storage` and `crossTabEventTarget` from [above](#indexeddb). It works with `throttleMs`, too: a draft that waits to be saved stays when the other tab saves first. If the storage is full, [`onError`](/guides/full-storage) hears of it.
 
+With [Pinia](/stores/pinia), there is no `setState`. These lines do the same:
+
+```ts
+// in `onFinishHydration`
+if (hasNewer) setTimeout(() => (store.drafts = { ...store.drafts }));
+
+// in `setDraft`
+const last = store.drafts[id]?.at ?? 0;
+const at = Math.max(Date.now(), last + 1);
+store.drafts = { ...store.drafts, [id]: { text, at } };
+```
+
 - **Change the drafts only with `setDraft`,** also for an undo and for "Delete all". A draft that is just missing in the store comes back from the saved list, and one with an old time loses.
 - **If both tabs change the same draft,** the later change wins, with its whole text. Both tabs show it. Two texts aren't mixed.
 - **A removed draft** leaves its time behind for a month. Otherwise a tab that still has it would bring it back.

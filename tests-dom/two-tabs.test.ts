@@ -2,10 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { Store } from "@tanstack/store";
+import { createPinia, defineStore } from "pinia";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 
+import { persistStore as persistPinia } from "../src/adapters/sources/pinia";
 import { persistStore as persistTanStack } from "../src/adapters/sources/tanstack-store";
 import { persistStore as persistZustand } from "../src/adapters/sources/zustand";
 import { createStorage, jsonCodec } from "../src/core";
@@ -18,12 +20,28 @@ const guide = readFileSync(
   join(import.meta.dirname, "../apps/docs/content/guides/several-tabs.mdx"),
   "utf8",
 );
-const [code, ...others] = [...guide.matchAll(/^```ts\n([^]*?)^```$/gm)]
-  .map(([, block]) => block!)
-  .filter((block) => block.includes("function newest("));
-const { outputText } = ts.transpileModule(code!, {
-  compilerOptions: { target: ts.ScriptTarget.ESNext },
-});
+const blocks = [...guide.matchAll(/^```ts\n([^]*?)^```$/gm)].map(
+  ([, block]) => block!,
+);
+const [code, ...others] = blocks.filter((block) =>
+  block.includes("function newest("),
+);
+const compile = (text: string) =>
+  ts.transpileModule(text, {
+    compilerOptions: { target: ts.ScriptTarget.ESNext },
+  }).outputText;
+
+/** The example with the lines for Pinia in place of the two that call `setState`. */
+const withPinia = () => {
+  const [, finish, set] = blocks
+    .find((block) => block.startsWith("// in `onFinishHydration`"))!
+    .split(/^\/\/ in .*\n/m);
+  const parts = code!.split(
+    /^ {2}if \(hasNewer\) .*\n|^ {2}store\.setState\([^]*?^ {2}\}\);\n/m,
+  );
+  expect(parts).toHaveLength(3);
+  return [parts[0], finish, parts[1], set, parts[2]].join("");
+};
 
 type Drafts = Record<string, { text?: string; at?: number }>;
 interface State {
@@ -36,12 +54,22 @@ const STORES = {
   Zustand: () => {
     const store = createStore(empty);
     const persist = (options: Options) => persistZustand(store, options);
-    return { store, read: store.getState, persist };
+    const change = (fields: Partial<State>) => store.setState(fields);
+    return { store, read: store.getState, persist, change };
   },
   "TanStack Store": () => {
     const store = new Store(empty());
     const persist = (options: Options) => persistTanStack(store, options);
-    return { store, read: () => store.state, persist };
+    const change = (fields: Partial<State>) =>
+      store.setState((state) => ({ ...state, ...fields }));
+    return { store, read: () => store.state, persist, change };
+  },
+  Pinia: () => {
+    const store = defineStore("drafts", { state: empty })(createPinia());
+    const persist = (options: Options) => persistPinia(store, options);
+    const change = (fields: Partial<State>) =>
+      void Object.assign(store, fields);
+    return { store, read: () => store.$state, persist, change };
   },
 };
 
@@ -81,7 +109,7 @@ const createBrowser = (
     windows.push(window);
     const later = <T>(work: () => T): T | Promise<T> =>
       answer === undefined ? work() : settle(answer).then(work);
-    const { store, read, persist } = make();
+    const { store, read, persist, change } = make();
     const storage = {
       getItem: (name: string) => later(() => disk.get(name) ?? null),
       setItem: (name: string, raw: string) =>
@@ -112,12 +140,10 @@ const createBrowser = (
     };
     const { saved, setDraft } = new Function(
       ...Object.keys(scope),
-      `${outputText.replaceAll(/^export /gm, "")}\nreturn { saved, setDraft };`,
+      `${compile(make === STORES.Pinia ? withPinia() : code!).replaceAll(/^export /gm, "")}\nreturn { saved, setDraft };`,
     )(...Object.values(scope));
     ends.push(saved.destroy);
     await saved.flush();
-    const change = (fields: Partial<State>) =>
-      store.setState((state) => ({ ...state, ...fields }));
     const texts = () => textsOf(read().drafts);
     return { saved, setDraft, change, read, texts };
   };
@@ -322,6 +348,7 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
     const { agree, disk, entry, open } = createBrowser(make);
     const [one, two] = [await open(), await open()];
     one.setDraft("ada", "Hi Ada");
+    await one.saved.flush();
     // As if both had saved in the same moment: the entry is the one without Ada.
     const { state, ...rest } = entry();
     expect(textsOf(state.drafts)).toEqual({ ada: "Hi Ada" });
