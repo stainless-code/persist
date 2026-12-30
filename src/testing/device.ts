@@ -37,7 +37,7 @@ export interface Setup {
   /** Tells a change at once, changes its state in place, or is Valtio, which tells later. */
   store: "at once" | "in place" | "Valtio";
   /** `coded` is what the encrypted and the compressed storage do, `twice` is both. */
-  storage: "text" | "slow" | "objects" | "coded" | "coded twice";
+  storage: "text" | "slow" | "objects" | "coded" | "coded twice" | "none";
   /** `old and new`: the second tab has a newer version of the app. */
   tabs: "one" | "two" | "old and new";
   /** `a` and `b` in one entry, or in one each. */
@@ -84,10 +84,12 @@ export type Fact =
       isReset: boolean;
     }
   | {
-      is: "loading" | "outdated" | "cleared" | "told" | "failed" | "unread";
+      is: "outdated" | "cleared" | "told" | "failed" | "unread";
       at: number;
     }
-  | { is: "merged" | "loaded"; at: number }
+  /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
+  | { is: "loading" | "loaded"; at: number; isReady: boolean }
+  | { is: "merged"; at: number }
   /** A tab loads again, because the app or the news of another tab wants it. */
   | { is: "heard"; tab: number; name: string }
   | { is: "write"; at: number; slice: Entry; isMigration: boolean }
@@ -385,7 +387,7 @@ export async function play(
     });
     const options: PersistOptions<State, Slice> = {
       name,
-      storage: stored,
+      storage: setup.storage === "none" ? undefined : stored,
       version: versionOf(tab.id),
       throttleMs: setup.throttleMs,
       partialize: (state) => {
@@ -423,11 +425,13 @@ export async function play(
       tab.persist(options),
     );
     isInCall = false;
-    tell({ is: "loading", at });
-    api.onHydrate(() => tell({ is: "loading", at }));
+    const tellLoading = () =>
+      tell({ is: "loading", at, isReady: api.hasHydrated() });
+    tellLoading();
+    api.onHydrate(tellLoading);
     api.onFinishHydration(() => {
       isMigration = false;
-      tell({ is: "loaded", at });
+      tell({ is: "loaded", at, isReady: api.hasHydrated() });
     });
     const end = () => {
       tell({ is: "destroyed", at });
@@ -547,6 +551,7 @@ export async function play(
     // An object is never half of a text.
     if (
       setup.entry !== "none" &&
+      setup.storage !== "none" &&
       !(setup.entry === "broken" && setup.storage === "objects")
     )
       for (const key of setup.parts === 1 ? ["ab"] : ["a", "b"]) {

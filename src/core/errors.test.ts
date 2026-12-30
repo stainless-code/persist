@@ -318,6 +318,7 @@ describe("everybody who waits for the end of loading", () => {
       it(`is told once by ${kind} when the storage ${what}`, async () => {
         const saved = open(disk && createJSONStorage(() => disk), "app");
         ends.push(saved.destroy);
+        expect(saved.hasHydrated()).toBe(false);
         const isShown: boolean[] = [saved.hasHydrated()];
         const signal = toHydrationSignal(saved)!;
         signal.subscribeHydrated(() => isShown.push(signal.isHydrated()));
@@ -340,6 +341,55 @@ describe("everybody who waits for the end of loading", () => {
         expect(times).toBe(1);
       });
 
+  for (const [what, disk] of rows) {
+    /** Two usual ways to start an app when its state is in. */
+    const ways: Record<
+      string,
+      (saved: PersistApi<any>, go: () => void) => void
+    > = {
+      "listens, then asks": (saved, go) => {
+        saved.onFinishHydration(go);
+        if (saved.hasHydrated()) go();
+      },
+      "asks, or else listens": (saved, go) => {
+        if (saved.hasHydrated()) go();
+        else saved.onFinishHydration(go);
+      },
+      "listens, and loads twice more": (saved, go) => {
+        saved.onFinishHydration(go);
+        void saved.rehydrate();
+        void saved.rehydrate();
+      },
+    };
+    for (const [way, use] of Object.entries(ways))
+      it(`starts an app once that ${way}, when the storage ${what}`, async () => {
+        const open = sources.persistSource!;
+        const saved = open(disk && createJSONStorage(() => disk), "app");
+        ends.push(saved.destroy);
+        let starts = 0;
+        use(saved, () => starts++);
+        await wait(10);
+        expect(starts).toBe(1);
+        // Each later load is a new one, and is told as well.
+        let begins = 0;
+        saved.onHydrate(() => begins++);
+        const loaded = saved.rehydrate();
+        expect(saved.hasHydrated()).toBe(false);
+        await loaded;
+        expect([begins, saved.hasHydrated()]).toEqual([1, true]);
+      });
+
+    it(`tells nobody after destroy() when the storage ${what}`, async () => {
+      const open = sources.persistSource!;
+      const saved = open(disk && createJSONStorage(() => disk), "app");
+      let times = 0;
+      saved.onFinishHydration(() => times++);
+      saved.destroy();
+      await wait(10);
+      expect(times).toBe(0);
+    });
+  }
+
   it("waits for `rehydrate` with `skipHydration`, also without a storage", async () => {
     for (const storage of [
       undefined,
@@ -352,21 +402,25 @@ describe("everybody who waits for the end of loading", () => {
       });
       saved.onFinishHydration(() => times++);
       await wait();
-      expect(times).toBe(0);
+      expect([times, saved.hasHydrated()]).toEqual([0, false]);
       await saved.rehydrate();
-      expect(times).toBe(1);
+      expect([times, saved.hasHydrated()]).toEqual([1, true]);
     }
   });
 
-  it("is told nothing on a server, which has no storage", async () => {
+  // Nor has a worker: no `localStorage`, and no `window` either.
+  it("has nothing to wait for on a server, which has no storage", async () => {
     world.window = undefined;
     let times = 0;
-    persistSource(
+    const saved = persistSource(
       createMockSource<State>({ n: 0 }),
       options(undefined, "app"),
-    ).onFinishHydration(() => times++);
+    );
+    saved.onFinishHydration(() => times++);
+    expect(saved.hasHydrated()).toBe(true);
+    await saved.rehydrate();
     await wait();
-    expect(times).toBe(0);
+    expect([times, saved.hasHydrated()]).toEqual([0, true]);
   });
 
   it("is told although another listener throws", async () => {

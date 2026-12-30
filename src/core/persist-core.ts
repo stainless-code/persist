@@ -1134,27 +1134,22 @@ function inspect(
   return undefined;
 }
 
-/** Nothing is ever loaded or saved. `finish` tells the listeners that loading is over. */
+/** Nothing is ever loaded or saved. The rest says how loading goes. */
 function createNoopApi<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
-  listeners: Set<PersistListener<TState>>,
-  finish: () => Promise<void>,
+  hydration: Pick<
+    PersistApi<TState, TPersistedState>,
+    "rehydrate" | "hasHydrated" | "onHydrate" | "onFinishHydration" | "destroy"
+  >,
 ): PersistApi<TState, TPersistedState> {
   return {
+    ...hydration,
     setOptions() {},
     flush: () => Promise.resolve(false),
     getSaveStatus: () => "failed",
     onSaveStatus: () => () => {},
     clearStorage() {},
-    rehydrate: finish,
-    hasHydrated: () => true,
-    onHydrate: () => () => {},
-    onFinishHydration(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
     getOptions: () => options,
-    destroy: () => listeners.clear(),
   };
 }
 
@@ -1214,7 +1209,7 @@ type WriteResult = boolean | "unchanged";
 /**
  * Attach persist to any `PersistableSource`: hydrate from storage on create,
  * write when a `setState` has changed what is saved. Returns the lifecycle `PersistApi`.
- * No-op `PersistApi` (always hydrated) when storage is unavailable (SSR / tests).
+ * No-op `PersistApi` when storage is unavailable (SSR / tests / a browser that blocks it).
  */
 export function persistSource<TState, TPersistedState = TState>(
   source: PersistableSource<TState>,
@@ -1273,6 +1268,15 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  const listenTo =
+    (listeners: Set<PersistListener<TState>>) =>
+    (fn: PersistListener<TState>) => {
+      listeners.add(fn);
+      return () => void listeners.delete(fn);
+    };
+  const onHydrate = listenTo(hydrationListeners);
+  const onFinishHydration = listenTo(finishHydrationListeners);
+
   if (!storage) {
     const message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
     if (options.onError) {
@@ -1280,15 +1284,31 @@ export function persistSource<TState, TPersistedState = TState>(
     } else if (process.env.NODE_ENV !== "production") {
       console.warn(message);
     }
-    const finish = async () => {
+    // A server never has a storage, so there is nothing to wait for. In a browser, it goes as
+    // with a storage that can't be read: loading ends a moment later, and that is told once.
+    const isServer = typeof window === "undefined";
+    let hasHydrated = isServer;
+    let latest = 0;
+    const rehydrate = async () => {
+      if (isServer) return;
+      const mine = ++latest;
+      hasHydrated = false;
+      tellAll(hydrationListeners);
       // Whoever listens is added after this.
       await null;
+      if (mine !== latest) return;
+      hasHydrated = true;
       tellAll(finishHydrationListeners);
     };
-    const noopApi = createNoopApi(options, finishHydrationListeners, finish);
+    const noopApi = createNoopApi(options, {
+      rehydrate,
+      hasHydrated: () => hasHydrated,
+      onHydrate,
+      onFinishHydration,
+      destroy: () => void latest++,
+    });
     inspection = inspect(source, noopApi);
-    // A server never has a storage, and nothing starts there.
-    if (!options.skipHydration && typeof window !== "undefined") void finish();
+    if (!options.skipHydration) void rehydrate();
     return {
       ...noopApi,
       destroy() {
@@ -2320,14 +2340,8 @@ export function persistSource<TState, TPersistedState = TState>(
     },
     rehydrate: hydrate,
     hasHydrated: () => hasHydratedFlag,
-    onHydrate(fn) {
-      hydrationListeners.add(fn);
-      return () => hydrationListeners.delete(fn);
-    },
-    onFinishHydration(fn) {
-      finishHydrationListeners.add(fn);
-      return () => finishHydrationListeners.delete(fn);
-    },
+    onHydrate,
+    onFinishHydration,
     getOptions: () => options,
     destroy() {
       inspection?.leave();

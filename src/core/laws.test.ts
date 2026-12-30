@@ -11,6 +11,7 @@ import type { Action, Entry, Fact, Setup, Slice } from "../testing/device";
 // docs/architecture.md § The laws says what this is for, and what to do when it fails.
 
 const LOAD_AND_SAVE = "apps/docs/content/concepts/load-and-save.mdx";
+const OPTIONS = "apps/docs/content/reference/options.mdx";
 const guide = (name: string) => `apps/docs/content/guides/${name}.mdx`;
 
 /** Each law, with the words that promise it, and where they are. */
@@ -27,6 +28,7 @@ const LAWS = {
     "If a change leaves what you save as it was, nothing is written",
     LOAD_AND_SAVE,
   ],
+  ready: ["Says whether the saved state is in", OPTIONS],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   throws: ["never breaks the code that changes your store", LOAD_AND_SAVE],
@@ -152,6 +154,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         newer: -1,
       };
       names.set(fact.name, name);
+      const hasNone = setup.storage === "none";
+      name.isOff ||= hasNone;
       instances.set(at, {
         ...NO_NEWS,
         tab,
@@ -161,7 +165,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isStale: false,
         isOver: false,
         isOutdated: false,
-        hasFailed: false,
+        hasFailed: hasNone,
         isUntold: false,
         isBlind: false,
       });
@@ -174,11 +178,14 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     const hasChangedIt = name.changedBy.has(me.tab);
     switch (fact.is) {
       case "loading": {
+        must("ready", !fact.isReady, "it says it has loaded, and begins to");
         me.isLoading = true;
         me.isStale = false;
         break;
       }
       case "loaded": {
+        must("ready", fact.isReady, "it tells that it has loaded, and says no");
+        must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
         if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
           name.wish = me.meanwhile;
@@ -289,6 +296,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "seen": {
+        must("ready", fact.isReady !== me.isLoading, "it says it, untold");
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
         break;
       }
@@ -552,7 +560,7 @@ const act = (weight: number, shape: object) => ({
 const HISTORIES = fc.record({
   setup: fc.record({
     store: one("at once", "in place", "Valtio"),
-    storage: one("text", "slow", "objects", "coded", "coded twice"),
+    storage: one("text", "slow", "objects", "coded", "coded twice", "none"),
     tabs: one("one", "one", "two", "old and new"),
     parts: one(1, 2),
     entry: one("none", "saved", "other version", "broken"),
