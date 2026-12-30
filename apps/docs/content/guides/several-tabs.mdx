@@ -79,9 +79,9 @@ persistStore(store, {
 });
 ```
 
-If both tabs change the same part, one of them still loses.
+If both tabs change the same part, one of them still loses. The first save of a part can do that once, too, if the app is open in two tabs for the first time.
 
-**Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something within a few milliseconds.
+**Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something at almost the same moment. With a slow storage, that moment is longer.
 
 ## One store in two storages
 
