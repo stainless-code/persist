@@ -88,6 +88,8 @@ interface Instance {
   /** As long as the status says so. */
   hasFailed: boolean;
   isUntold: boolean;
+  /** A read has failed, so it may not know what was there at its start. */
+  isBlind: boolean;
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
@@ -154,6 +156,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isOutdated: false,
         hasFailed: false,
         isUntold: false,
+        isBlind: false,
       });
     }
     if (!("at" in fact)) continue;
@@ -201,7 +204,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
-        const isHeard = others.every(({ isLoading }) => !isLoading);
+        const isHeard = others.every((it) => !it.isLoading && !it.isBlind);
         if (me.tab === 1 && slice && isHeard) name.newer = fact.at;
         // What a store still had on its way comes after the next one has begun.
         const isLate =
@@ -221,6 +224,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "failed": {
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
         me.hasFailed = me.isUntold = true;
+        break;
+      }
+      case "unread": {
+        // Open (#119): what a load that has failed leaves in the storage.
+        Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
+        me.isBlind = true;
         break;
       }
       case "told": {
@@ -332,6 +341,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       const { tab, name, isOutdated } = me;
       const mayFail = me.hasFailed || isOutdated;
       must("rests", isReady, "nothing is on its way, and it still loads");
+      must("rests", !me.isLoading, "it has loaded, and nobody was told");
       must(
         "rests",
         status === "saved" || (status === "failed" && mayFail),
@@ -459,7 +469,14 @@ const HISTORIES = fc.record({
       }),
       act(6, { do: one("arrive"), which: fc.nat(3) }),
       act(5, {
-        do: one("flush", "clear", "rehydrate", "destroy", "fail a write"),
+        do: one(
+          "flush",
+          "clear",
+          "rehydrate",
+          "destroy",
+          "fail a write",
+          "fail a read",
+        ),
       }),
       act(4, { do: one("rest") }),
       act(3, {

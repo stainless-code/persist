@@ -48,8 +48,13 @@ export type SavedStamp = Pick<StorageValue<unknown>, "version" | "timestamp">;
  * hand-roll the three methods for exotic backends.
  */
 export interface PersistStorage<S> {
+  /**
+   * Return `null` for no entry, and for one that can't be used, such as half a text. Tell
+   * `onBroken` why in that case. Only a load passes it, so looking at an entry says nothing.
+   */
   getItem: (
     name: string,
+    onBroken?: (error: unknown) => void,
   ) => StorageValue<S> | null | Promise<StorageValue<S> | null>;
   setItem: (name: string, value: StorageValue<S>) => void | Promise<void>;
   removeItem: (name: string) => void | Promise<void>;
@@ -110,7 +115,8 @@ export interface CreateStorageOptions {
   /**
    * Remove the storage key when `codec.decode` throws (corrupt-payload
    * self-heal). {@link PersistDecodeRethrowError} is never treated as corrupt.
-   * When off, a corrupt payload hydrates to nothing and stays in storage.
+   * When off, a corrupt payload hydrates to nothing and stays in storage. Either way,
+   * `onError` hears of it.
    * @default false
    */
   clearCorruptOnFailure?: boolean;
@@ -207,7 +213,11 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * fallback is dev-only (`process.env.NODE_ENV !== "production"`, a
    * bundler-replaceable check so prod tree-shakes it): prod without a sink is
    * silent by design — wire `onError` for production observability. Errors
-   * never propagate into the caller's `setState` regardless.
+   * never propagate into the caller's `setState` regardless: one that this callback throws
+   * itself shows up as an uncaught error.
+   *
+   * `hydrate` is also for an entry that is there and can't be used, because it is broken or
+   * a schema rejects it. The store then starts with its defaults.
    */
   onError?: (
     error: unknown,
@@ -464,7 +474,12 @@ export interface PersistApi<TState, TPersistedState = TState> {
   hasHydrated: () => boolean;
   /** Listen for hydration START (per (re)hydrate). Returns an unsubscribe fn. */
   onHydrate: (fn: (state: TState) => void) => () => void;
-  /** Listen for hydration END — success or failure. Returns an unsubscribe fn. */
+  /**
+   * Listen for hydration END — success or failure, and also when there is no storage.
+   * Returns an unsubscribe fn. A listener that is added in the same moment as the store is
+   * attached never misses the first one. One that comes later has to ask
+   * {@link hasHydrated}, too. On a server without a storage, nobody is called.
+   */
   onFinishHydration: (fn: (state: TState) => void) => () => void;
   getOptions: () => PersistOptions<TState, TPersistedState>;
   /**
@@ -769,6 +784,7 @@ export function createStorage<S, TRaw = string>(
   const parseStored = (
     name: string,
     raw: TRaw | null,
+    onBroken?: (error: unknown) => void,
   ): StorageValue<S> | null => {
     if (raw === null) return null;
     try {
@@ -776,6 +792,7 @@ export function createStorage<S, TRaw = string>(
     } catch (error) {
       // Wrong-lane / programmer decode errors must surface — not clearCorrupt.
       if (error instanceof PersistDecodeRethrowError) throw error;
+      onBroken?.(error);
       if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
         // Best-effort cleanup; an async backend's rejected removeItem must not
         // become an unhandled rejection outside every containment path.
@@ -792,12 +809,12 @@ export function createStorage<S, TRaw = string>(
   };
 
   const made: PersistStorage<S> = {
-    getItem(name) {
+    getItem(name, onBroken) {
       const raw = storage.getItem(name) ?? null;
       if (raw instanceof Promise) {
-        return raw.then((value) => parseStored(name, value ?? null));
+        return raw.then((value) => parseStored(name, value ?? null, onBroken));
       }
-      return parseStored(name, raw);
+      return parseStored(name, raw, onBroken);
     },
     setItem(name, value) {
       const raw = codec.encode(value);
@@ -1116,8 +1133,11 @@ function inspect(
   return undefined;
 }
 
+/** Nothing is ever loaded or saved. `finish` tells the listeners that loading is over. */
 function createNoopApi<TState, TPersistedState>(
   options: PersistOptions<TState, TPersistedState>,
+  listeners: Set<PersistListener<TState>>,
+  finish: () => Promise<void>,
 ): PersistApi<TState, TPersistedState> {
   return {
     setOptions() {},
@@ -1125,12 +1145,15 @@ function createNoopApi<TState, TPersistedState>(
     getSaveStatus: () => "failed",
     onSaveStatus: () => () => {},
     clearStorage() {},
-    rehydrate() {},
+    rehydrate: finish,
     hasHydrated: () => true,
     onHydrate: () => () => {},
-    onFinishHydration: () => () => {},
+    onFinishHydration(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
     getOptions: () => options,
-    destroy() {},
+    destroy: () => listeners.clear(),
   };
 }
 
@@ -1220,7 +1243,14 @@ export function persistSource<TState, TPersistedState = TState>(
   ) => {
     inspection?.tell(phase, error);
     if (options.onError) {
-      options.onError(error, { name: options.name, phase });
+      try {
+        options.onError(error, { name: options.name, phase });
+      } catch (thrown) {
+        // The app's own error, so it is uncaught like one in an event listener.
+        setTimeout(() => {
+          throw thrown;
+        });
+      }
     } else if (process.env.NODE_ENV !== "production") {
       console.error(
         `[persistStore] ${phase} error for '${options.name}':`,
@@ -1229,19 +1259,42 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  const hydrationListeners = new Set<PersistListener<TState>>();
+  const finishHydrationListeners = new Set<PersistListener<TState>>();
+  /** One that throws keeps nobody else from hearing it. */
+  const tellAll = (listeners: Set<PersistListener<TState>>) => {
+    for (const listener of listeners) {
+      try {
+        listener(source.getState());
+      } catch (error) {
+        reportError(error, "hydrate");
+      }
+    }
+  };
+
   if (!storage) {
     const message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
     if (options.onError) {
-      options.onError(new Error(message), {
-        name: options.name,
-        phase: "hydrate",
-      });
+      reportError(new Error(message), "hydrate");
     } else if (process.env.NODE_ENV !== "production") {
       console.warn(message);
     }
-    const noopApi = createNoopApi(options);
+    const finish = async () => {
+      // Whoever listens is added after this.
+      await null;
+      tellAll(finishHydrationListeners);
+    };
+    const noopApi = createNoopApi(options, finishHydrationListeners, finish);
     inspection = inspect(source, noopApi);
-    return { ...noopApi, destroy: () => inspection?.leave() };
+    // A server never has a storage, and nothing starts there.
+    if (!options.skipHydration && typeof window !== "undefined") void finish();
+    return {
+      ...noopApi,
+      destroy() {
+        noopApi.destroy();
+        inspection?.leave();
+      },
+    };
   }
 
   let hasHydratedFlag = false;
@@ -1279,8 +1332,6 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
-  const hydrationListeners = new Set<PersistListener<TState>>();
-  const finishHydrationListeners = new Set<PersistListener<TState>>();
 
   // The partialized slice for the CURRENT source state — shared by
   // `writeToStorage` and the throttle's immediate-removal check.
@@ -1910,11 +1961,6 @@ export function persistSource<TState, TPersistedState = TState>(
     return { state: stored.state, migrated: false };
   };
 
-  // Either may throw: the caller's catch owns containment.
-  const beginHydration = () => {
-    for (const cb of hydrationListeners) cb(source.getState());
-  };
-
   // Expiry classification (runs before version/migrate — see isStoredExpired):
   // `live` is the payload to resolve, `null` when nothing usable was stored.
   // `!= null` (not `!== null`) — tolerate out-of-contract storages whose
@@ -1982,14 +2028,12 @@ export function persistSource<TState, TPersistedState = TState>(
   // Shared finish/fail epilogue: flip
   // the flag, notify finish-hydration listeners. Failed hydrate still ends
   // hydration — flip the flag or subscribe-writes stay gated forever.
-  // The flag flips BEFORE the callbacks run so a throwing user callback
-  // can't double-settle: the caller checks `hasHydratedFlag` and treats a
-  // post-settle throw as report-only (listeners never run twice).
+  // The flag flips BEFORE the callbacks run, so that they see the end of it.
   const settleHydration = () => {
     hasHydratedFlag = true;
     endLoading();
     if (lookAgain) lookForNewer();
-    for (const cb of finishHydrationListeners) cb(source.getState());
+    tellAll(finishHydrationListeners);
   };
 
   // Returns the hydrate promise so `rehydrate()` (and the initial hydrate) can
@@ -2060,7 +2104,7 @@ export function persistSource<TState, TPersistedState = TState>(
     let errorPhase: "hydrate" | "migrate" = "hydrate";
 
     try {
-      beginHydration();
+      tellAll(hydrationListeners);
 
       const { name } = options;
       const start = era;
@@ -2079,7 +2123,9 @@ export function persistSource<TState, TPersistedState = TState>(
         settleHydration();
         return;
       }
-      const stored = await storage!.getItem(name);
+      const stored = await storage!.getItem(name, (error) => {
+        if (currentVersion === hydrationVersion) reportError(error, "hydrate");
+      });
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
@@ -2149,19 +2195,15 @@ export function persistSource<TState, TPersistedState = TState>(
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase);
-      // A throw AFTER settleHydration (a throwing finish listener)
-      // is report-only: `hasHydratedFlag` is this
-      // invocation's settled-sentinel (the version guard above excludes a
-      // newer hydrate's flag reset), and settling again would re-run every
-      // listener and let a second throw escape the fire-and-forget callers.
-      if (hasHydratedFlag) return scheduleWaitingWrite();
-      try {
-        settleHydration();
-      } catch (settleError) {
-        reportError(settleError, "hydrate");
-      } finally {
-        scheduleWaitingWrite();
-      }
+      // A throw AFTER settleHydration (such as from `partialize`) is report-only:
+      // `hasHydratedFlag` is this invocation's settled-sentinel (the version guard
+      // above excludes a newer hydrate's flag reset).
+      if (hasHydratedFlag) return;
+      // The storage may have thrown at once. Whoever listens is added after that.
+      await null;
+      if (currentVersion !== hydrationVersion) return;
+      settleHydration();
+      scheduleWaitingWrite();
     }
   };
 

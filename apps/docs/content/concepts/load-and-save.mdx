@@ -42,7 +42,7 @@ persistStore(store, {
 });
 ```
 
-`phase` is `write`, `hydrate`, `migrate` or `crossTab`.
+`phase` is `write`, `hydrate`, `migrate` or `crossTab`. A saved entry that is broken, or that [your schema rejects](/guides/check-saved-data), counts as `hydrate`: the store then starts with its defaults.
 
 Set it. Without `onError`, you see the error in the console during development, and nothing at all in production.
 

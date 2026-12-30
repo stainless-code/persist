@@ -31,7 +31,7 @@ persistStore(usePrefs, {
 });
 ```
 
-- **Loading:** state that doesn't fit is not loaded, and the store keeps its defaults. With `clearCorruptOnFailure`, the broken entry is removed too.
+- **Loading:** state that doesn't fit is not loaded, the store keeps its defaults, and `onError` gets the reason. With `clearCorruptOnFailure`, the broken entry is removed too.
 - **Saving:** state that doesn't fit is not written, and `onError` gets the reason.
 - **Defaults and changes in the schema** apply in both directions.
 
