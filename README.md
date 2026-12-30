@@ -34,6 +34,33 @@ export const prefsHydration = toHydrationSignal(persist);
 const { hydrated } = useHydrated(prefsHydration);
 ```
 
+## Troubleshooting
+
+**Jest: "Cannot find module" or "Cannot use import statement outside a module".** Persist is made of ES modules, and Jest leaves those in `node_modules` as they are. Tell it to compile them, here with React Native:
+
+```js
+// jest.config.js
+module.exports = {
+  preset: "react-native",
+  transform: { "\\.mjs$": "babel-jest" },
+  transformIgnorePatterns: [
+    "node_modules/(?!((jest-)?react-native|@react-native(-community)?|@stainless-code)/)",
+  ],
+};
+```
+
+Without React Native, it is this:
+
+```js
+// jest.config.js
+module.exports = {
+  transform: { "\\.m?[jt]sx?$": "babel-jest" },
+  transformIgnorePatterns: ["node_modules/(?!@stainless-code/)"],
+};
+```
+
+**`require()` with Valtio, Preact or Solid.** These libraries have one copy for `require()` and another one for `import`, and Persist uses the one for `import`. If your app loads the other one, Valtio and Preact throw an error, and Solid never ends its subscription. Load the library with `import` too. Jest with the setting above isn't affected.
+
 ## Documentation
 
 |                                                                              |                                                 |

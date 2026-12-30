@@ -63,119 +63,148 @@
   "exports": {
     ".": {
       "types": "./dist/core/index.d.mts",
-      "import": "./dist/core/index.mjs"
+      "import": "./dist/core/index.mjs",
+      "default": "./dist/core/index.mjs"
     },
     "./codecs/seroval": {
       "types": "./dist/codecs/seroval.d.mts",
-      "import": "./dist/codecs/seroval.mjs"
+      "import": "./dist/codecs/seroval.mjs",
+      "default": "./dist/codecs/seroval.mjs"
     },
     "./codecs/standard-schema": {
       "types": "./dist/codecs/standard-schema.d.mts",
-      "import": "./dist/codecs/standard-schema.mjs"
+      "import": "./dist/codecs/standard-schema.mjs",
+      "default": "./dist/codecs/standard-schema.mjs"
     },
     "./backends/idb": {
       "types": "./dist/backends/idb.d.mts",
-      "import": "./dist/backends/idb.mjs"
+      "import": "./dist/backends/idb.mjs",
+      "default": "./dist/backends/idb.mjs"
     },
     "./backends/async-storage": {
       "types": "./dist/backends/async-storage.d.mts",
-      "import": "./dist/backends/async-storage.mjs"
+      "import": "./dist/backends/async-storage.mjs",
+      "default": "./dist/backends/async-storage.mjs"
     },
     "./backends/mmkv": {
       "types": "./dist/backends/mmkv.d.mts",
-      "import": "./dist/backends/mmkv.mjs"
+      "import": "./dist/backends/mmkv.mjs",
+      "default": "./dist/backends/mmkv.mjs"
     },
     "./backends/secure-store": {
       "types": "./dist/backends/secure-store.d.mts",
-      "import": "./dist/backends/secure-store.mjs"
+      "import": "./dist/backends/secure-store.mjs",
+      "default": "./dist/backends/secure-store.mjs"
     },
     "./backends/encrypted": {
       "types": "./dist/backends/encrypted.d.mts",
-      "import": "./dist/backends/encrypted.mjs"
+      "import": "./dist/backends/encrypted.mjs",
+      "default": "./dist/backends/encrypted.mjs"
     },
     "./backends/compressed": {
       "types": "./dist/backends/compressed.d.mts",
-      "import": "./dist/backends/compressed.mjs"
+      "import": "./dist/backends/compressed.mjs",
+      "default": "./dist/backends/compressed.mjs"
     },
     "./backends/node-fs": {
       "types": "./dist/backends/node-fs.d.mts",
-      "import": "./dist/backends/node-fs.mjs"
+      "import": "./dist/backends/node-fs.mjs",
+      "default": "./dist/backends/node-fs.mjs"
     },
     "./transport/crosstab": {
       "types": "./dist/transport/crosstab.d.mts",
-      "import": "./dist/transport/crosstab.mjs"
+      "import": "./dist/transport/crosstab.mjs",
+      "default": "./dist/transport/crosstab.mjs"
     },
     "./sources/tanstack-store": {
       "types": "./dist/sources/tanstack-store.d.mts",
-      "import": "./dist/sources/tanstack-store.mjs"
+      "import": "./dist/sources/tanstack-store.mjs",
+      "default": "./dist/sources/tanstack-store.mjs"
     },
     "./sources/zustand": {
       "types": "./dist/sources/zustand.d.mts",
-      "import": "./dist/sources/zustand.mjs"
+      "import": "./dist/sources/zustand.mjs",
+      "default": "./dist/sources/zustand.mjs"
     },
     "./sources/jotai": {
       "types": "./dist/sources/jotai.d.mts",
-      "import": "./dist/sources/jotai.mjs"
+      "import": "./dist/sources/jotai.mjs",
+      "default": "./dist/sources/jotai.mjs"
     },
     "./sources/valtio": {
       "types": "./dist/sources/valtio.d.mts",
-      "import": "./dist/sources/valtio.mjs"
+      "import": "./dist/sources/valtio.mjs",
+      "default": "./dist/sources/valtio.mjs"
     },
     "./sources/mobx": {
       "types": "./dist/sources/mobx.d.mts",
-      "import": "./dist/sources/mobx.mjs"
+      "import": "./dist/sources/mobx.mjs",
+      "default": "./dist/sources/mobx.mjs"
     },
     "./sources/pinia": {
       "types": "./dist/sources/pinia.d.mts",
-      "import": "./dist/sources/pinia.mjs"
+      "import": "./dist/sources/pinia.mjs",
+      "default": "./dist/sources/pinia.mjs"
     },
     "./sources/redux": {
       "types": "./dist/sources/redux.d.mts",
-      "import": "./dist/sources/redux.mjs"
+      "import": "./dist/sources/redux.mjs",
+      "default": "./dist/sources/redux.mjs"
     },
     "./sources/react-hook-form": {
       "types": "./dist/sources/react-hook-form.d.mts",
-      "import": "./dist/sources/react-hook-form.mjs"
+      "import": "./dist/sources/react-hook-form.mjs",
+      "default": "./dist/sources/react-hook-form.mjs"
     },
     "./sources/tanstack-form": {
       "types": "./dist/sources/tanstack-form.d.mts",
-      "import": "./dist/sources/tanstack-form.mjs"
+      "import": "./dist/sources/tanstack-form.mjs",
+      "default": "./dist/sources/tanstack-form.mjs"
     },
     "./frameworks/react": {
       "types": "./dist/frameworks/react.d.mts",
-      "import": "./dist/frameworks/react.mjs"
+      "import": "./dist/frameworks/react.mjs",
+      "default": "./dist/frameworks/react.mjs"
     },
     "./frameworks/preact": {
       "types": "./dist/frameworks/preact.d.mts",
-      "import": "./dist/frameworks/preact.mjs"
+      "import": "./dist/frameworks/preact.mjs",
+      "default": "./dist/frameworks/preact.mjs"
     },
     "./frameworks/solid": {
       "types": "./dist/frameworks/solid.d.mts",
-      "import": "./dist/frameworks/solid.mjs"
+      "import": "./dist/frameworks/solid.mjs",
+      "default": "./dist/frameworks/solid.mjs"
     },
     "./frameworks/angular": {
       "types": "./dist/frameworks/angular.d.mts",
-      "import": "./dist/frameworks/angular.mjs"
+      "import": "./dist/frameworks/angular.mjs",
+      "default": "./dist/frameworks/angular.mjs"
     },
     "./frameworks/vue": {
       "types": "./dist/frameworks/vue.d.mts",
-      "import": "./dist/frameworks/vue.mjs"
+      "import": "./dist/frameworks/vue.mjs",
+      "default": "./dist/frameworks/vue.mjs"
     },
     "./frameworks/lit": {
       "types": "./dist/frameworks/lit.d.mts",
-      "import": "./dist/frameworks/lit.mjs"
+      "import": "./dist/frameworks/lit.mjs",
+      "default": "./dist/frameworks/lit.mjs"
     },
     "./frameworks/alpine": {
       "types": "./dist/frameworks/alpine.d.mts",
-      "import": "./dist/frameworks/alpine.mjs"
+      "import": "./dist/frameworks/alpine.mjs",
+      "default": "./dist/frameworks/alpine.mjs"
     },
     "./frameworks/svelte": {
       "types": "./dist/frameworks/svelte.d.mts",
-      "import": "./dist/frameworks/svelte.mjs"
+      "import": "./dist/frameworks/svelte.mjs",
+      "default": "./dist/frameworks/svelte.mjs"
     },
     "./frameworks/svelte-store": {
       "types": "./dist/frameworks/svelte-store.d.mts",
-      "import": "./dist/frameworks/svelte-store.mjs"
+      "import": "./dist/frameworks/svelte-store.mjs",
+      "default": "./dist/frameworks/svelte-store.mjs"
     }
   },
   "publishConfig": {
@@ -188,6 +217,7 @@
     "check": "bun run build && bun run --parallel format:check lint:ci test test:dom typecheck dedupe:check",
     "check-updates": "bun update -i --latest",
     "check:pack": "attw --pack . --profile esm-only && publint && bun run --filter '@stainless-code/persist-devtools' check:pack && knip",
+    "check:require": "node scripts/check-require.cjs",
     "clean": "git clean -xdf -e .env",
     "dedupe:check": "bun dedupe --check",
     "docs:api": "bun apps/docs/scripts/rewrite-api-links.ts --clean && typedoc && bun apps/docs/scripts/rewrite-api-links.ts",
