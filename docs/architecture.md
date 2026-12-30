@@ -96,9 +96,14 @@ A store says only _that_ something has changed. So the core remembers what the s
 - At the start and after `clearStorage()`, it is the state of that moment, older than any entry, or than any after the clear. So defaults alone are never news, and a change after that is. It is read one microtask later, never in the call: Vue, MobX and signals would make an effect that attaches a store or clears its storage run again with each change. Valtio and Vue tell a change one microtask late. So whatever is told before a second microtask is over makes `known` `undefined`, and is written, except for what a store tells at the very moment when another part of it loads (`merging`).
 - A write sets it, and it counts once the write has arrived. A change of anything before that writes again, since the first write may still fail, and then this one makes up for it. One that fails never arrives.
 - A load sets it to what was loaded. A load that finds nothing it can use (no entry, another version without `migrate`, an error) leaves it as it was. That is why data of another version stays until the slice changes.
+- `onCrossTabRemove` sets it, if it has changed the slice: to the state it has made, older than any entry.
 - A migration, another storage or another name make it `undefined`.
 
 **Loads are no changes.** Two parts of one store in two storages are two `persistSource` calls on one store, so when one part loads, the other one is notified. If it wrote then, it would put back what this tab has, over what another tab has just saved. `loading` has the stores that are telling of a load, until the next task, because Valtio tells later. Which store that is, a source says with `store`, since each `persistStore` call makes a source of its own. A slice that is different is written even then.
+
+**Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. After it, the tab looks whether there is an entry again, and loads that one.
+
+**A clear ends what came before it.** A change that waits is forgotten, and a load that is on its way finds nothing: it ends as with an empty storage, so the store keeps what it has. If the load went on instead, it would bring the data of somebody who has logged out back into the store, and the next change of anything would save it.
 
 **The look** (`isMissing`) is for what no store tells:
 

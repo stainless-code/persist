@@ -73,7 +73,7 @@ export async function logout() {
 }
 ```
 
-- **The state is still in memory** after `clearAll`, and the next change would save it again. So leave the page right after it.
+- **The state is still in memory** after `clearAll`, and the next change would save it again. So leave the page right after it. A store that is still loading keeps what it has, and nothing comes in any more.
 - **Another open tab has it in memory, too.** `onCrossTabRemove` loads that tab anew. End the session before `clearAll`, so that it comes back without the user. IndexedDB doesn't tell other tabs anything: [there it takes a few more lines](/guides/several-tabs#indexeddb).
 - **If an entry can't be removed,** `clearAll` tries the others and rejects after that. The page is left all the same.
 

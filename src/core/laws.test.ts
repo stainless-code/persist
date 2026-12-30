@@ -61,6 +61,8 @@ interface Name {
   /** So it isn't what was there before. */
   isWishNews: boolean;
   changedBy: Set<number>;
+  /** By another tab, through `onCrossTabRemove`. */
+  wasReset: boolean;
   /** What is saved has changed, and not only something else. */
   isNews: boolean;
   isWritten: boolean;
@@ -76,6 +78,8 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** This load has begun before a clear. */
+  isStale: boolean;
   isOver: boolean;
   isOutdated: boolean;
   /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
@@ -87,7 +91,12 @@ interface Instance {
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
-const QUIET = { wish: undefined, isNews: false, isWritten: false };
+const QUIET = {
+  wish: undefined,
+  wasReset: false,
+  isNews: false,
+  isWritten: false,
+};
 
 /** The first law that a history breaks. It knows the facts, and nothing of Persist. */
 function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
@@ -121,7 +130,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     else seen = [];
 
     if (fact.is === "broken") must(fact.law, false, fact.why);
-    if (fact.is === "changed" && !fact.isReset) change(fact);
+    if (fact.is === "changed") change(fact);
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
       const name = names.get(fact.name) ?? {
@@ -140,6 +149,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         name,
         keys,
         isLoading: true,
+        isStale: false,
         isOver: false,
         isOutdated: false,
         hasFailed: false,
@@ -155,6 +165,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     switch (fact.is) {
       case "loading": {
         me.isLoading = true;
+        me.isStale = false;
         // The guide "Several tabs" says that a change which waits may lose.
         if (setup.throttleMs !== undefined) name.wish = undefined;
         break;
@@ -164,6 +175,11 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "merged": {
+        must(
+          "cleared",
+          !me.isStale,
+          "a load has brought back what was cleared",
+        );
         must(
           "over",
           !me.isOver,
@@ -214,6 +230,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "cleared": {
         Object.assign(name, QUIET, { before: null });
         for (const it of [me, ...others]) Object.assign(it, NO_NEWS);
+        me.isStale = me.isLoading;
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -249,10 +266,22 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
   }
   return broken;
 
-  function change({ tab, before, state }: Extract<Fact, { is: "changed" }>) {
+  function change({
+    tab,
+    before,
+    state,
+    isReset,
+  }: Extract<Fact, { is: "changed" }>) {
     for (const it of instances.values()) {
       if (tab !== it.tab || it.isOver || it.isOutdated) continue;
       const { name, keys } = it;
+      if (isReset) {
+        // No change of the app. One that waits for `throttleMs` may lose, as against a load.
+        if (setup.throttleMs !== undefined && name.changedBy.has(tab))
+          name.wish = undefined;
+        name.wasReset = true;
+        continue;
+      }
       const [was, slice] = [before, state].map((all) =>
         Object.fromEntries(keys.map((key) => [key, all[key]])),
       );
@@ -265,6 +294,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       const mayLose =
         it.isLoading ||
         name.changedBy.size > 1 ||
+        // What was on its way before the reset is loaded again.
+        (name.wasReset && !it.hasNews) ||
         (mayMigrate && othersOf(it).some(({ isLoading }) => isLoading));
       name.isWishNews = it.hasNews;
       name.wish = mayLose ? undefined : slice;
@@ -335,7 +366,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !name.isWritten || isNews || isFree || isMigrated,
           `nothing that is saved has changed, and ${text(entry)} was written over ${text(before)}`,
         );
-        const isLeft = !name.isWishNews && isSame(entry, before);
+        const isLeft =
+          !name.isWishNews && (entry === null || isSame(entry, before));
         must(
           "kept",
           !wish || isLeft || has(entry, wish),
@@ -377,24 +409,6 @@ interface Known {
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
 const KNOWN: Record<string, Known> = {
-  "#128": {
-    law: "cleared",
-    setup: { storage: "slow" },
-    actions: [{ do: "set", field: "menu", to: 1 }, { do: "clear" }],
-    mayBreak: (_, { facts }) => isClearedWhileLoading(facts),
-  },
-  "#129": {
-    law: "kept",
-    setup: { tabs: "two", entry: "saved", skipsDefaults: true },
-    actions: [
-      { do: "rest" },
-      { do: "set", field: "b", to: 0 },
-      { do: "set", field: "a", to: 0 },
-      { do: "set", field: "a", to: 1 },
-    ],
-    mayBreak: (_, { facts }) =>
-      facts.some((fact) => fact.is === "changed" && fact.isReset),
-  },
   "#130": {
     law: "kept",
     setup: { store: "Valtio" },
@@ -415,15 +429,6 @@ const KNOWN: Record<string, Known> = {
       law === "idle" && setup.entry === "other version",
   },
 };
-
-function isClearedWhileLoading(facts: Fact[]): boolean {
-  const loading = new Set<number>();
-  return facts.some((fact) => {
-    if (fact.is === "loading") loading.add(fact.at);
-    if (fact.is === "loaded") loading.delete(fact.at);
-    return fact.is === "cleared" && loading.has(fact.at);
-  });
-}
 
 const one = fc.constantFrom;
 const act = (weight: number, shape: object) => ({
