@@ -3,16 +3,11 @@ import { join } from "node:path";
 
 import { configureStore, createSlice } from "@reduxjs/toolkit";
 import { Store } from "@tanstack/store";
-import { cleanup, render } from "@testing-library/react";
 import { atom, createStore as createJotaiStore } from "jotai/vanilla";
 import { observable, runInAction, toJS } from "mobx";
 import { createPinia, defineStore } from "pinia";
-import * as React from "react";
-import { flushSync } from "react-dom";
-import { writable } from "svelte/store";
 import { proxy, snapshot } from "valtio/vanilla";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createApp, h, ref } from "vue";
 import { createStore } from "zustand/vanilla";
 
 import { createEncryptedStorage } from "../src/adapters/backends/encrypted";
@@ -26,11 +21,16 @@ import {
 import { persistStore as persistTanStack } from "../src/adapters/sources/tanstack-store";
 import { persistProxy } from "../src/adapters/sources/valtio";
 import { persistStore as persistZustand } from "../src/adapters/sources/zustand";
-import { createPersistRegistry, createStorage, jsonCodec } from "../src/core";
+import {
+  createPersistRegistry,
+  createSessionStorage,
+  createStorage,
+  jsonCodec,
+} from "../src/core";
 import type { PersistApi, PersistOptions, StateStorage } from "../src/core";
 import { until } from "../src/testing/until";
 
-// Runs the code of the guide, word for word, with each store.
+// Runs the code of the guide, word for word, with each store. A page that loads runs it anew.
 
 const guide = readFileSync(
   join(import.meta.dirname, "../apps/docs/content/guides/several-users.mdx"),
@@ -45,8 +45,8 @@ const example = (text: string): string => {
   return code!
     .replaceAll(/^import .*\n/gm, "")
     .replaceAll(/^export /gm, "")
-    .replaceAll(/: Promise<string>( \| undefined)?/g, "")
-    .replaceAll(": string", "");
+    .replaceAll(": Promise<void> | undefined", "")
+    .replaceAll(" as string[]", "");
 };
 
 interface State {
@@ -69,7 +69,13 @@ const handle = (
   get state() {
     return read();
   },
-  setState: (update) => change(update(read())),
+  setState: (update) => {
+    const all = read();
+    const gone = Object.fromEntries(
+      Object.keys(all).map((field) => [field, undefined]),
+    );
+    change({ ...gone, ...update(all) });
+  },
   persist,
 });
 
@@ -175,41 +181,98 @@ const STORAGES: Record<string, () => StateStorage> = {
 };
 
 const opened: PersistApi<any, any>[] = [];
-beforeEach(() => localStorage.clear());
+const channels: BroadcastChannel[] = [];
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 afterEach(() => {
-  cleanup();
+  for (const channel of channels.splice(0)) channel.close();
   for (const api of opened.splice(0)) api.destroy();
 });
 
-interface App {
+interface Page {
+  user: string;
   cart: Handle;
   prefs: Handle;
+  filters: Handle;
+  /** Where it has gone, and what it has said before that. */
   went: string[];
+  /** Whether something else is on the screen in place of the page. */
+  isGone: () => boolean;
+  /** What that is. */
+  onScreen: () => unknown[] | undefined;
   has: (name: string) => Promise<State | undefined>;
   add: (item: string) => void;
-  switchUser: (user: string) => Promise<string>;
+  /** Another page comes back from memory with the back button, or it doesn't. */
+  goBack: (persisted: boolean) => void;
   onLogin: () => Promise<void>;
-  onGuestLogin: (user: string) => Promise<string>;
   logout: () => Promise<void>;
+  /** The guest's cart is taken along. */
+  taken: Promise<void>;
 }
-const start = async (
-  make: () => Handle,
-  backend: StateStorage,
-  options: Partial<Options> = {},
-  edit = (code: string) => code,
-): Promise<App> => {
-  const [cart, prefs] = [make(), make()];
+interface PageOptions extends Partial<Options> {
+  make?: () => Handle;
+  backend?: StateStorage;
+  endSession?: () => Promise<void>;
+  /** For a page that is still busy with the storage. */
+  isStillLoading?: boolean;
+}
+const PAGE = [
+  "const registry =",
+  "async function onLogin()",
+  "async function clearAndGo()",
+  "async function takeGuestCart()",
+];
+/** Loads the page of this user in a tab. The old one lives on, as in a browser. */
+const load = async (
+  user: string | undefined | Promise<string>,
+  {
+    make = STORES.Zustand!,
+    backend = localStorage,
+    endSession = async () => {},
+    isStillLoading = false,
+    ...options
+  }: PageOptions = {},
+): Promise<Page> => {
+  const [cart, prefs, filters] = [make(), make(), make()];
   const storage = createStorage<any>(() => backend, jsonCodec())!;
   const went: string[] = [];
+  const screen: unknown[][] = [];
+  const listeners: Record<string, (event: { persisted: boolean }) => void> = {};
   const scope = {
     cart,
     prefs,
+    filters,
     storage,
     createPersistRegistry,
-    currentUser: () => undefined,
+    createSessionStorage,
+    currentUser: () => user,
+    endSession,
     location: {
       assign: (to: string) => went.push(to),
       reload: () => went.push("reload"),
+    },
+    document: {
+      createElement: (tag: string) => ({ tag }),
+      documentElement: {
+        replaceChildren: (...children: unknown[]) => screen.push(children),
+      },
+    },
+    addEventListener: (type: string, listener: (typeof listeners)[string]) =>
+      (listeners[type] = listener),
+    BroadcastChannel: class extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        channels.push(this);
+      }
+    },
+    Store: class {
+      constructor(state: Partial<State>) {
+        const store = make();
+        store.setState(() => state);
+        return store;
+      }
     },
     persistStore: (store: Handle, given: Options) => {
       const api = store.persist({ ...given, ...options });
@@ -217,383 +280,491 @@ const start = async (
       return api;
     },
   };
-  const names = "switchUser, onLogin, onGuestLogin, logout";
-  const code = [
-    // The registry comes later in the guide, and its `attachStores` takes the place of the first.
-    example("async function logout()").replace(
-      "async function logout",
-      `${example("let saved =").match(/^let saved.*$/m)![0]}\nasync function logout`,
-    ),
-    example("function switchUser"),
-    example("async function onLogin()"),
-    // The guide has only words for this one.
-    `async function onGuestLogin(user) {
-      const { items } = cart.state;
-      const guestCart = saved[1];
-      const now = await switchUser(user);
-      if (now !== user) return now;
-      cart.setState((state) => ({ ...state, items: [...state.items, ...items] }));
-      if (await saveAll()) await guestCart?.clearStorage();
-      return now;
-    }`,
-  ].join("\n");
-  const api = new Function(
+  let code = PAGE.map(example).join("\n");
+  // Nobody waits for it on the page, and a test has to.
+  const call = /^takeGuestCart\(\);$/m;
+  expect(code).toMatch(call);
+  code = code.replace(call, "const taken = takeGuestCart();");
+  // What the page says for a `currentUser` that asks the server.
+  if (user instanceof Promise)
+    code = code.replace("currentUser() ??", "(await currentUser()) ??");
+  const page = await new Function(
     ...Object.keys(scope),
-    `${edit(code)}\nreturn { ${names} };`,
+    `return (async () => { ${code}\nreturn { user, onLogin, logout, taken }; })();`,
   )(...Object.values(scope));
+  if (!isStillLoading) await page.taken;
   await settle();
   return {
-    ...api,
+    ...page,
     cart,
     prefs,
+    filters,
     went,
+    isGone: () => screen.length > 0,
+    onScreen: () => screen.at(-1),
     has: async (name) => (await storage.getItem(name))?.state,
-    add: (item) => cart.setState(({ items }) => ({ items: [...items, item] })),
+    add: (item) =>
+      cart.setState((all) => ({ ...all, items: [...all.items, item] })),
+    goBack: (persisted) => listeners["pageshow"]?.({ persisted }),
   };
 };
+/** Holds back what is asked for until it is opened. */
+const gate = () => {
+  let open!: () => void;
+  const isOpen = new Promise<void>((resolve) => (open = resolve));
+  return { isOpen, open };
+};
+/** A storage of your own, which does each call by itself, as a server does. */
+const own = ({
+  read = () => Promise.resolve() as Promise<unknown>,
+  save = 0,
+  name: held = "",
+} = {}): StateStorage => ({
+  async getItem(name) {
+    if (name.endsWith(held)) await read();
+    return localStorage.getItem(name);
+  },
+  async setItem(name, raw) {
+    if (save > 0) await settle(save);
+    localStorage.setItem(name, raw);
+  },
+  removeItem: async (name) => localStorage.removeItem(name),
+});
 
 describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
   describe.each(Object.entries(STORAGES))("in %s", (_storage, open) => {
-    it.each([undefined, 30])(
+    it.each([undefined, 1000])(
       "gives each user what is theirs, with `throttleMs` %s",
       async (throttleMs) => {
-        const app = await start(make, open(), { throttleMs });
-        await app.switchUser("ada");
-        app.add("ada's");
-        app.prefs.setState(() => ({ theme: "dark" }));
+        const options = { make, backend: open(), throttleMs };
+        const ada = await load("ada", options);
+        ada.add("ada's");
+        ada.prefs.setState(() => ({ theme: "dark" }));
         await settle();
-        // Also a change in the same moment as the switch.
-        app.add("ada's last");
-        await app.switchUser("bea");
-        expect(app.cart.state).toEqual(empty());
-        expect(app.prefs.state).toEqual(empty());
-        app.add("bea's");
-        await settle();
-        // Two at once: the last one counts.
-        void app.switchUser("cy");
-        await app.switchUser("ada");
-        expect(app.cart.state.items).toEqual(["ada's", "ada's last"]);
-        expect(app.prefs.state.theme).toBe("dark");
-        await app.switchUser("cy");
-        expect(app.cart.state).toEqual(empty());
-        expect((await app.has("app:cart:bea"))?.items).toEqual(["bea's"]);
+        // Also a change in the same moment as the login.
+        ada.add("ada's last");
+        await ada.onLogin();
+        expect(ada.went).toEqual(["/"]);
+        expect(ada.isGone()).toBe(true);
+        const bea = await load("bea", options);
+        expect([bea.cart.state, bea.prefs.state]).toEqual([empty(), empty()]);
+        bea.add("bea's");
+        // The old page is still there, and an answer comes.
+        ada.add("ada's answer");
+        await bea.onLogin();
+        await settle(20);
+        const again = await load("ada", options);
+        expect(again.cart.state.items).toEqual(["ada's", "ada's last"]);
+        expect(again.prefs.state.theme).toBe("dark");
+        expect((await again.has("app:cart:bea"))?.items).toEqual(["bea's"]);
       },
     );
 
-    it("saves what waits before the page is loaded anew", async () => {
-      const app = await start(make, open(), { throttleMs: 1000 });
-      app.add("the guest's");
+    it("leaves nothing behind at a logout, whatever comes until the next page is there", async () => {
+      const options = { make, backend: open() };
+      const ada = await load("ada", options);
+      ada.add("ada's");
       await settle();
-      await app.onLogin();
-      expect(app.went).toEqual(["/"]);
-      expect((await app.has("app:cart:guest"))?.items).toEqual(["the guest's"]);
+      ada.add("ada's last");
+      const left = ada.logout();
+      ada.add("in the middle of it");
+      await left;
+      expect(ada.went).toEqual(["/login"]);
+      expect(ada.isGone()).toBe(true);
+      ada.add("ada's answer");
+      ada.prefs.setState(() => ({ theme: "dark" }));
+      await settle(20);
+      expect(await ada.has("app:cart:ada")).toBeUndefined();
+      expect(await ada.has("app:prefs:ada")).toBeUndefined();
+      expect((await load("ada", options)).cart.state).toEqual(empty());
     });
 
-    it("keeps a guest's cart, but not for the next guest", async () => {
-      const app = await start(make, open());
-      await app.switchUser("ada");
-      app.add("ada's");
-      await settle();
-      await app.switchUser("guest");
-      app.add("the guest's");
-      await settle();
-      await app.onGuestLogin("ada");
-      expect(app.cart.state.items).toEqual(["ada's", "the guest's"]);
-      expect((await app.has("app:cart:ada"))?.items).toEqual([
-        "ada's",
-        "the guest's",
-      ]);
-      await app.switchUser("guest");
-      expect(app.cart.state.items).toEqual([]);
+    it("takes a guest's cart along, once", async () => {
+      const options = { make, backend: open() };
+      const before = await load("ada", options);
+      before.add("ada's");
+      before.add("in both");
+      await before.onLogin();
+      const guest = await load(undefined, options);
+      expect(guest.user).toBe("guest");
+      guest.add("the guest's");
+      guest.add("in both");
+      await guest.onLogin();
+      const all = ["ada's", "in both", "the guest's"];
+      const ada = await load("ada", options);
+      expect(ada.cart.state.items).toEqual(all);
+      expect((await ada.has("app:cart:ada"))?.items).toEqual(all);
+      expect(await ada.has("app:cart:guest")).toBeUndefined();
+      // The next guest starts with nothing, and Bea gets nothing of it.
+      expect((await load(undefined, options)).cart.state).toEqual(empty());
+      expect((await load("bea", options)).cart.state).toEqual(empty());
     });
-
-    it.each([true, false])(
-      "leaves nothing behind at a logout, with a new page: %s",
-      async (isNewPage) => {
-        const app = await start(make, open(), {}, (code) =>
-          isNewPage
-            ? code
-            : code.replace(
-                'location.assign("/login")',
-                'await switchUser("guest")',
-              ),
-        );
-        await app.switchUser("ada");
-        app.add("ada's");
-        await settle();
-        app.add("ada's last");
-        await app.logout();
-        await settle();
-        expect(app.went).toEqual(isNewPage ? ["/login"] : []);
-        expect(await app.has("app:cart:ada")).toBeUndefined();
-        expect(await app.has("app:prefs:ada")).toBeUndefined();
-        if (isNewPage) return;
-        expect(app.cart.state).toEqual(empty());
-        await app.switchUser("ada");
-        expect(app.cart.state).toEqual(empty());
-      },
-    );
   });
 });
 
-it("loads another tab anew at a logout, before it can save the entry again", async () => {
-  const [one, two] = [
-    await start(STORES.Zustand!, localStorage),
-    await start(STORES.Zustand!, localStorage),
-  ];
-  await one.switchUser("ada");
-  await two.switchUser("ada");
-  one.add("ada's");
-  await settle();
-  const names = ["app:prefs:ada", "app:cart:ada"];
-  await one.logout();
-  // What the browser does in the other tab.
-  for (const key of names)
-    window.dispatchEvent(new StorageEvent("storage", { key, newValue: null }));
-  expect(two.went).toEqual(["reload", "reload"]);
-  for (const name of names) expect(localStorage.getItem(name)).toBeNull();
+/** Each call takes `ms`, and all of them go on at once. */
+const slower = (ms: number): StateStorage => ({
+  getItem: async (name) => (await settle(ms), localStorage.getItem(name)),
+  setItem: async (name, raw) => (
+    await settle(ms),
+    localStorage.setItem(name, raw)
+  ),
+  removeItem: async (name) => (await settle(ms), localStorage.removeItem(name)),
 });
+const left = () =>
+  Object.keys(localStorage).filter((name) => name.includes("ada"));
 
-it("leaves the page at a logout, also when an entry can't be removed", async () => {
-  const app = await start(STORES.Zustand!, {
-    getItem: () => null,
-    setItem() {},
-    removeItem() {
-      throw new Error("blocked");
-    },
-  });
-  await expect(app.logout()).rejects.toThrow("blocked");
-  expect(app.went).toEqual(["/login"]);
-});
-
-it("leaves a guest's items alone, if somebody else comes in between", async () => {
-  const app = await start(STORES["TanStack Store"]!, slow());
-  app.add("the guest's");
-  await settle();
-  const last = await Promise.all([
-    app.onGuestLogin("bea"),
-    app.switchUser("cy"),
-  ]);
-  expect(last).toEqual(["cy", "cy"]);
-  expect(app.cart.state.items).toEqual([]);
-  expect((await app.has("app:cart:guest"))?.items).toEqual(["the guest's"]);
-});
-
-describe("the placeholder of the guide", () => {
-  /** Draws the app of a user, or the placeholder, and says how to change the user. */
-  type Draw = (
-    app: App,
-    /** The page is there. It may give back what to do when it goes. */
-    onMount: (user: string) => void | (() => void),
-    onDrawn?: (user: string) => void,
-  ) => { changeUser: (next: string) => Promise<void>; root: Element };
-  const UIS: Record<string, Draw> = {
-    React: (app, onMount, onDrawn) => {
-      let changeUser!: (next: string) => Promise<void>;
-      const Page = ({ user }: { user: string }) => {
-        React.useLayoutEffect(() => onDrawn?.(user), [user]);
-        React.useEffect(() => onMount(user), [user]);
-        return <p>{user}</p>;
-      };
-      const Root = () => {
-        const [user, setUser] = React.useState<string | undefined>("guest");
-        changeUser = async (next) => {
-          flushSync(() => setUser(undefined));
-          setUser(await app.switchUser(next));
+describe("a login or a second click in the middle of a logout", () => {
+  it.each([0, 20, 60, 90])(
+    "waits until all is removed, after %s ms",
+    async (ms) => {
+      for (const what of ["onLogin", "logout"] as const) {
+        const page = await load("ada", { backend: slower(30) });
+        page.add("ada's");
+        await until(() => left().length > 0);
+        const isGone: boolean[] = [];
+        const push = page.went.push.bind(page.went);
+        page.went.push = (to) => {
+          isGone.push(left().length === 0);
+          return push(to);
         };
-        return user ? <Page key={user} user={user} /> : <p>…</p>;
-      };
-      const { container } = render(<Root />);
-      return { changeUser: (next) => changeUser(next), root: container };
-    },
-    Vue: (app, onMount, onDrawn) => {
-      const user = ref<string | undefined>("guest");
-      const Page = {
-        props: ["user"],
-        mounted(this: { user: string; end?: void | (() => void) }) {
-          onDrawn?.(this.user);
-          this.end = onMount(this.user);
-        },
-        unmounted(this: { end?: void | (() => void) }) {
-          this.end?.();
-        },
-        render(this: { user: string }) {
-          return h("p", this.user);
-        },
-      };
-      const root = document.createElement("div");
-      const page = createApp({
-        render: () =>
-          user.value
-            ? h(Page, { key: user.value, user: user.value })
-            : h("p", "…"),
-      });
-      page.mount(root);
-      return {
-        root,
-        changeUser: async (next) => {
-          user.value = undefined;
-          user.value = await app.switchUser(next);
-        },
-      };
-    },
-    "a Svelte store": (app, onMount, onDrawn) => {
-      const root = document.createElement("div");
-      const user = writable<string | undefined>("guest");
-      let end: void | (() => void);
-      user.subscribe((now) => {
-        if (root.textContent === (now ?? "…")) return;
-        end?.();
-        root.textContent = now ?? "…";
-        if (now) onDrawn?.(now);
-        end = now ? onMount(now) : undefined;
-      });
-      return {
-        root,
-        changeUser: async (next) => {
-          user.set(undefined);
-          user.set(await app.switchUser(next));
-        },
-      };
-    },
-  };
-  // As in a browser: each state is drawn, and not only the last one.
-  const world = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-  beforeEach(() => {
-    world.IS_REACT_ACT_ENVIRONMENT = false;
-  });
-
-  /** A server that answers when `answer` is called. */
-  const makeServer = () => {
-    const waiting: (() => void)[] = [];
-    let times = 0;
-    return {
-      /** React runs the effect of a page, which asks, a moment after it is there. */
-      isAsked: (count: number) => until(() => times === count),
-      ask: (user: string, signal?: AbortSignal | null) =>
-        new Promise<string>((resolve, reject) => {
-          times++;
-          waiting.push(() => resolve(`${user}’s`));
-          signal?.addEventListener("abort", () =>
-            reject(signal.reason as Error),
-          );
-        }),
-      answer: async () => {
-        for (const give of waiting.splice(0)) give();
-        await settle(30);
-      },
-    };
-  };
-
-  it("cancels what the page has asked for, with the effect of the guide", async () => {
-    const app = await start(STORES["TanStack Store"]!, slow());
-    const server = makeServer();
-    const asked: string[] = [];
-    let shown = "";
-    let effect!: () => () => void;
-    new Function(
-      "useEffect",
-      "fetch",
-      "cart",
-      example("new AbortController()"),
-    )(
-      (given: typeof effect) => void (effect = given),
-      async (url: string, { signal }: RequestInit) => {
-        asked.push(url);
-        const item = await server.ask(shown, signal);
-        return { json: () => [item] };
-      },
-      app.cart,
-    );
-    const { changeUser } = UIS.React!(app, (user) => {
-      shown = user;
-      return effect();
-    });
-    await server.isAsked(1);
-    await server.answer();
-    expect(app.cart.state.items).toEqual(["guest’s"]);
-    await changeUser("bea");
-    await server.isAsked(2);
-    await changeUser("cy");
-    await server.isAsked(3);
-    await server.answer();
-    expect(asked).toHaveLength(3);
-    await until(() => localStorage.getItem("app:cart:cy"));
-    expect((await app.has("app:cart:cy"))?.items).toEqual(["cy’s"]);
-    expect(await app.has("app:cart:bea")).toBeUndefined();
-  });
-
-  describe.each(Object.entries(UIS))("in %s", (_ui, draw) => {
-    it.each([0, 1, 4, 9])(
-      "writes nothing of one user into the entry of another, with a second click after %s ms",
-      async (ms) => {
-        const app = await start(STORES["TanStack Store"]!, slow());
-        // An app that saves something as soon as it is there.
-        const { changeUser, root } = draw(app, (user) =>
-          app.add(`${user} was here`),
-        );
-        await settle();
-        const first = changeUser("bea");
+        const first = page.logout();
         if (ms > 0) await settle(ms);
-        await Promise.all([first, changeUser("cy")]);
-        await settle(30);
-        expect(root.textContent).toBe("cy");
-        await changeUser("guest");
-        await settle(30);
-        for (const user of ["guest", "bea", "cy"]) {
-          const items = (await app.has(`app:cart:${user}`))?.items ?? [];
-          expect(items.filter((item) => item !== `${user} was here`)).toEqual(
-            [],
-          );
-        }
-        expect(await app.has("app:cart:cy")).toBeDefined();
-      },
-    );
+        await Promise.all([first, page[what]()]);
+        expect([...page.went]).toEqual(
+          what === "onLogin" ? ["/login", "/"] : ["/login"],
+        );
+        expect(isGone).not.toContain(false);
+        await settle(60);
+        expect(left()).toEqual([]);
+      }
+    },
+  );
+});
 
-    it("writes nothing of a page that has just been drawn into the next user’s entry", async () => {
-      const app = await start(STORES["TanStack Store"]!, slow());
-      let last: Promise<void> | undefined;
-      const { changeUser, root } = draw(
-        app,
-        (user) => app.add(`${user} was here`),
-        // An answer comes, and not a click: React runs the effects of the page only later.
-        (user) => {
-          if (user === "bea")
-            queueMicrotask(() => void (last = changeUser("cy")));
-        },
-      );
-      await settle();
-      await changeUser("bea");
-      await settle(30);
-      await last;
-      await settle(30);
-      expect(root.textContent).toBe("cy");
-      expect((await app.has("app:cart:cy"))?.items).toEqual(["cy was here"]);
-    });
-
-    it.each([true, false])(
-      "writes a late answer of the old page into the next user’s entry, unless it was cancelled: %s",
-      async (isCancelled) => {
-        const app = await start(STORES["TanStack Store"]!, slow());
-        const server = makeServer();
-        const { changeUser } = draw(app, (user) => {
-          const page = new AbortController();
-          void server.ask(user, page.signal).then(app.add, () => {});
-          return () => isCancelled && page.abort();
-        });
-        await server.isAsked(1);
-        await server.answer();
-        await changeUser("bea");
-        await server.isAsked(2);
-        await changeUser("cy");
-        await server.isAsked(3);
-        await server.answer();
-        await until(() => localStorage.getItem("app:cart:cy")?.includes("cy"));
-        // Persist can't tell whose answer it is. So the guide says to cancel it.
-        const items = (await app.has("app:cart:cy"))?.items;
-        expect(items).toEqual([...(isCancelled ? [] : ["bea’s"]), "cy’s"]);
-        expect((await app.has("app:cart:bea"))?.items ?? []).toEqual([]);
-      },
-    );
+describe("another tab", () => {
+  it("lets go and loads anew at a login, and saves nothing of the next user as the last one's", async () => {
+    const [one, two] = [await load("ada"), await load("ada")];
+    one.add("ada's");
+    await one.onLogin();
+    await until(() => two.went.length === 1);
+    expect(two.went).toEqual(["reload"]);
+    expect(two.isGone()).toBe(true);
+    // The server says who is logged in, and that is Bea by now.
+    two.add("bea's, from the server");
+    await settle();
+    expect((await two.has("app:cart:ada"))?.items).toEqual(["ada's"]);
   });
+
+  it.each([undefined, 30])(
+    "brings nothing back at a logout, though it changes something all the time, with `throttleMs` %s",
+    async (throttleMs) => {
+      for (const backend of [localStorage, slower(5)]) {
+        const options = { backend, throttleMs };
+        const [one, two] = [
+          await load("ada", options),
+          await load("ada", options),
+        ];
+        let count = 0;
+        const busy = setInterval(() => two.add(`${count++}`), 1);
+        await until(() => left().length > 0);
+        await one.logout();
+        await settle(80);
+        clearInterval(busy);
+        expect(two.went).toEqual(["reload"]);
+        expect(two.isGone()).toBe(true);
+        expect(left()).toEqual([]);
+      }
+    },
+  );
+});
+
+it("lets go of a page that the back button brings back from memory, and loads it anew", async () => {
+  const page = await load("ada");
+  page.add("ada's");
+  page.goBack(false);
+  await settle();
+  expect([...page.went]).toEqual([]);
+  expect(page.isGone()).toBe(false);
+  page.goBack(true);
+  await settle();
+  expect([...page.went]).toEqual(["reload"]);
+  expect(page.isGone()).toBe(true);
+  // By now, the server answers for somebody else.
+  page.add("bea's, from the server");
+  await settle();
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+});
+
+it("lets go of a tab that somebody else logs in under, while it asks who is logged in", async () => {
+  const one = await load("ada");
+  one.add("ada's");
+  let answer!: (user: string) => void;
+  const opening = load(new Promise<string>((resolve) => (answer = resolve)));
+  await one.onLogin();
+  await settle(20);
+  // The server had been asked before the login.
+  answer("ada");
+  const two = await opening;
+  expect([...two.went]).toEqual(["reload"]);
+  expect(two.isGone()).toBe(true);
+  two.add("bea's, from the server");
+  await settle();
+  expect((await two.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+});
+
+it("keeps what is in `sessionStorage` for its user, and removes it at a logout", async () => {
+  const ada = await load("ada");
+  ada.filters.setState(() => ({ items: ["ada's filter"] }));
+  await ada.onLogin();
+  const bea = await load("bea");
+  expect(bea.filters.state).toEqual(empty());
+  const again = await load("ada");
+  expect(again.filters.state.items).toEqual(["ada's filter"]);
+  await again.logout();
+  expect((await load("ada")).filters.state).toEqual(empty());
+});
+
+it("removes all, though somebody logs in in another tab while the server ends the session", async () => {
+  const server = gate();
+  const one = await load("ada", { endSession: () => server.isOpen });
+  const two = await load("ada");
+  one.add("ada's");
+  const logout = one.logout();
+  await settle(20);
+  // No tab hears of it while the session is still there.
+  expect([...two.went]).toEqual([]);
+  await two.onLogin();
+  await settle(20);
+  expect([...one.went]).toEqual([]);
+  server.open();
+  await logout;
+  await settle();
+  expect(left()).toEqual([]);
+  expect([...one.went]).toEqual(["/login", "reload"]);
+});
+
+// jsdom never asks before a page is left, so this only says what the browser needs for it.
+it("leaves an empty body that isn't shown, without which a browser doesn't ask to leave", async () => {
+  const page = await load("ada");
+  await page.onLogin();
+  expect(page.onScreen()).toEqual([
+    expect.any(String),
+    { tag: "body", style: "display:none" },
+  ]);
+});
+
+it("lets go at once at a login elsewhere, though the server hasn't answered its own logout yet", async () => {
+  let answer!: () => void;
+  const endSession = () => new Promise<void>((resolve) => (answer = resolve));
+  const one = await load("ada", { endSession });
+  const two = await load("ada");
+  one.add("ada's");
+  one.prefs.setState(() => ({ theme: "dark" }));
+  await settle();
+  expect(await one.has("app:prefs:ada")).toBeDefined();
+  const left = one.logout();
+  await two.onLogin();
+  await until(() => one.isGone());
+  // The cookie is Bea's by now.
+  one.add("bea's, from the server");
+  await settle(20);
+  expect((await one.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+  // Its own logout ends as ever, and the page is loaded anew only after that.
+  expect(one.went).toEqual([]);
+  answer();
+  await left;
+  await until(() => one.went.length === 2);
+  expect(one.went).toEqual(["/login", "reload"]);
+  expect(await one.has("app:cart:ada")).toBeUndefined();
+  expect(await one.has("app:prefs:ada")).toBeUndefined();
+});
+
+it("removes all, though this page changes something all the time", async () => {
+  const page = await load("ada", { backend: slower(20) });
+  let count = 0;
+  const busy = setInterval(() => page.add(`${count++}`), 1);
+  await until(() => localStorage.getItem("app:cart:ada") !== null);
+  await page.logout();
+  await settle(50);
+  clearInterval(busy);
+  expect(page.went).toEqual(["/login"]);
+  expect(await page.has("app:cart:ada")).toBeUndefined();
+});
+
+it("keeps all when the session can't be ended, and the next click tries again", async () => {
+  let isDown = true;
+  const page = await load("ada", {
+    async endSession() {
+      if (isDown) throw new Error("offline");
+    },
+  });
+  page.add("ada's");
+  await expect(page.logout()).rejects.toThrow("offline");
+  expect([...page.went]).toEqual([]);
+  expect(page.isGone()).toBe(false);
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+  isDown = false;
+  await page.logout();
+  expect([...page.went]).toEqual(["/login"]);
+  expect(left()).toEqual([]);
+});
+
+it("removes also what is still on its way at a logout, in a storage of your own", async () => {
+  const page = await load("ada", { backend: own({ save: 100 }) });
+  page.add("ada's");
+  await page.logout();
+  await settle(150);
+  expect(left()).toEqual([]);
+});
+
+it("saves at a login what was changed while a store still loaded", async () => {
+  const storage = gate();
+  const page = await load("ada", {
+    backend: own({ read: () => storage.isOpen }),
+    isStillLoading: true,
+  });
+  page.add("while it loads");
+  const login = page.onLogin();
+  await settle();
+  storage.open();
+  await login;
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["while it loads"]);
+});
+
+it("keeps the guest's cart when the page is let go while it is read", async () => {
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const storage = gate();
+  const ada = await load("ada", {
+    backend: own({ read: () => storage.isOpen, name: ":guest" }),
+    isStillLoading: true,
+  });
+  await settle();
+  ada.goBack(true);
+  await settle();
+  storage.open();
+  await ada.taken;
+  expect((await ada.has("app:cart:guest"))?.items).toEqual(["the guest's"]);
+});
+
+it("takes a guest's cart into a cart with more in it", async () => {
+  const before = await load("bea");
+  before.cart.setState((all) => ({ ...all, theme: "a coupon" }));
+  await before.onLogin();
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const bea = await load("bea");
+  expect(bea.cart.state).toEqual({
+    items: ["the guest's"],
+    theme: "a coupon",
+  });
+});
+
+it("runs in React Native without the lines that the page names", async () => {
+  const user = { name: "ada" };
+  const cart = STORES["TanStack Store"]!();
+  const reloads: string[] = [];
+  const code = PAGE.map(example)
+    .join("\n")
+    .split("\n")
+    .filter((line) => !/tabs|pageshow|document|filters/.test(line))
+    .join("\n")
+    .replaceAll(/location\.assign\(.*\)/g, "reloadAppAsync()")
+    .replace(/^takeGuestCart\(\);$/m, "const taken = takeGuestCart();");
+  const scope = {
+    cart,
+    prefs: STORES["TanStack Store"]!(),
+    Store: class {
+      constructor(state: Partial<State>) {
+        const store = STORES["TanStack Store"]!();
+        store.setState(() => state);
+        return store;
+      }
+    },
+    storage: createStorage<any>(() => localStorage, jsonCodec())!,
+    createPersistRegistry,
+    createSessionStorage,
+    currentUser: () => user.name,
+    endSession: async () => {},
+    reloadAppAsync: () => reloads.push(user.name),
+    persistStore: (store: Handle, given: Options) => {
+      const api = store.persist(given);
+      opened.push(api);
+      return api;
+    },
+    // None of these is there.
+    location: undefined,
+    document: undefined,
+    addEventListener: undefined,
+    BroadcastChannel: undefined,
+  };
+  // Not an async function: React Native can't `await` outside of one.
+  const page = new Function(
+    ...Object.keys(scope),
+    `${code}\nreturn { onLogin, logout, taken };`,
+  )(...Object.values(scope));
+  await page.taken;
+  cart.setState(() => ({ items: ["ada's"] }));
+  await page.logout();
+  expect(reloads).toEqual(["ada"]);
+  expect(left()).toEqual([]);
+});
+
+it("leaves the page at a logout, also when an entry can't be removed, and lets a login go on", async () => {
+  const page = await load("ada", {
+    backend: {
+      getItem: () => null,
+      setItem() {},
+      removeItem() {
+        throw new Error("blocked");
+      },
+    },
+  });
+  const logout = page.logout();
+  const login = page.onLogin();
+  await expect(logout).rejects.toThrow("blocked");
+  await login;
+  expect([...page.went]).toEqual(["/login", "/"]);
+});
+
+it("keeps the guest's cart when the user's own one can't be saved", async () => {
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const ada = await load("ada", {
+    onError() {},
+    backend: {
+      getItem: (name) => localStorage.getItem(name),
+      setItem() {
+        throw new Error("full");
+      },
+      removeItem: (name) => localStorage.removeItem(name),
+    },
+  });
+  expect(ada.cart.state.items).toEqual(["the guest's"]);
+  expect((await ada.has("app:cart:guest"))?.items).toEqual(["the guest's"]);
+});
+
+it("puts the guest's cart next to the user's own one, also when that takes longer to load", async () => {
+  const before = await load("ada");
+  before.add("ada's");
+  await before.onLogin();
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const ada = await load("ada", {
+    backend: {
+      async getItem(name) {
+        if (name.endsWith(":ada")) await settle(40);
+        return localStorage.getItem(name);
+      },
+      setItem: async (name, raw) => localStorage.setItem(name, raw),
+      removeItem: async (name) => localStorage.removeItem(name),
+    },
+  });
+  expect(ada.cart.state.items).toEqual(["ada's", "the guest's"]);
+  expect(await ada.has("app:cart:guest")).toBeUndefined();
 });
