@@ -159,7 +159,7 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * tests), `persistSource` returns a no-op `PersistApi`. `undefined` is not the same as
    * leaving it out: a storage that was chosen and can't be made, such as
    * `createSessionStorage()` where the browser blocks it, saves nothing, and `onError`
-   * hears of it. For `Set`/`Map`/
+   * hears of it. Up to 0.8.1, it was replaced by `localStorage`. For `Set`/`Map`/
    * `Date` round-trips pass `createSerovalStorage` (from `./codecs/seroval`).
    * @default JSON-encoded `localStorage` (`createJSONStorage`)
    */
