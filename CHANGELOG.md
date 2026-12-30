@@ -17,6 +17,8 @@
 
   **An old tab goes on saying `failed` after `clearStorage()`.** It saves nothing any more since a newer version of your app has saved. But after a clear, `getSaveStatus()` said `saved`, and `flush()` said `true`.
 
+  **A form keeps the draft of a field that appears later,** also when somebody writes something in it and erases it again before the draft has come in.
+
 - [#156](https://github.com/stainless-code/persist/pull/156) [`c6a16b5`](https://github.com/stainless-code/persist/commit/c6a16b5f206d4a30b7e0add4d96de76edff19bc0) Thanks [@SutuSebastian](https://github.com/SutuSebastian)! - **A storage that you have chosen is never swapped for localStorage any more.** When it couldn't be made, the function returned `undefined`, and Persist took that for "nothing chosen": it saved to localStorage, for good, and said nothing. This concerned `createSessionStorage()` where the browser blocks it, compressed storages without `CompressionStream`, and encrypted ones on a page over plain `http`. That one saved plain text. Now nothing is saved, and `onError` gets the error, or the console during development.
 
   **What to change:** if you pass `undefined` on purpose to get localStorage, leave the option out instead. Otherwise that store saves nothing any more, and the message says so.

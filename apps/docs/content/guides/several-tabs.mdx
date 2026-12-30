@@ -4,7 +4,7 @@ description: A change in one tab shows up in the others. It takes one option wit
 sidebar:
   label: Several tabs
 search:
-  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event", "throttleMs", "lost change"]
+  keywords: ["cross-tab", "sync tabs", "BroadcastChannel", "storage event", "throttleMs", "lost change", "merge", "conflict", "drafts", "open panels"]
 related:
   - /storage
   - /reference/options
@@ -79,9 +79,99 @@ persistStore(store, {
 });
 ```
 
-If both tabs change the same part, one of them still loses. The first save of a part can do that once, too, if the app is open in two tabs for the first time.
+If both tabs change the same part, one of them still loses. For a list, such as drafts, [there is a way](#a-list-that-both-tabs-change). The first save of a part can do that once, too, if the app is open in two tabs for the first time.
 
 **Otherwise, leave out `throttleMs`.** To save 100 KB in localStorage takes about 0.1 ms on a laptop. Then a change is only lost if both tabs change something at almost the same moment. With a slow storage, that moment is longer.
+
+## A list that both tabs change
+
+Someone writes to Ada in one tab and to Bea in the other. Each tab saves its whole list, so the last one replaces what the other has written. You need this if entries of one list change in two tabs, such as drafts or open panels. For settings, `crossTab` alone is enough.
+
+Give each entry the time of its last change. Then `merge` takes the newer one:
+
+```ts
+interface Draft {
+  /** Missing when it was removed. */
+  text?: string;
+  /** When it was changed last. */
+  at: number;
+}
+type Drafts = Record<string, Draft>;
+interface State {
+  drafts: Drafts;
+}
+
+const MONTH = 30 * 24 * 60 * 60 * 1000;
+let hasNewer = false;
+function newest(saved: Drafts, mine: Drafts): Drafts {
+  const all = { ...saved };
+  for (const [id, draft] of Object.entries(mine)) {
+    if (draft.at > (all[id]?.at ?? 0)) {
+      all[id] = draft;
+      hasNewer = true;
+    }
+  }
+  // By now, every tab knows that these were removed.
+  for (const [id, { text, at }] of Object.entries(all))
+    if (text === undefined && at < Date.now() - MONTH) delete all[id];
+  return all;
+}
+
+const saved = persistStore(store, {
+  name: "app:drafts",
+  storage: createJSONStorage(() => localStorage),
+  crossTab: true,
+  merge(loaded, mine) {
+    const there = loaded as State;
+    const drafts = newest(there.drafts, mine.drafts);
+    return { ...mine, ...there, drafts };
+  },
+});
+
+// The other tab has saved without the newer drafts of this one, so save them again. Not
+// right now: Persist takes what the store tells during a load for the load itself.
+saved.onHydrate(() => {
+  hasNewer = false;
+});
+saved.onFinishHydration(() => {
+  if (hasNewer) setTimeout(() => store.setState((state) => ({ ...state })));
+});
+
+/** Without a text, it removes the draft. */
+export function setDraft(id: string, text?: string) {
+  store.setState((state) => {
+    const last = state.drafts[id]?.at ?? 0;
+    const at = Math.max(Date.now(), last + 1);
+    return { ...state, drafts: { ...state.drafts, [id]: { text, at } } };
+  });
+}
+```
+
+Show the drafts that have a text. With IndexedDB, take `storage` and `crossTabEventTarget` from [above](#indexeddb). It works with `throttleMs`, too: a draft that waits to be saved stays when the other tab saves first. If the storage is full, [`onError`](/guides/full-storage) hears of it.
+
+With [Pinia](/stores/pinia), there is no `setState`. These lines do the same:
+
+```ts
+// in `onFinishHydration`
+if (hasNewer) setTimeout(() => (store.drafts = { ...store.drafts }));
+
+// in `setDraft`
+const last = store.drafts[id]?.at ?? 0;
+const at = Math.max(Date.now(), last + 1);
+store.drafts = { ...store.drafts, [id]: { text, at } };
+```
+
+- **Change the drafts only with `setDraft`,** also for an undo and for "Delete all". A draft that is just missing in the store comes back from the saved list, and one with an old time loses.
+- **If both tabs change the same draft,** the later change wins, with its whole text. Both tabs show it. Two texts aren't mixed.
+- **A removed draft** leaves its time behind for a month. Otherwise a tab that still has it would bring it back.
+- **If your app has saved drafts before,** raise its [`version` with a `migrate`](/guides/change-the-shape). A tab with the old release writes drafts without a time, and they would lose. With another version, it stops saving, and `onOutdated` can ask for a reload. The old drafts stay as they are, until somebody changes them.
+- **If both tabs save in the same few milliseconds,** one of them saves again a moment later. If it is closed in between, its last change is gone.
+
+**That is for one browser, with one clock.** For the same list on several devices, a server has to say which change came last, since their clocks differ. For one long text that two people write at the same time, you need a data type that can merge texts, a CRDT.
+
+[At a logout](/guides/several-users#clear-everything-at-logout), the other tabs have to let go of the list first. Otherwise one that is just saving brings it back.
+
+[Forms](/guides/drafts) don't follow other tabs. Give each record a name of its own there.
 
 ## One store in two storages
 
