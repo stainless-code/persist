@@ -24,6 +24,8 @@ persistStore(store, {
 });
 ```
 
+With [`throttleMs`](/guides/save-less-often), a change waits before it is saved. If the other tab saves in that moment, its state wins, and the waiting change is lost. So keep the time short when several tabs change the same store.
+
 ## IndexedDB
 
 The browser tells other tabs about localStorage, but not about IndexedDB. `createBroadcastCrossTab` does it instead:
@@ -58,12 +60,29 @@ An old tab doesn't overwrite what a newer version of your app has saved. [Ask pe
 
 ## When another tab clears it
 
-A tab that finds nothing in the storage keeps what it has. If a removed entry should reset the others too, say how:
+A tab that finds nothing in the storage keeps what it has, and its next change saves all of it again. With `crossTab`, you can say what it does instead.
+
+**After a logout,** load the page anew. Then nothing is left in memory:
 
 ```ts
 persistStore(store, {
   // …
   crossTab: true,
+  onCrossTabRemove: () => location.reload(),
+});
+```
+
+**With [`skipPersist`](/guides/save-a-part#dont-save-the-defaults),** another tab also removes the entry when its state is back to the defaults. Then put them back here, too:
+
+```ts
+persistStore(store, {
+  // …
+  crossTab: true,
+  skipPersist: isDefault,
   onCrossTabRemove: () => store.setState(initial),
 });
 ```
+
+Don't do that without `skipPersist`: the defaults would be saved as a new entry at once, and so would each change after that.
+
+With IndexedDB, neither happens without the lines [above](#indexeddb), since the browser tells the other tab nothing.

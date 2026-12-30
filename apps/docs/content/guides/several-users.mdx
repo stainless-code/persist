@@ -1,11 +1,11 @@
 ---
 title: Several users on one device
-description: Give each user an entry of their own, load it after the login, and clear every store with one call when they log out.
+description: Give each user an entry of their own, change the user with or without a reload, and clear every store with one call when they log out.
 sidebar:
   label: Several users, logout
 search:
   boost: 1
-  keywords: ["logout", "clearAll", "registry", "createPersistRegistry", "skipHydration", "rehydrate", "multi user", "login"]
+  keywords: ["logout", "login", "clearAll", "registry", "createPersistRegistry", "switch user", "change user", "destroy", "multi user", "account"]
 related:
   - /reference/options
   - /guides/encrypt
@@ -13,43 +13,107 @@ related:
 
 ## An entry for each user
 
-You know the user only after the login. So wait with loading, and put the user into the name:
+Put the user into the name, and attach all stores of a user in one function:
 
 ```ts ts2js
-const saved = persistStore(prefs, {
-  name: "app:prefs",
-  storage,
-  skipHydration: true,
-});
+const attachStores = (user: string) => [
+  persistStore(prefs, { name: `app:prefs:${user}`, storage }),
+  persistStore(cart, { name: `app:cart:${user}`, storage }),
+];
 
-export async function onLogin(userId: string) {
-  saved.setOptions({ name: `app:prefs:${userId}` });
-  await saved.rehydrate();
+let saved = attachStores(currentUser() ?? "guest");
+```
+
+`persistStore` and `storage` are those of [your store](/stores). `prefs` and `cart` are TanStack Stores here. `currentUser` is a function of yours. It says who is logged in when the page loads.
+
+## Change the user
+
+Save what still waits, and **load the page anew**. Then nothing of the last user stays in memory, in no store, in no cache and on no screen:
+
+```ts ts2js
+async function saveAll() {
+  const done = await Promise.all(saved.map((store) => store.flush()));
+  return done.every(Boolean);
+}
+
+export async function onLogin() {
+  await saveAll();
+  location.assign("/");
 }
 ```
 
-Until then, nothing is loaded and nothing is saved, and [your UI](/frameworks) can go on waiting.
+You need version 0.7.3 or later. Before, `flush` could miss the last change of Valtio and Pinia, and a deleted entry could come back in [an encrypted or compressed storage](/guides/encrypt).
 
 ## Clear everything at logout
 
-Put your stores into one registry. `clearAll` removes what each of them saved:
+Put the stores into one registry. `clearAll` removes what each of them saved:
 
 ```ts ts2js
 import { createPersistRegistry } from "{{pkg}}";
 
 const registry = createPersistRegistry();
+const shared = {
+  registry,
+  crossTab: true,
+  onCrossTabRemove: () => location.reload(),
+};
 
-persistStore(prefs, { name: "app:prefs", storage, registry });
-persistStore(cart, { name: "app:cart", storage, registry });
+const attachStores = (user: string) => [
+  persistStore(prefs, { name: `app:prefs:${user}`, storage, ...shared }),
+  persistStore(cart, { name: `app:cart:${user}`, storage, ...shared }),
+];
 
 export async function logout() {
-  await registry.clearAll();
-  location.assign("/login");
+  await saveAll();
+  try {
+    await registry.clearAll();
+  } finally {
+    location.assign("/login");
+  }
 }
 ```
 
-`clearAll` tries every store, also when one of them fails.
+- **The state is still in memory** after `clearAll`, and the next change would save it again. So leave the page right after it.
+- **Another open tab has it in memory, too.** `onCrossTabRemove` loads that tab anew. End the session before `clearAll`, so that it comes back without the user. IndexedDB doesn't tell other tabs anything: [there it takes a few more lines](/guides/several-tabs#indexeddb).
+- **If an entry can't be removed,** `clearAll` tries the others and rejects after that. The page is left all the same.
 
-**The state is still in memory** after this, and the next change would save it again. Load the page anew as above, or reset your stores first.
+For one store, call `clearStorage()` on what `persistStore` has returned.
 
-For one store, `saved.clearStorage()` does the same.
+## Without a reload
+
+Do this only if something has to survive the login, such as a guest's cart:
+
+```ts ts2js
+let wanted: string;
+let switching: Promise<string> | undefined;
+
+export function switchUser(user: string) {
+  wanted = user;
+  return (switching ??= change().finally(() => (switching = undefined)));
+}
+
+async function change(): Promise<string> {
+  const user = wanted;
+  await saveAll();
+  // First let go of the stores. Otherwise the empty state is saved.
+  for (const store of saved) store.destroy();
+  prefs.setState(() => ({ theme: "light" }));
+  cart.setState(() => ({ items: [] }));
+  saved = attachStores(user);
+  await saveAll();
+  return user === wanted ? user : change();
+}
+```
+
+**Show the user it returns, not the one you asked for.** After two quick clicks, both calls end with the last one, and another user's app would write into that entry. What somebody types meanwhile can get lost, so show a placeholder:
+
+```ts
+setUser(undefined); // shows the placeholder
+setUser(await switchUser(next)); // shows <App key={user} />
+```
+
+- **A guest's cart:** before the switch, copy `cart.state.items`, and keep `const guestCart = saved[1]`. If you get the user you asked for, add the items. When `await saveAll()` says `true`, call `await guestCart?.clearStorage()`.
+- **Empty every field,** also those that you don't save, such as a token. With MobX, do it in `runInAction`.
+- **Settings for everybody** belong in a store of their own, which stays attached.
+- **At a logout,** `await switchUser("guest")` takes the place of `location.assign`.
+- **In [`onOutdated`](/guides/change-the-shape#a-tab-that-is-still-open),** load the page anew. Otherwise an old tab saves again after a switch.
