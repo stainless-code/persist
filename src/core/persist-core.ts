@@ -412,17 +412,6 @@ export interface InspectHub {
  */
 export type SaveStatus = "saved" | "saving" | "failed";
 
-/**
- * What belongs to one instance from its start to its end. To change it, `destroy()` the
- * instance and attach the store again.
- */
-type FixedOption =
-  | "name"
-  | "storage"
-  | "registry"
-  | "crossTab"
-  | "crossTabEventTarget";
-
 /** Lifecycle handle returned by `persistSource` / `persistStore` / `persistAtom`. */
 export interface PersistApi<TState, TPersistedState = TState> {
   /**
@@ -433,7 +422,10 @@ export interface PersistApi<TState, TPersistedState = TState> {
    */
   setOptions: (
     options: Partial<
-      Omit<PersistOptions<TState, TPersistedState>, FixedOption>
+      Omit<
+        PersistOptions<TState, TPersistedState>,
+        "name" | "storage" | "registry" | "crossTab" | "crossTabEventTarget"
+      >
     >,
   ) => void;
   /**
@@ -1172,13 +1164,14 @@ const loading = /* @__PURE__ */ new WeakSet<object>();
 /** The store that a load is changing at this very moment. */
 let merging: object | undefined;
 
+/** They belong to one instance from its start to its end. `setOptions` leaves them out. */
 const FIXED_OPTIONS = [
   "name",
   "storage",
   "registry",
   "crossTab",
   "crossTabEventTarget",
-] as const satisfies readonly FixedOption[];
+] as const;
 
 /** What a write ends in. `unchanged`: there was nothing to write. */
 type WriteResult = boolean | "unchanged";
