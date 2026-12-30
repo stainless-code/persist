@@ -479,9 +479,9 @@ export interface PersistApi<TState, TPersistedState = TState> {
    */
   rehydrate: () => Promise<void> | void;
   /**
-   * `false` while a (re)hydrate is in flight; subscribe-writes are gated on it. It stays
-   * `true` when a change reads again after a load that couldn't, and no listener hears of
-   * that: the app is in use.
+   * Whether the first load has ended, also when it failed. From then on, it stays `true`:
+   * the app is in use, and a later load, such as one for another tab, must not take its page
+   * away. {@link onHydrate} and {@link onFinishHydration} tell of each of those.
    */
   hasHydrated: () => boolean;
   /** Listen for hydration START (per (re)hydrate). Returns an unsubscribe fn. */
@@ -1346,7 +1346,6 @@ export function persistSource<TState, TPersistedState = TState>(
     const rehydrate = async () => {
       if (isServer) return;
       const mine = ++latest;
-      hasHydrated = false;
       tellAll(hydrationListeners);
       // Whoever listens is added after this.
       await null;
@@ -1373,6 +1372,8 @@ export function persistSource<TState, TPersistedState = TState>(
   }
 
   let hasHydratedFlag = false;
+  /** The first load is over. An app shows its page from there on, and keeps it. */
+  let hasEnded = false;
   /** The latest load is the second one after one that failed. The app keeps its page. */
   let isQuiet = false;
   const { onSecondRead } = source as SecondReadSource;
@@ -1385,7 +1386,7 @@ export function persistSource<TState, TPersistedState = TState>(
     loadWaiters.clear();
   };
   let hydrationVersion = 0;
-  /** Goes up when `setOptions` changes the place or the version: a new start. */
+  /** Goes up when `setOptions` changes the version: a new start. */
   let era = 0;
   /** Whether this name was read before: from then on, newer data is from another tab. */
   let hasLoaded = false;
@@ -2194,7 +2195,7 @@ export function persistSource<TState, TPersistedState = TState>(
   // hydration — flip the flag or subscribe-writes stay gated forever.
   // The flag flips BEFORE the callbacks run, so that they see the end of it.
   const settleHydration = () => {
-    hasHydratedFlag = true;
+    hasHydratedFlag = hasEnded = true;
     endLoading();
     if (lookAgain) lookForNewer();
     if (isQuiet) onSecondRead?.(false);
@@ -2504,7 +2505,7 @@ export function persistSource<TState, TPersistedState = TState>(
       return removal;
     },
     rehydrate: () => hydrate(),
-    hasHydrated: () => hasHydratedFlag || isQuiet,
+    hasHydrated: () => hasEnded,
     onHydrate,
     onFinishHydration,
     getOptions: () => options,

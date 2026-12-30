@@ -13,7 +13,7 @@ related:
 
 Your store starts with its defaults. Until the storage has answered, that is all your UI knows. If the default theme is light and the user saved dark, the page is light for a moment.
 
-Persist gives you one signal for this: is the saved state in?
+Persist gives you one signal for this: is the saved state in? It says so once, and that stays. A later load, such as one for [another tab](/guides/several-tabs), changes your store and leaves your page where it is. To show such a load, listen to [`onHydrate` and `onFinishHydration`](/reference/options#what-you-get-back).
 
 ## Do I have to wait?
 

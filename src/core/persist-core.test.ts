@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { MemoryStorage } from "../testing/memory-storage";
 import { createMockSource } from "../testing/mock-source";
+import { until } from "../testing/until";
 import { waitForHydration } from "../testing/wait-for-hydration";
 import {
   createJSONStorage,
@@ -1169,7 +1170,7 @@ describe("persistSource cross-tab", () => {
       newValue: "ignored-by-guard",
       storageArea: memory,
     });
-    await waitForHydration(persist.hasHydrated);
+    await until(() => source.state.count === 3);
 
     expect(removeCalls).toBe(0);
     expect(source.state.count).toBe(3);

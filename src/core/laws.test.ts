@@ -90,6 +90,8 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** A load has ended. From then on, it says that it is ready. */
+  hasLoaded: boolean;
   /** How many loads the start, the app and other tabs have asked for, and are to come. */
   asked: number;
   /** No microtask has passed since it was attached. A change now may be one of anything. */
@@ -122,6 +124,7 @@ interface Instance {
   hasMet: boolean;
 }
 
+const READY = "it doesn't say whether the first load has ended";
 const NO_NEWS = { hasNews: false, base: undefined };
 const QUIET = {
   wish: undefined,
@@ -197,6 +200,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         name,
         keys,
         isLoading: true,
+        hasLoaded: false,
         asked: 1,
         isStale: false,
         isNew: true,
@@ -220,7 +224,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     const hasChangedIt = name.changedBy.has(me.tab);
     switch (fact.is) {
       case "loading": {
-        must("ready", !fact.isReady, "it says it has loaded, and begins to");
+        must("ready", fact.isReady === me.hasLoaded, READY);
         must("quiet", me.asked > 0, "it begins to load, and nobody has asked");
         me.asked--;
         me.hasMet = false;
@@ -232,6 +236,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         must("ready", fact.isReady, "it tells that it has loaded, and says no");
         must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
+        me.hasLoaded = true;
         // However often the app loads, the save still reads once more.
         me.misses = me.isUnread ? 1 : 0;
         if (me.isUnread) me.hasRead = me.isUnread = false;
@@ -383,7 +388,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       }
       case "seen": {
         me.isNew = false;
-        must("ready", fact.isReady !== me.isLoading, "it says it, untold");
+        must("ready", fact.isReady === me.hasLoaded, READY);
         must(
           "outdated",
           !me.isOutdated || fact.status !== "saved",

@@ -147,8 +147,9 @@ describe.each(["Solid 1", "Solid 2"] as const)(
           removeItem: () => {},
         })),
         onError: (error) => errors.push(error),
+        // Only the first one changes what the page sees.
+        skipHydration: true,
       });
-      await saved.rehydrate();
       const seen: [boolean, number][] = [];
       let loading: void | Promise<void> = undefined;
       const stop = createRoot((dispose: () => void) => {

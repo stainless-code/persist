@@ -77,11 +77,10 @@ describe("useHydrated", () => {
     await waitForHydration(persist.hasHydrated);
     expect(signal.isHydrated()).toBe(true);
 
-    // A rehydrate flips it back to false, then true again — the subscribe
-    // wiring (onHydrate + onFinishHydration) is what surfaces this to React.
-    void persist.rehydrate();
-    expect(signal.isHydrated()).toBe(false);
-    await waitForHydration(persist.hasHydrated);
+    // A rehydrate leaves it alone: the app is in use, and keeps its page.
+    const isLoaded = persist.rehydrate();
+    expect(signal.isHydrated()).toBe(true);
+    await isLoaded;
     expect(signal.isHydrated()).toBe(true);
   });
 

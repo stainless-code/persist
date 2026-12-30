@@ -815,7 +815,7 @@ describe("while the store reads again", () => {
   it("a load that the app asks for is told, and ends once", async () => {
     const { api, disk, store, told } = await start();
     const isLoaded = api.rehydrate();
-    expect(api.hasHydrated()).toBe(false);
+    expect(api.hasHydrated()).toBe(true);
     expect(told).toEqual(["begins"]);
     await isLoaded;
     expect(await api.flush()).toBe(true);
