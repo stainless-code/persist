@@ -4,9 +4,15 @@ import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
 
 // Minimal Angular signals stub — signal() + effect() without an injection
 // context. effect() runs immediately + registers cleanup via its callback arg.
+// `inject` finds nothing, as outside of a component in the browser. The real one is in
+// `tests-dom/from-a-server.test.ts`.
 const cleanups: Array<() => void> = [];
 
 mock.module("@angular/core", () => ({
+  inject: () => null,
+  afterNextRender: () => {},
+  ElementRef: class {},
+  PLATFORM_ID: {},
   signal: <T>(initial: T) => {
     let value = initial;
     const sig = Object.assign(() => value, {

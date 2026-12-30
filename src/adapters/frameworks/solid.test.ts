@@ -101,6 +101,21 @@ describe.each(["Solid 1", "Solid 2"] as const)(
       });
     });
 
+    it("notices a load that ends while it subscribes", async () => {
+      const signal = createFakeSignal();
+      const { subscribeHydrated } = signal;
+      signal.subscribeHydrated = (listener) => {
+        signal.set(true);
+        return subscribeHydrated(listener);
+      };
+      await createRoot(async (dispose: () => void) => {
+        const h = useHydrated(signal);
+        await flushEffects();
+        expect(h()).toBe(true);
+        dispose();
+      });
+    });
+
     it("cleans up subscription on scope dispose", async () => {
       const signal = createFakeSignal();
       await createRoot(async (dispose: () => void) => {

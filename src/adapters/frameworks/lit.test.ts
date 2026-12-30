@@ -3,7 +3,10 @@ import { describe, expect, it, mock } from "bun:test";
 import type { ReactiveControllerHost } from "lit";
 
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
+import { inBrowser } from "../../testing/in-browser";
 import { HydrationController } from "./lit";
+
+inBrowser();
 
 function createFakeSignal() {
   let hydrated = false;

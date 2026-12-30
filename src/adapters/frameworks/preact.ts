@@ -11,7 +11,12 @@ const noopSubscribe: (listener: () => void) => () => void = () => () => {};
 const alwaysTrue: () => boolean = () => true;
 
 /**
- * Mount a `HydrationSignal` into Preact.
+ * Mount a `HydrationSignal` into Preact. Null signal → `hydrated: true`.
+ *
+ * On a server, it is `true` when there is no storage, and otherwise what the store says.
+ * Preact can't tell when it takes over a page from there, so the first render in the
+ * browser may differ. Preact corrects that inside of an element, but not directly in the
+ * root that `hydrate` gets.
  *
  * @example
  * ```ts
@@ -25,7 +30,6 @@ export function useHydrated(
 ): UseHydratedResult {
   const subscribe = signal?.subscribeHydrated ?? noopSubscribe;
   const getSnapshot = signal?.isHydrated ?? alwaysTrue;
-  // @ts-expect-error preact/compat types omit getServerSnapshot (SSR third arg)
-  const hydrated = useSyncExternalStore(subscribe, getSnapshot, alwaysTrue);
+  const hydrated = useSyncExternalStore(subscribe, getSnapshot);
   return { hydrated };
 }

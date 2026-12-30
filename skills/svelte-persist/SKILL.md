@@ -44,7 +44,7 @@ Needs Svelte **5.7+** for `svelte/reactivity` `createSubscriber` (package peer a
 
 ## Contracts
 
-Null/undefined → `current: true`. SSR: hydrated `true`.
+Null/undefined → `current: true`. SSR: `true`; the browser has the real value from the start, and Svelte redraws an `{#if}` that differs, without a warning.
 
 ## Common mistakes
 
