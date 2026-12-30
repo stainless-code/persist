@@ -116,6 +116,6 @@ const saved = persistStore(store, options);
 | `saved.clearStorage()` | Removes the entry. The state stays in memory |
 | `saved.setOptions(options)` | Changes options. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
-| `saved.destroy()` | Stops listening, and writes what was still waiting |
+| `saved.destroy()` | Stops listening, and writes what was still waiting. While it loads, [call `flush()` first](/concepts/load-and-save) |
 
 For your UI, take [the signal](/frameworks) instead of `hasHydrated`: it tells your framework when to draw again.

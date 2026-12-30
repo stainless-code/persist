@@ -29,6 +29,7 @@ const LAWS = {
     LOAD_AND_SAVE,
   ],
   ready: ["Says whether the saved state is in", OPTIONS],
+  again: ["reads it again before it saves for the first time", LOAD_AND_SAVE],
   rests: ["so your UI never waits forever", LOAD_AND_SAVE],
   told: ["The error goes to `onError`", LOAD_AND_SAVE],
   ends: ["Whatever it throws, the load, the clear", "src/core/persist-core.ts"],
@@ -101,6 +102,12 @@ interface Instance {
   isUntold: boolean;
   /** A read has failed, so it may not know what was there at its start. */
   isBlind: boolean;
+  /** This load couldn't read the entry. */
+  isUnread: boolean;
+  /** How many loads couldn't, one after the other, since the last save or clear. */
+  misses: number;
+  /** A read has worked since then. */
+  hasRead: boolean;
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
@@ -179,6 +186,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         hasFailed: hasNone,
         isUntold: false,
         isBlind: false,
+        isUnread: false,
+        misses: 0,
+        hasRead: false,
       });
     }
     if (!("at" in fact)) continue;
@@ -198,6 +208,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         must("ready", fact.isReady, "it tells that it has loaded, and says no");
         must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
+        me.misses = me.isUnread ? me.misses + 1 : 0;
+        if (me.isUnread) me.hasRead = me.isUnread = false;
         if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
           name.wish = me.meanwhile;
           name.isWishNews = me.hasNews;
@@ -232,6 +244,12 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
+        must(
+          "again",
+          me.misses !== 1 || me.hasRead || me.isOver,
+          `${text(slice)} was written over an entry that couldn't be read`,
+        );
+        me.misses = 0;
         name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
@@ -272,8 +290,18 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         me.hasFailed = true;
         break;
       }
+      case "read": {
+        me.hasRead = true;
+        // A new load may have overtaken the one that couldn't.
+        if (me.isLoading) me.isUnread = false;
+        break;
+      }
+      case "missed": {
+        me.isUnread = true;
+        break;
+      }
       case "unread": {
-        // Open (#119): what a load that has failed leaves in the storage.
+        // The first change after it may lose, and a second read may fail as well.
         Object.assign(name, { wish: undefined, isOff: true, newer: -1 });
         me.isBlind = true;
         break;
@@ -289,6 +317,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
         me.isStale = me.isLoading;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
+        Object.assign(me, { misses: 0, isUnread: false });
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -318,6 +347,11 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "seen": {
         me.isNew = false;
         must("ready", fact.isReady !== me.isLoading, "it says it, untold");
+        must(
+          "outdated",
+          !me.isOutdated || fact.status !== "saved",
+          "a tab that knows it is old says that it has saved",
+        );
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
         break;
       }
@@ -339,7 +373,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // No change of the app. One that waits for `throttleMs` may lose, as against a load.
         if (setup.throttleMs !== undefined && name.changedBy.has(tab))
           name.wish = undefined;
-        Object.assign(it, NO_NEWS, { meanwhile: undefined });
+        Object.assign(it, NO_NEWS, { meanwhile: undefined, hasRead: true });
         name.wasReset = true;
         continue;
       }
@@ -368,6 +402,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         );
       const mayLose =
         it.isLoading ||
+        it.misses > 0 ||
         (name.changedBy.size > 1 && !isInOrder) ||
         othersMigrate(it) ||
         // What was on its way before the reset is loaded again.

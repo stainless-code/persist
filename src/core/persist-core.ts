@@ -494,7 +494,8 @@ export interface PersistApi<TState, TPersistedState = TState> {
    * throttled write (one immediate attempt, initiated at teardown — an async
    * backend's `setItem` is fired, not awaited; see
    * {@link PersistOptions.throttleMs}), and cancel any in-flight hydrate and
-   * {@link PersistOptions.retryWrite} loop. Required for non-singleton
+   * {@link PersistOptions.retryWrite} loop. A change made during that hydrate goes with
+   * it, so `await flush()` first if it matters. Required for non-singleton
    * persisted stores (created per mount/scope) to avoid leaks; module
    * singletons never need it.
    */
@@ -1392,6 +1393,12 @@ export function persistSource<TState, TPersistedState = TState>(
   // waited for the throttle, or one that landed meanwhile. It is scheduled again after
   // settle. Overlapping hydrates share this, since only the last one settles.
   let writeAfterLoad = false;
+  /**
+   * The last load couldn't read the entry, so there may be a good one. The first save reads
+   * again before it replaces that. `again` is that second load: if it fails as well, the
+   * save goes on.
+   */
+  let hasMissed: boolean | "again" = false;
 
   // The partialized slice for the CURRENT source state — shared by
   // `writeToStorage` and the throttle's immediate-removal check.
@@ -1565,6 +1572,8 @@ export function persistSource<TState, TPersistedState = TState>(
       return "unchanged";
     }
     known = undefined;
+    // What is there from now on is this tab's own.
+    hasMissed = false;
     const generation = ++writeGeneration;
     // skipPersist semantics are on the option JSDoc (evaluated against the
     // partialized slice). The removal is never retried (`retryWrite` covers
@@ -1790,6 +1799,22 @@ export function persistSource<TState, TPersistedState = TState>(
   // reset-to-default must drop the key now) and cancel any pending write (the
   // removal supersedes the older state it would have flushed).
   const scheduleWrite = () => {
+    // Something that isn't saved is no reason to read again.
+    const isNews = () =>
+      !known ||
+      known.isOnItsWay ||
+      formOfState(getPersistedSlice, known) !== known.form;
+    if (hasMissed === true && !isOutdated && isNews()) {
+      // A change that Valtio hasn't told yet would come in the middle of this.
+      tellNow();
+      if (hasMissed !== true) return;
+      hasMissed = "again";
+      void hydrate();
+      // What is saved wins, as in every load. With nothing there, this is saved.
+      writeAfterLoad = true;
+      setSaveStatus("saving");
+      return;
+    }
     if (options.throttleMs === undefined || isOutdated) {
       writeSafe();
       return;
@@ -1871,10 +1896,11 @@ export function persistSource<TState, TPersistedState = TState>(
    */
   const forgetChanges = () => {
     cancelPendingWrite();
-    writeAfterLoad = false;
+    writeAfterLoad = hasMissed = false;
     writeGeneration++;
     latestWrite = writeOnItsWay = undefined;
-    setSaveStatus("saved");
+    // An old tab saves nothing, also when there is nothing that waits.
+    setSaveStatus(isOutdated ? "failed" : "saved");
   };
 
   /**
@@ -2193,6 +2219,7 @@ export function persistSource<TState, TPersistedState = TState>(
     // Distinguish a throwing user `migrate()` (phase "migrate") from storage
     // read failures (phase "hydrate") in the shared catch.
     let errorPhase: "hydrate" | "migrate" = "hydrate";
+    let hasRead = false;
 
     try {
       tellAll(hydrationListeners);
@@ -2217,6 +2244,8 @@ export function persistSource<TState, TPersistedState = TState>(
         if (currentVersion === hydrationVersion) reportError(error, "hydrate");
       });
       if (currentVersion !== hydrationVersion) return;
+      hasRead = true;
+      hasMissed = false;
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
         settleHydration();
@@ -2224,29 +2253,40 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       if (!isReload && start === era) rememberStart(stored);
 
-      const { expired, live } = partitionExpired(stored);
+      const { expired, live: found } = partitionExpired(stored);
+      let live = found;
       if (expired) {
         await storage!.removeItem(options.name);
         if (currentVersion !== hydrationVersion) return;
       }
 
       errorPhase = "migrate";
-      const resolved = live
+      let resolved = live
         ? await resolveStoredState(live)
         : { state: undefined, migrated: false };
       errorPhase = "hydrate";
 
       if (currentVersion !== hydrationVersion) return;
 
-      // `migrate` may take its time, and its result is written back.
-      if (resolved.migrated && lookAgain) {
+      // `migrate` may take its time, and its result is written back. A newer version may
+      // have saved in the meantime, or another tab may have cleared, as at a logout.
+      if (resolved.migrated) {
         lookAgain = false;
-        const stamp = await peekSafely();
+        let stamp: SavedStamp | null = live;
+        try {
+          stamp = await peek();
+        } catch {
+          // Only a look. The entry was there a moment ago.
+        }
         if (currentVersion !== hydrationVersion) return;
         if (start === era && isNewer(stamp)) {
           becomeOutdated();
           settleHydration();
           return;
+        }
+        if (!stamp) {
+          live = null;
+          resolved = { state: undefined, migrated: false };
         }
       }
 
@@ -2280,6 +2320,7 @@ export function persistSource<TState, TPersistedState = TState>(
       scheduleWaitingWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
+      hasMissed = !hasRead && hasMissed !== "again";
       reportError(error, errorPhase);
       // A throw AFTER settleHydration (such as from `partialize`) is report-only:
       // `hasHydratedFlag` is this invocation's settled-sentinel (the version guard
@@ -2348,6 +2389,7 @@ export function persistSource<TState, TPersistedState = TState>(
       change(newOptions);
     },
     async flush() {
+      tellNow();
       let hasWaited = false;
       while (true) {
         if (isLoading) {

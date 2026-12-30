@@ -86,7 +86,15 @@ export type Fact =
       isReset: boolean;
     }
   | {
-      is: "outdated" | "cleared" | "told" | "failed" | "unread" | "faulty";
+      is:
+        | "outdated"
+        | "cleared"
+        | "told"
+        | "failed"
+        | "read"
+        | "missed"
+        | "unread"
+        | "faulty";
       at: number;
     }
   /** What `hasHydrated()` says when `onHydrate` and `onFinishHydration` call. */
@@ -354,8 +362,11 @@ export async function play(
       }
     };
     const storage: StateStorage<any> = {
-      getItem: (itsName) =>
-        noting("unread", () => tab.storage.getItem(itsName)),
+      getItem(itsName) {
+        const isRead = <T>(raw: T): T => (tell({ is: "read", at }), raw);
+        const raw = noting("unread", () => tab.storage.getItem(itsName));
+        return raw instanceof Promise ? raw.then(isRead) : isRead(raw);
+      },
       setItem(itsName, value) {
         write(value);
         return noting("failed", () => tab.storage.setItem(itsName, value));
@@ -414,7 +425,11 @@ export async function play(
         tell({ is: "merged", at });
         return { ...state, ...(saved as Slice) };
       },
-      onError: () => tell({ is: "told", at }),
+      onError(error) {
+        tell({ is: "told", at });
+        // Only a load tells it. A look that fails says nothing.
+        if ((error as Error).message === "no read") tell({ is: "missed", at });
+      },
       onOutdated: () => tell({ is: "outdated", at }),
       crossTab: hasChannel || setup.tabs === "two",
       ...(channel && { crossTabEventTarget: channel.crossTabEventTarget }),

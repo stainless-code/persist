@@ -944,7 +944,7 @@ describe("after a load", () => {
     expect(parse(disk).state.theme).toBe("blue");
   });
 
-  it("saves a change whose write fails only after a reload has failed", async () => {
+  it("loads what is saved when a write and a reload have both failed", async () => {
     const disk = createDisk(new Map([["app", raw]]));
     const store = createSource();
     const api = await open(store, { storage: text(disk.slow([15])) });
@@ -955,9 +955,11 @@ describe("after a load", () => {
     await settle(20);
     disk.fill(false);
     disk.blind(false);
+    // The reload couldn't read the entry, so this reads again before it saves.
     store.touch();
     expect(await api.flush()).toBe(true);
-    expect(parse(disk).state.theme).toBe("blue");
+    expect(parse(disk).state.theme).toBe("dark");
+    expect(store.get().theme).toBe("dark");
   });
 
   it("doesn’t take this app for an old tab, when a newer entry couldn’t be read at first", async () => {
@@ -970,7 +972,7 @@ describe("after a load", () => {
       disk.blind();
       const store = createSource();
       const outdated: string[] = [];
-      await open(store, {
+      const api = await open(store, {
         storage: text(disk.sync),
         onOutdated: () => outdated.push("outdated"),
       });
@@ -979,6 +981,9 @@ describe("after a load", () => {
       page.dispatchEvent(new Event("focus"));
       expect(outdated).toEqual([]);
       store.set({ theme: "dark" });
+      // It reads again first, and that comes to the same.
+      expect(await api.flush()).toBe(true);
+      expect(outdated).toEqual([]);
       expect(parse(disk)).toMatchObject({ version: 0 });
     } finally {
       world.window = before;

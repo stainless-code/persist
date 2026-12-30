@@ -103,6 +103,10 @@ A store says only _that_ something has changed. So the core remembers what the s
 
 **Neither is a reset by another tab.** What the store becomes inside `onCrossTabRemove` saves and removes nothing, since the other tab may have saved something newer by then. That is so for the part whose entry is gone: for another part of the same store, one of its own fields that changes is a change. After it, the tab looks whether there is an entry again, and loads that one. If the slice isn't what the reset has made any more when the answer comes, somebody has changed it since. That is newer, so there is no load, and `known` becomes `undefined`, so that taking the change back is written too.
 
+**A save after a failed read asks again.** `hasMissed` says that the last load couldn't read the entry. The first save that would write something begins a load instead, and is a change that came during it: what is saved wins, and with nothing there, or if that load fails too, it is written. Only once, since an app whose key is lost has to go on. Whatever this tab writes itself, or a clear, ends it. A broken entry, or a `migrate` that throws, is no failed read.
+
+**A migration looks right before it writes.** It may have taken its time. If the entry is gone by then, another tab has cleared, and the load ends as with an empty storage. If that look fails, the result is written, as the entry was there a moment ago. A gap of one call is left.
+
 **A store that tells later is asked first.** Valtio calls its listeners one microtask after a change. A load, a clear, a reset or `destroy()` in between would come before the change that the app has made first. So the core calls `tellNow` of the subscription, which compares the version of the proxy. Pinia has nothing to compare, and finding out would cost a second walk through the state for each change. So its page says to wait for `flush()`. Whatever `tellNow` throws, such as an error in the app's `skipPersist`, goes to `onError`, and the clear or `destroy()` goes on: a logout has to end.
 
 **A clear ends what came before it.** A change that waits is forgotten, and so is a load that is on its way: `clearStorage` takes its number (`hydrationVersion`), so it stops at the first line after the next answer. It says nothing about a newer version, and removes, migrates and reports nothing. Loading is over a moment later, and the store keeps what it has. If the load went on instead, it would bring the data of somebody who has logged out back into the store, and the next change of anything would save it.
@@ -174,7 +178,7 @@ A test shows one case that somebody thought of. `src/core/laws.test.ts` states w
 - **What is broken and known** is in `KNOWN`, by issue, each with the laws that it breaks. A fix has to take its line out, or a test fails.
 - **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
 
-It leaves out what the docs leave open: what follows a load that has failed, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
+It leaves out what the docs leave open: which change is lost to the second read after a failed load, two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
 
 ## Reference
 
