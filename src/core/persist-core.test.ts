@@ -368,6 +368,109 @@ describe("persistSource", () => {
     expect((errors[0].error as Error).message).toContain("quota exceeded");
   });
 
+  it("an onError that throws never reaches setState, says failed, and is reported uncaught (sync storage)", async () => {
+    const uncaught: unknown[] = [];
+    const savedReportError = globalThis.reportError;
+    globalThis.reportError = (error: unknown) => {
+      uncaught.push(error);
+    };
+    try {
+      const sinkError = new Error("sink broke");
+      const throwingStorage: StateStorage = {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error("quota exceeded");
+        },
+        removeItem: () => {},
+      };
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, {
+        name: "sink-throws-sync",
+        storage: createJSONStorage<{ count: number }>(() => throwingStorage)!,
+        onError: () => {
+          throw sinkError;
+        },
+      });
+      await waitForHydration(persist.hasHydrated);
+      expect(() =>
+        source.setState((prev) => ({ ...prev, count: 1 })),
+      ).not.toThrow();
+      expect(persist.getSaveStatus()).toBe("failed");
+      expect(await persist.flush()).toBe(false);
+      expect(uncaught).toContain(sinkError);
+    } finally {
+      globalThis.reportError = savedReportError;
+    }
+  });
+
+  it("an onError that throws never reaches setState, says failed, and is reported uncaught (async storage)", async () => {
+    const uncaught: unknown[] = [];
+    const savedReportError = globalThis.reportError;
+    globalThis.reportError = (error: unknown) => {
+      uncaught.push(error);
+    };
+    try {
+      const sinkError = new Error("sink broke");
+      const asyncRejectStorage: StateStorage = {
+        getItem: () => null,
+        setItem: () => Promise.reject(new Error("async quota")),
+        removeItem: () => {},
+      };
+      const source = createMockSource({ count: 0 });
+      const persist = persistSource(source, {
+        name: "sink-throws-async",
+        storage: createJSONStorage<{ count: number }>(
+          () => asyncRejectStorage,
+        )!,
+        onError: () => {
+          throw sinkError;
+        },
+      });
+      await waitForHydration(persist.hasHydrated);
+      expect(() =>
+        source.setState((prev) => ({ ...prev, count: 2 })),
+      ).not.toThrow();
+      expect(await persist.flush()).toBe(false);
+      expect(persist.getSaveStatus()).toBe("failed");
+      expect(uncaught).toContain(sinkError);
+    } finally {
+      globalThis.reportError = savedReportError;
+    }
+  });
+
+  it("an onError that throws when the storage is missing is reported uncaught, not thrown out of persistSource", () => {
+    const uncaught: unknown[] = [];
+    const savedReportError = globalThis.reportError;
+    const savedLocalStorage = globalThis.localStorage;
+    globalThis.reportError = (error: unknown) => {
+      uncaught.push(error);
+    };
+    // @ts-expect-error force the no-default-storage path
+    delete globalThis.localStorage;
+    try {
+      const sinkError = new Error("sink broke");
+      const source = createMockSource({ count: 0 });
+      let persist:
+        | ReturnType<typeof persistSource<{ count: number }>>
+        | undefined;
+      expect(() => {
+        persist = persistSource(source, {
+          name: "missing-sink-throws",
+          onError: () => {
+            throw sinkError;
+          },
+        });
+      }).not.toThrow();
+      expect(persist?.getSaveStatus()).toBe("failed");
+      expect(uncaught).toContain(sinkError);
+    } finally {
+      globalThis.reportError = savedReportError;
+      if (savedLocalStorage !== undefined) {
+        globalThis.localStorage = savedLocalStorage;
+      }
+    }
+  });
+
   it("contains async storage write rejections via onError", async () => {
     const errors: Array<{ phase: string; message: string }> = [];
     const asyncRejectStorage: StateStorage = {

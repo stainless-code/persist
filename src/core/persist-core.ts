@@ -1210,13 +1210,32 @@ export function persistSource<TState, TPersistedState = TState>(
   // Error sink — full contract on the `onError` option JSDoc (dev-only
   // console fallback, silent prod by design). Errors never reach the
   // caller's `setState` either way.
+  // An `onError` that throws is a bug in the app, not a storage error: report
+  // it as an uncaught error (as one thrown in an event listener is) so it is
+  // not swallowed, and keep it away from the code that changes the store.
+  const reportUncaught = (error: unknown) => {
+    const reporter = (globalThis as { reportError?: (thrown: unknown) => void })
+      .reportError;
+    if (typeof reporter === "function") {
+      reporter(error);
+      return;
+    }
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  };
+
   const reportError = (
     error: unknown,
     phase: "write" | "hydrate" | "migrate" | "crossTab",
   ) => {
     inspection?.tell(phase, error);
     if (options.onError) {
-      options.onError(error, { name: options.name, phase });
+      try {
+        options.onError(error, { name: options.name, phase });
+      } catch (thrown) {
+        reportUncaught(thrown);
+      }
     } else if (process.env.NODE_ENV !== "production") {
       console.error(
         `[persistStore] ${phase} error for '${options.name}':`,
@@ -1228,10 +1247,14 @@ export function persistSource<TState, TPersistedState = TState>(
   if (!storage) {
     const message = `[persistStore] Unable to persist '${options.name}' — storage unavailable.`;
     if (options.onError) {
-      options.onError(new Error(message), {
-        name: options.name,
-        phase: "hydrate",
-      });
+      try {
+        options.onError(new Error(message), {
+          name: options.name,
+          phase: "hydrate",
+        });
+      } catch (thrown) {
+        reportUncaught(thrown);
+      }
     } else if (process.env.NODE_ENV !== "production") {
       console.warn(message);
     }
