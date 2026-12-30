@@ -252,7 +252,9 @@ const load = async (
       reload: () => went.push("reload"),
     },
     document: {
-      body: { replaceChildren: (text: string) => screen.push(text) },
+      documentElement: {
+        replaceChildren: (text: string) => screen.push(text),
+      },
     },
     addEventListener: (type: string, listener: (typeof listeners)[string]) =>
       (listeners[type] = listener),
@@ -536,6 +538,44 @@ it("removes all, though somebody logs in in another tab while the server ends th
   await settle();
   expect(left()).toEqual([]);
   expect([...one.went]).toEqual(["/login", "reload"]);
+});
+
+it("lets go at once at a login elsewhere, though the server hasn't answered its own logout yet", async () => {
+  let answer!: () => void;
+  const endSession = () => new Promise<void>((resolve) => (answer = resolve));
+  const one = await load("ada", { endSession });
+  const two = await load("ada");
+  one.add("ada's");
+  one.prefs.setState(() => ({ theme: "dark" }));
+  await settle();
+  expect(await one.has("app:prefs:ada")).toBeDefined();
+  const left = one.logout();
+  await two.onLogin();
+  await until(() => one.isGone());
+  // The cookie is Bea's by now.
+  one.add("bea's, from the server");
+  await settle(20);
+  expect((await one.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+  // Its own logout ends as ever, and the page is loaded anew only after that.
+  expect(one.went).toEqual([]);
+  answer();
+  await left;
+  await until(() => one.went.length === 2);
+  expect(one.went).toEqual(["/login", "reload"]);
+  expect(await one.has("app:cart:ada")).toBeUndefined();
+  expect(await one.has("app:prefs:ada")).toBeUndefined();
+});
+
+it("removes all, though this page changes something all the time", async () => {
+  const page = await load("ada", { backend: slower(20) });
+  let count = 0;
+  const busy = setInterval(() => page.add(`${count++}`), 1);
+  await until(() => localStorage.getItem("app:cart:ada") !== null);
+  await page.logout();
+  await settle(50);
+  clearInterval(busy);
+  expect(page.went).toEqual(["/login"]);
+  expect(await page.has("app:cart:ada")).toBeUndefined();
 });
 
 it("keeps all when the session can't be ended, and the next click tries again", async () => {
