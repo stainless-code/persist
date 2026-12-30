@@ -89,7 +89,7 @@ let switching: Promise<string> | undefined;
 
 export function switchUser(user: string) {
   wanted = user;
-  return (switching ??= change());
+  return (switching ??= change().finally(() => (switching = undefined)));
 }
 
 async function change(): Promise<string> {
@@ -101,9 +101,7 @@ async function change(): Promise<string> {
   cart.setState(() => ({ items: [] }));
   saved = attachStores(user);
   await saveAll();
-  if (user !== wanted) return change();
-  switching = undefined;
-  return user;
+  return user === wanted ? user : change();
 }
 ```
 
