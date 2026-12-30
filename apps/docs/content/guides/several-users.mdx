@@ -107,13 +107,31 @@ async function change(): Promise<string> {
 
 **Show the user it returns, not the one you asked for.** After two quick clicks, both calls end with the last one, and another user's app would write into that entry. What somebody types meanwhile can get lost, so show a placeholder:
 
-```ts
-setUser(undefined); // shows the placeholder
+```tsx
+flushSync(() => setUser(undefined)); // shows the placeholder, and ends the old page
 setUser(await switchUser(next)); // shows <App key={user} />
 ```
 
+**The old page has to be gone before `switchUser`.** Otherwise it can still change the stores when they are the next user's already. In React, `flushSync` from `react-dom` sees to that. In Angular, call `appRef.tick()` after `user.set(undefined)`. Vue, Svelte, Solid, Preact and Lit need nothing.
+
+**Whatever the old page has started has to end with it.** Otherwise its answer lands with the next user: Ada's page asks the server for her cart, somebody switches to Bea, and then the answer comes. It goes into the store, and Persist saves Ada's cart as Bea's. So cancel it when the page goes away:
+
+```tsx
+useEffect(() => {
+  const page = new AbortController();
+  fetch("/api/cart", { signal: page.signal })
+    .then((answer) => answer.json())
+    .then((items) => cart.setState(() => ({ items })))
+    .catch(() => {}); // cancelled, or offline
+  return () => page.abort();
+}, []);
+```
+
+The same goes for a timer, an open connection, or an upload that changes the store when it is done, in every framework. If you can't cancel something, ask `page.signal.aborted` before you change the store. What a click starts needs such a controller too, one that the page aborts when it goes. `location.assign` avoids all of this, because the old page is gone then.
+
 - **A guest's cart:** before the switch, copy `cart.state.items`, and keep `const guestCart = saved[1]`. If you get the user you asked for, add the items. When `await saveAll()` says `true`, call `await guestCart?.clearStorage()`.
 - **Empty every field,** also those that you don't save, such as a token. With MobX, do it in `runInAction`.
+- **Empty caches of server answers,** too, such as with `queryClient.clear()`, while the placeholder shows. Otherwise the next user's page can get the last user's answer from there.
 - **Settings for everybody** belong in a store of their own, which stays attached.
 - **At a logout,** `await switchUser("guest")` takes the place of `location.assign`.
 - **In [`onOutdated`](/guides/change-the-shape#a-tab-that-is-still-open),** load the page anew. Otherwise an old tab saves again after a switch.
