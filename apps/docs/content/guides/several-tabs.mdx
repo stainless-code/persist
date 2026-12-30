@@ -116,6 +116,6 @@ persistStore(store, {
 });
 ```
 
-Don't do that without `skipPersist`: the defaults would be saved as a new entry at once, and so would each change after that.
+This reset itself saves nothing, so it never replaces what the other tab has saved since. Don't do it without `skipPersist`: the next change of anything would save the defaults as a new entry. If the store is [saved in two parts](/guides/two-storages#several-tabs), put back only the fields of this one.
 
 With IndexedDB, neither happens without the lines [above](#indexeddb), since the browser tells the other tab nothing.
