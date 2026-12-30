@@ -39,7 +39,23 @@ A page over plain `http` can't encrypt. It has no `crypto.subtle`, so making the
 
 This protects data on the disk. It doesn't protect it from a script that runs in your page, because that script can use the key as well.
 
-With the wrong key, nothing is loaded, and `onError` gets the error.
+### With the wrong key
+
+Nothing is loaded then, and `onError` gets the error with the phase `hydrate`. Persist tries once more before it saves for the first time. If that fails as well, the first change replaces the old entry, so that an app whose key is lost can go on.
+
+Only you know whether the right key will come back. So make sure of it before you attach the store. If you can't, let go of the store when the load fails, and attach it again with the right key:
+
+```ts
+const saved = persistStore(store, {
+  name: "app:notes",
+  storage,
+  onError: (error, { phase }) => {
+    if (phase === "hydrate") saved.destroy();
+  },
+});
+```
+
+Until then, nothing is saved. A broken entry has the same phase, and is never replaced this way either: `saved.clearStorage()` starts over.
 
 ## Compress
 
