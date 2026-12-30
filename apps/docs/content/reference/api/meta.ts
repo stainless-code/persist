@@ -22,6 +22,8 @@ export default defineMeta({
     "adapters-sources-mobx",
     "adapters-sources-pinia",
     "adapters-sources-redux",
+    "adapters-sources-react-hook-form",
+    "adapters-sources-tanstack-form",
     "adapters-frameworks-react",
     "adapters-frameworks-preact",
     "adapters-frameworks-solid",

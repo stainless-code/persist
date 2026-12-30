@@ -218,7 +218,7 @@
     "test:coverage": "bun test ./src --coverage --coverage-threshold=0.90 && bun test --isolate ./packages/devtools/src",
     "test:dom": "vitest run",
     "test:laws": "LAWS_RUNS=100000 bun test src/core/laws.test.ts",
-    "typecheck": "tsgo --noEmit && bun run --filter '@stainless-code/persist-devtools' typecheck",
+    "typecheck": "tsgo --noEmit && tsgo --noEmit -p tsconfig.solid-2.json && bun run --filter '@stainless-code/persist-devtools' typecheck",
     "upgrade-packages:evidence": "bun run scripts/upgrade-packages/evidence.ts",
     "version": "changeset version && bun scripts/sync-skill-versions.ts && bun install --lockfile-only && bun run format CHANGELOG.md packages/devtools/CHANGELOG.md"
   },
@@ -268,6 +268,7 @@
     "seroval": "1.6.8",
     "size-limit": "12.1.0",
     "solid-js": "1.9.14",
+    "solid-js-2": "npm:solid-js@2.0.6",
     "svelte": "5.56.4",
     "tsdown": "0.22.3",
     "typedoc": "0.28.19",

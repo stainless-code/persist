@@ -29,11 +29,15 @@ Library-specific wiring → the matching `persist-*` composition skill.
 ```ts
 import { createJSONStorage, persistSource } from "@stainless-code/persist";
 
+let state = { count: 0 };
+const listeners = new Set<() => void>();
+
 const persist = persistSource(
   {
     getState: () => state,
     setState: (updater) => {
       state = updater(state);
+      for (const listener of listeners) listener();
     },
     subscribe: (listener) => {
       listeners.add(listener);
