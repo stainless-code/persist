@@ -78,8 +78,8 @@ interface Instance {
   isLoading: boolean;
   /** What it has changed while it loads. It counts if the load finds nothing. */
   meanwhile?: Slice;
-  /** It has a change that waits for `throttleMs`. */
-  isWaiting: boolean;
+  /** Its latest change, while that waits for `throttleMs`. */
+  waiting?: Slice;
   isOver: boolean;
   isOutdated: boolean;
   /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
@@ -130,8 +130,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     if (fact.is === "changed" && !fact.isReset) change(fact);
     // The guide "Several tabs" says that a change which waits may lose against a load.
     if (fact.is === "heard")
-      for (const { tab, name, isWaiting } of instances.values())
-        if (isWaiting && tab === fact.tab && name === names.get(fact.name))
+      for (const { tab, name, waiting } of instances.values())
+        if (waiting && tab === fact.tab && name === names.get(fact.name))
           name.wish = undefined;
     if (fact.is === "attached") {
       const { at, tab, keys, entry } = fact;
@@ -151,7 +151,6 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         name,
         keys,
         isLoading: true,
-        isWaiting: false,
         isOver: false,
         isOutdated: false,
         hasFailed: false,
@@ -184,7 +183,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           !me.isOver,
           "a load has changed the store after destroy()",
         );
-        Object.assign(me, NO_NEWS, { meanwhile: undefined, isWaiting: false });
+        Object.assign(me, NO_NEWS, { meanwhile: undefined });
         break;
       }
       case "write": {
@@ -200,7 +199,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
-        me.isWaiting = false;
+        if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
         // `migrate` changes nothing here, so what it brings is what was there.
         if (isMigration && !isMixed && before && "other" in before)
@@ -214,7 +213,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // What a store still had on its way comes after the next one has begun.
         const isLate =
           me.isOver &&
-          [...instances].some(([at, it]) => it.name === name && at > fact.at);
+          [...instances].some(
+            ([at, it]) => it.name === name && it.tab === me.tab && at > fact.at,
+          );
         if (isLate) Object.assign(name, { isOff: true, isCleared: false });
         // Another version brings the entry along, and a save that has failed is made up for,
         // also over a change of the other tab.
@@ -238,7 +239,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       case "cleared": {
         Object.assign(name, QUIET, { before: null });
         for (const it of [me, ...others]) Object.assign(it, NO_NEWS);
-        Object.assign(me, { meanwhile: undefined, isWaiting: false });
+        Object.assign(me, { meanwhile: undefined, waiting: undefined });
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -286,17 +287,20 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       name.isNews ||= !isSame(was, slice);
       name.isCleared = false;
       name.changedBy.add(tab);
-      it.isWaiting = setup.throttleMs !== undefined;
+      if (setup.throttleMs !== undefined) it.waiting = slice;
       if (it.isLoading) it.meanwhile = slice;
       // It saves its own state if it finds nothing, and else the change of the other tab stays.
-      if (name.changedBy.size > 1 && isSame(was, slice)) {
+      const isNoNews = isSame(was, slice) || !it.hasNews;
+      if (name.changedBy.size > 1 && isNoNews) {
         name.wish = undefined;
         continue;
       }
       // Two tabs at once: a storage that answers at once has them in order, unless one waits.
       const isInOrder =
         setup.storage === "text" &&
-        othersOf(it).every((other) => !other.isWaiting && !other.meanwhile);
+        othersOf(it).every(
+          (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
+        );
       const mayLose =
         it.isLoading ||
         (name.changedBy.size > 1 && !isInOrder) ||
@@ -315,12 +319,15 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
     slice: Slice;
     entry: Entry;
   }) {
-    const { name, hasNews, tab } = instances.get(at)!;
-    // The guide allows that an old version wins in the very moment of a change.
+    const me = instances.get(at)!;
+    const { name, hasNews, tab } = me;
+    // The guide allows that an old version wins in the very moment of a change. And what
+    // another tab has waiting is written over this one.
     const isSure =
       hasNews &&
       isSame(name.wish, slice) &&
       name.changedBy.has(tab) &&
+      othersOf(me).every(({ waiting }) => !waiting) &&
       !(isMixed && isOther(entry));
     must(
       "saved",
