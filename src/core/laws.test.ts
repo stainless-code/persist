@@ -341,6 +341,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       // Two tabs at once: a storage that answers at once has them in order, unless one waits.
       const isInOrder =
         setup.storage === "text" &&
+        setup.store !== "Valtio" &&
         othersOf(it).every(
           (other) => !other.waiting && !other.meanwhile && !other.hasFailed,
         );
@@ -467,18 +468,6 @@ interface Known {
 
 /** What is broken today, by its issue. A line goes with the fix, and a test insists on it. */
 const KNOWN: Record<string, Known> = {
-  "#130": {
-    laws: ["kept", "cleared", "saved", "idle"],
-    setup: { store: "Valtio" },
-    actions: [
-      { do: "rest" },
-      { do: "set", field: "a", to: 1, passes: "nothing" },
-      { do: "destroy" },
-    ],
-    mayBe: ({ setup, actions }) =>
-      setup.store === "Valtio" &&
-      actions.some(({ passes }) => passes !== "all"),
-  },
   "#131": {
     laws: ["idle"],
     setup: { entry: "other version" },

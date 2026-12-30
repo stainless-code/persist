@@ -504,7 +504,15 @@ export interface PersistApi<TState, TPersistedState = TState> {
 export interface PersistableSource<TState> {
   getState: () => TState;
   setState: (updater: (prev: TState) => TState) => void;
-  subscribe: (listener: () => void) => { unsubscribe: () => void };
+  subscribe: (listener: () => void) => {
+    unsubscribe: () => void;
+    /**
+     * For a store that calls its listeners a moment later, such as Valtio: call `listener`
+     * now, if something has changed that it hasn't been told yet. Asked before a load, a
+     * clear, a reset by another tab, and `destroy()`.
+     */
+    tellNow?: () => void;
+  };
   /**
    * Turn what is about to be written, the result of `partialize`, into plain data.
    * You need it if your store wraps its values in proxies, because IndexedDB
@@ -1809,6 +1817,8 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   });
 
+  const tellNow = () => sourceSubscription.tellNow?.();
+
   /**
    * Forget what waits to be written: it is older than a clear, or than the reset that
    * another tab has asked for.
@@ -1847,6 +1857,7 @@ export function persistSource<TState, TPersistedState = TState>(
    * write or a removal would replace it.
    */
   const reset = async (onRemove: () => void) => {
+    tellNow();
     const { at } = NOTHING;
     const version = hydrationVersion;
     const before = formOfState(getPersistedSlice, NOTHING);
@@ -2114,6 +2125,7 @@ export function persistSource<TState, TPersistedState = TState>(
 
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
+    tellNow();
 
     const currentVersion = ++hydrationVersion;
     hasHydratedFlag = isWritingBack = false;
@@ -2326,6 +2338,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // Cancel any pending throttled write + supersede in-flight retryWrite
       // before removing the key — otherwise a pending timer or retry loop
       // resurrects the key after the clear (also affects registry.clearAll()).
+      tellNow();
       forgetChanges();
       if (isLoading) endClearedLoad();
       // A write that is still on its way is older than this.
@@ -2345,6 +2358,7 @@ export function persistSource<TState, TPersistedState = TState>(
     getOptions: () => options,
     destroy() {
       inspection?.leave();
+      tellNow();
       sourceSubscription.unsubscribe();
       unregisterClear?.();
       for (const listener of listening) listener?.stop();

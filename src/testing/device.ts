@@ -391,7 +391,8 @@ export async function play(
       version: versionOf(tab.id),
       throttleMs: setup.throttleMs,
       partialize: (state) => {
-        if (isInCall)
+        // Nothing runs again because of what is read in Valtio.
+        if (isInCall && setup.store !== "Valtio")
           tell({
             is: "broken",
             law: "reads",
@@ -439,10 +440,10 @@ export async function play(
       if (channel) channel.close();
     };
     const clearStorage = () => {
-      tell({ is: "cleared", at });
       isInCall = true;
       void api.clearStorage();
       isInCall = false;
+      tell({ is: "cleared", at });
     };
     tab.live.push({ at, name, keys, api: { ...api, clearStorage }, end });
   };
@@ -572,6 +573,8 @@ export async function play(
       tell({ is: "action", action });
       // No two actions are in the same millisecond.
       clock.tick();
+      // No timer comes before a microtask that waits.
+      if (action.do === "wait") await run();
       act(action);
       if (action.do === "rest") await rest();
       else if (action.passes === "a tick") await Promise.resolve();

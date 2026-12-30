@@ -9,11 +9,14 @@ type MockProxy<T extends object> = T & {
   __state: T;
 };
 
+let version = 0;
 mock.module("valtio/vanilla", () => ({
   snapshot: <T extends object>(proxyObj: T): T => {
     const state = (proxyObj as MockProxy<T>).__state ?? proxyObj;
     return { ...state };
   },
+  // Each change calls the listeners here, so each call is a new version.
+  getVersion: () => ++version,
   subscribe: (proxyObj: object, callback: () => void) => {
     const listeners = (proxyObj as MockProxy<object>).__listeners;
     listeners.add(callback);

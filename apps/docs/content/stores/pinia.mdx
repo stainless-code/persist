@@ -53,6 +53,15 @@ Persist goes on saving when the component that used the store first is gone.
 
 Plain objects, lists, dates, `Map` and `Set` are saved as they are. An object of your own class isn't: leave it out with `partialize`, or save its plain fields.
 
+## Before you let go of it
+
+Pinia tells others of a change a moment later. So wait for `flush()` before you call `destroy()`, `clearStorage()` or `rehydrate()`. Otherwise a change on the line before is lost, or is saved after the clear:
+
+```ts
+await saved.flush();
+saved.destroy();
+```
+
 ## Wait for it
 
 With localStorage there is nothing to wait for. With IndexedDB, [wait in Vue](/frameworks/vue).

@@ -51,6 +51,7 @@ const persist = persistStore(store, {
 
 - **Passing `defineStore(...)` / the factory** instead of `usePrefs()` instance.
 - **Expecting `$patch` semantics on hydrate.** Persist assigns `$state` after `merge`.
+- **A change right before `destroy()`, `clearStorage()` or `rehydrate()`.** Pinia notifies a moment later, so it is lost, or saved after the clear. `await persist.flush()` first.
 - **Name clash with Redux `persistStore`.** Import from `/sources/pinia` (or alias).
 - **Call before `setActivePinia` / app.use(pinia).** Same as any Pinia store use.
 
