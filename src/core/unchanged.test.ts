@@ -5,6 +5,7 @@ import {
   withStandardSchemaAsync,
 } from "../adapters/codecs/standard-schema";
 import type { StandardSchemaV1 } from "../adapters/codecs/standard-schema";
+import { until } from "../testing/until";
 import {
   createStorage,
   identityCodec,
@@ -1212,7 +1213,8 @@ describe("what still writes", () => {
         for (let i = 0; i < steps; i++) await null;
         void api.clearStorage();
         store.set({ theme: "red" });
-        await settle(40);
+        await until(() => parse(disk)?.state.theme === "red");
+        await settle();
         expect(parse(disk)?.state.theme, `${steps}`).toBe("red");
       }
     });
@@ -1264,14 +1266,14 @@ describe("what still writes", () => {
     const storage = text(disk.slow([15]));
     const api = await open(store, { storage, throttleMs: 1 });
     store.set({ theme: "dark" });
-    await settle(5);
+    await until(() => disk.log.includes("set"));
     store.set({ theme: "red" });
     void api.clearStorage();
     // The write that was on its way arrives after that.
-    await settle(25);
+    await until(() => parse(disk)?.state.theme === "dark");
     expect(parse(disk).state.theme).toBe("dark");
     store.touch();
-    await settle(20);
+    await until(() => parse(disk)?.state.theme === "red");
     expect(parse(disk).state.theme).toBe("red");
   });
 
@@ -1513,7 +1515,8 @@ describe("a look that takes its time", () => {
       store.touch();
       api.destroy();
       store.set({ list: [], id: "" });
-      await settle(30);
+      await until(() => parse(disk)?.timestamp > timestamp);
+      await settle();
       expect(parse(disk).state.list).toEqual(["important"]);
       expect(parse(disk).timestamp).toBeGreaterThan(timestamp);
     });
@@ -1682,13 +1685,13 @@ describe("a look that is interrupted", () => {
     const slow = await start({}, { id: "random" });
     slow.store.touch();
     slow.api.destroy();
-    await settle(10);
+    await until(() => slow.disk.entries.size > 0);
     expect(parse(slow.disk).state.id).toBe("random");
 
     const waiting = await start({ throttleMs: 1000 });
     waiting.store.set({ theme: "dark" });
     waiting.api.destroy();
-    await settle(10);
+    await until(() => waiting.disk.entries.size > 0);
     expect(parse(waiting.disk).state.theme).toBe("dark");
   });
 });

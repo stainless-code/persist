@@ -15,6 +15,7 @@ import type {
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
 import { MemoryStorage } from "../../testing/memory-storage";
 import { createMockSource } from "../../testing/mock-source";
+import { until } from "../../testing/until";
 import { waitForHydration } from "../../testing/wait-for-hydration";
 import { createCompressedStorage } from "../backends/compressed";
 import { createEncryptedStorage } from "../backends/encrypted";
@@ -549,12 +550,15 @@ describe("a removal, for the other tabs", () => {
         const [one, two] = [start("one", isSkipping), start("two", isSkipping)];
         await Promise.all([one.saved.flush(), two.saved.flush()]);
         one.source.setState(() => ({ text: "x" }));
-        await settle();
+        await until(() => two.source.state.text === "x");
         expect(two.source.state.text).toBe("x");
         two.source.setState(() => ({ text: "y" }));
-        await settle();
+        await until(() => one.source.state.text === "y");
+        expect(one.source.state.text).toBe("y");
         if (isSkipping) one.source.setState(() => ({ text: "" }));
         else await one.registry.clearAll();
+        await until(() => heard.length > 0);
+        // An answer would come in this time.
         await settle();
         await settle();
         expect(heard, `${name}, skipping: ${isSkipping}`).toEqual(["two"]);

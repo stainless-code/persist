@@ -12,6 +12,7 @@ import type { StandardSchemaV1 } from "../adapters/codecs/standard-schema";
 import { persistStore } from "../adapters/sources/zustand";
 import { createBroadcastCrossTab } from "../adapters/transport/crosstab";
 import { createMockSource } from "../testing/mock-source";
+import { until } from "../testing/until";
 import { persistFormSource } from "./form";
 import { toHydrationSignal } from "./hydration";
 import {
@@ -231,7 +232,7 @@ describe("an `onError` that throws", () => {
         onError,
       });
       ends.push(saved.destroy);
-      await wait(10);
+      await until(() => caught.length > 0);
       expect(saved.hasHydrated()).toBe(true);
       expect(caught).toEqual([own]);
     });

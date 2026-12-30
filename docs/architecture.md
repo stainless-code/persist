@@ -164,6 +164,8 @@ Two runners, split by what they need:
 
 The split is structural — `tests-dom/` is a top-level directory outside `bun test ./src`'s scan, so the two runners never pick up the same file. `check` runs both in parallel; CI runs them as separate jobs (`Test`, `Test (DOM)`) gated by the single `CI complete` job. The bun suite's `src/adapters/frameworks/react.test.ts` header documents which contracts it pins and which it deliberately leaves to the vitest suite.
 
+**A test waits until something is so, and never for a time in which it should be so.** `until` in `src/testing/until.ts` does that, and what has to come late is held back until the test lets it go. A fixed time is only for what must _not_ happen. Otherwise the test fails on a busy machine, and nobody looks closely any more when it fails for a reason.
+
 ### The laws
 
 A test shows one case that somebody thought of. `src/core/laws.test.ts` states what Persist promises for every case, and checks it with 5000 histories of an app that changes, clears, loads, lets go and comes back, on slow and failing storages and in two tabs. `src/testing/device.ts` plays them: no answer, timer or message moves until the history says so.

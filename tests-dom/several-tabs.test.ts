@@ -160,11 +160,14 @@ describe.each(Object.keys(STORES))("the guide with %s", (name) => {
         STORES[name]!,
         example('name: "app:draft"').replace("1000", "30"),
         answer,
-        // As in an app that is in use. While a part has no entry, a tab saves it once,
-        // also if it changes only the other one.
+        // As in an app that is in use. While a part has no entry, or one without a time, a
+        // tab saves it once, also if it changes only the other one.
         new Map([
-          ["app:draft", '{"state":{"draft":""},"version":0}'],
-          ["app:messages", '{"state":{"messages":[]},"version":0}'],
+          ["app:draft", '{"state":{"draft":""},"version":0,"timestamp":1}'],
+          [
+            "app:messages",
+            '{"state":{"messages":[]},"version":0,"timestamp":1}',
+          ],
         ]),
       );
       let typed = "";

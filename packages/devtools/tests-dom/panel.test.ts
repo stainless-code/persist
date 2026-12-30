@@ -52,11 +52,14 @@ beforeEach(() => {
   element = document.createElement("div");
   document.body.append(element);
 });
-afterEach(() => {
+afterEach(async () => {
   if (all("label").length > 0) press("works");
-  draw(false);
   for (const end of stop) end();
   stop = [];
+  // The panel begins with what it has shown last. The next test must not press in there.
+  draw();
+  await see(() => expect(all(".row")).toHaveLength(0));
+  draw(false);
   element.remove();
   const hub = (globalThis as { [key: symbol]: any })[KEY];
   hub.log.length = 0;
