@@ -81,7 +81,7 @@ For one store, call `clearStorage()` on what `persistStore` has returned.
 
 ## Without a reload
 
-Do this only if something has to survive the login, such as a guest's cart. Let go of the stores, empty them, and attach them again:
+Do this only if something has to survive the login, such as a guest's cart:
 
 ```ts ts2js
 let wanted: string;
@@ -92,58 +92,30 @@ export function switchUser(user: string) {
   return (switching ??= change());
 }
 
-async function change() {
-  let user: string;
-  do {
-    user = wanted;
-    await saveAll();
-    for (const store of saved) store.destroy();
-    prefs.setState(() => ({ theme: "light" }));
-    cart.setState(() => ({ items: [] }));
-    saved = attachStores(user);
-    await saveAll();
-  } while (user !== wanted);
+async function change(): Promise<string> {
+  const user = wanted;
+  await saveAll();
+  // First let go of the stores. Otherwise the empty state is saved.
+  for (const store of saved) store.destroy();
+  prefs.setState(() => ({ theme: "light" }));
+  cart.setState(() => ({ items: [] }));
+  saved = attachStores(user);
+  await saveAll();
+  if (user !== wanted) return change();
   switching = undefined;
   return user;
 }
 ```
 
-**Show who it returns, not who you asked for.** If somebody else is asked for while it runs, both calls end with the last one. Otherwise the app of one user would write into the entry of another:
+**Show the user it returns, not the one you asked for.** After two quick clicks, both calls end with the last one, and another user's app would write into that entry. What somebody types meanwhile can get lost, so show a placeholder:
 
-```tsx ts2js
-const [user, setUser] = useState<string | undefined>(currentUser() ?? "guest");
-
-async function changeUser(next: string) {
-  setUser(undefined);
-  setUser(await switchUser(next));
-}
-
-return user ? <App key={user} /> : <Placeholder />;
+```ts
+setUser(undefined); // shows the placeholder
+setUser(await switchUser(next)); // shows <App key={user} />
 ```
 
-What somebody types meanwhile can get lost, so the placeholder takes the app away. In Vue, Svelte and the others, a variable that your UI follows does the same. Don't use [the signal](/frameworks) of a store for it, since that belongs to the `saved` from before.
-
-- **Keep the order.** If you empty a store before `destroy`, the empty state is saved over the last user's entry.
-- **Empty every field,** also those that you don't save, such as a token. Zustand has `store.setState(store.getInitialState(), true)` for it, and Pinia `store.$reset()`. With MobX, do it in `runInAction`, and call `switchUser` from `reaction`, not from `autorun`.
-- **Settings for everybody** in a store of their own can stay attached. If they are [a part of a store](/guides/save-a-part) that you empty here, attach that part in `attachStores` too, under a name without the user.
-- **At a logout,** end with `await switchUser("guest")` in place of `location.assign`. Other tabs still load anew.
-- **Load the page anew in [`onOutdated`](/guides/change-the-shape#a-tab-that-is-still-open).** A tab that has stopped would save again after a switch.
-
-### Keep a guest's cart
-
-Take the items along, and add them to what the user has saved:
-
-```ts ts2js
-export async function onGuestLogin(user: string) {
-  if (switching) return switchUser(user);
-  const items = [...cart.state.items];
-  const guestCart = saved[1];
-  const now = await switchUser(user);
-  if (now !== user) return now;
-  cart.setState((state) => ({ ...state, items: [...state.items, ...items] }));
-  if (await saveAll()) await guestCart?.clearStorage();
-  return now;
-}
-```
-
-The guest's entry goes as soon as the user's is saved. Otherwise the next guest would find that cart.
+- **A guest's cart:** before the switch, copy `cart.state.items`, and keep `const guestCart = saved[1]`. If you get the user you asked for, add the items. When `await saveAll()` says `true`, call `await guestCart?.clearStorage()`.
+- **Empty every field,** also those that you don't save, such as a token. With MobX, do it in `runInAction`.
+- **Settings for everybody** belong in a store of their own, which stays attached.
+- **At a logout,** `await switchUser("guest")` takes the place of `location.assign`.
+- **In [`onOutdated`](/guides/change-the-shape#a-tab-that-is-still-open),** load the page anew. Otherwise an old tab saves again after a switch.
