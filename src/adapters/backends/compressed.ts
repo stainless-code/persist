@@ -1,5 +1,6 @@
 // Compressed storage wrapper — no peer dep (`CompressionStream`/`DecompressionStream` are web globals, browsers + Node 18+ for gzip/deflate; Node 20.12+ for `deflate-raw`). String-wire backends; output is base64.
 import type { StateStorage } from "../../core/persist-core";
+import { transformStorage } from "../../core/transformed";
 
 export type CompressionFormat = "gzip" | "deflate" | "deflate-raw";
 
@@ -58,18 +59,11 @@ export function createCompressedStorage(
 
   const format: CompressionFormat = options?.format ?? "gzip";
 
-  return {
-    getItem: async (name) => {
-      const raw = await backend.getItem(name);
-      if (raw == null) return null;
-      return decompress(raw, format);
-    },
-    setItem: async (name, value) => {
-      const compressed = await compress(value, format);
-      await backend.setItem(name, compressed);
-    },
-    removeItem: (name) => backend.removeItem(name),
-  };
+  return transformStorage(
+    backend,
+    (text) => compress(text, format),
+    (raw) => decompress(raw, format),
+  );
 }
 
 async function compress(

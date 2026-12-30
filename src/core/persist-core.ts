@@ -1974,6 +1974,12 @@ export function persistSource<TState, TPersistedState = TState>(
     }
   };
 
+  const scheduleWaitingWrite = () => {
+    if (!writeAfterLoad) return;
+    writeAfterLoad = false;
+    scheduleWrite();
+  };
+
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
 
@@ -2086,7 +2092,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // setState that the subscribe gate dropped during the async window: the
       // state it captured is still the current state (post-merge), and dropping
       // it would leave storage stale until the next setState.
-      if (writeAfterLoad) scheduleWrite();
+      scheduleWaitingWrite();
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase);
@@ -2095,13 +2101,13 @@ export function persistSource<TState, TPersistedState = TState>(
       // invocation's settled-sentinel (the version guard above excludes a
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
-      if (hasHydratedFlag) return;
+      if (hasHydratedFlag) return scheduleWaitingWrite();
       try {
         settleHydration(postRehydrationCallback, { error });
       } catch (settleError) {
         reportError(settleError, "hydrate");
       } finally {
-        if (writeAfterLoad) scheduleWrite();
+        scheduleWaitingWrite();
       }
     }
   };
@@ -2134,6 +2140,7 @@ export function persistSource<TState, TPersistedState = TState>(
       }
     },
     async flush() {
+      let hasWaited = false;
       while (true) {
         if (isLoading) {
           await new Promise<void>((resolve) => loadWaiters.add(resolve));
@@ -2147,6 +2154,12 @@ export function persistSource<TState, TPersistedState = TState>(
           const mine = looking;
           await mine;
           if (looking === mine) looking = undefined;
+          continue;
+        }
+        // Valtio and Pinia tell their last change only in a moment.
+        if (!hasWaited) {
+          hasWaited = true;
+          await null;
           continue;
         }
         if (saveStatus !== "saving" || !writeOnItsWay)
