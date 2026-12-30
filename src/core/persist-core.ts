@@ -2370,8 +2370,11 @@ export function persistSource<TState, TPersistedState = TState>(
       else if (!isNews) {
         known = loaded;
         // A change from before the first load, with `skipHydration`, waits nowhere yet.
+        // Later, only a change saves, or it would replace a newer one of the other tab.
         writeAfterLoad ||=
-          !!loaded && formOfState(getPersistedSlice, loaded) !== loaded.form;
+          !hasEnded &&
+          !!loaded &&
+          formOfState(getPersistedSlice, loaded) !== loaded.form;
       } else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
 

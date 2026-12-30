@@ -312,6 +312,61 @@ describe("first use with two tabs", () => {
     expect(b.read().draft).toBe("hello");
   });
 
+  it("does not save over a newer change after a load that found nothing new", async () => {
+    let entry: string | null = null;
+    const reads: (() => void)[] = [];
+    let isSlow = false;
+    const open = () => {
+      const hear = new Set<(event: CrossTabStorageEvent) => void>();
+      const tab = createTabState();
+      let reading = 0;
+      const api = persistSource(tab.source, {
+        name: "app:settings",
+        // Differs with each read, such as a time.
+        partialize: ({ theme, draft }) => ({ theme, draft, read: ++reading }),
+        storage: createJSONStorage<{ theme: string; draft: string }>(() => ({
+          getItem: async () => {
+            const found = entry;
+            if (isSlow) await new Promise<void>((go) => reads.push(go));
+            return found;
+          },
+          setItem: async (_name, raw) => void (entry = raw),
+          removeItem: async () => void (entry = null),
+        }))! as PersistStorage<{ theme: string; draft: string }>,
+        crossTab: true,
+        crossTabEventTarget: {
+          addEventListener: (_type, listener) => void hear.add(listener),
+          removeEventListener: (_type, listener) => void hear.delete(listener),
+        },
+        onError() {},
+      });
+      const tell = () => {
+        for (const listener of hear)
+          listener({ key: "app:settings", newValue: "1", storageArea: null });
+      };
+      return { ...tab, api, tell };
+    };
+    const a = open();
+    const b = open();
+    await settle(5);
+    a.set({ theme: "dark" });
+    await a.api.flush();
+    // A hears late of an older save of B, and finds its own entry.
+    isSlow = true;
+    a.tell();
+    await settle(2);
+    // The first read is only a look. The second one is on its way when B saves.
+    reads.shift()!();
+    await settle(2);
+    expect(reads).toHaveLength(1);
+    b.set({ theme: "dark", draft: "newer" });
+    await b.api.flush();
+    isSlow = false;
+    reads.shift()!();
+    await settle(10);
+    expect(JSON.parse(entry!).state.draft).toBe("newer");
+  });
+
   it("migrates an old entry that another tab saves once more", async () => {
     const place = createPlace();
     const { storage, target } = place.openTab();
