@@ -10,6 +10,15 @@ export interface Note {
 }
 
 export const NOTES: Readonly<Record<string, Note>> = {
+  "0.7.3": {
+    headline: "What you delete is gone, also when it is encrypted",
+    points: [
+      "With an encrypted or compressed storage, a logout right after a change left the entry on the device. Please update if you use one.",
+      "An older save can no longer replace a newer one there.",
+      "`flush()` waits for the last change with Valtio and Pinia, too.",
+      "Attaching a store inside a Vue or MobX effect no longer hangs the app during development.",
+    ],
+  },
   "0.7.2": {
     headline: "Persist writes only when what you save has changed",
     points: [
