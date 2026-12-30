@@ -49,7 +49,7 @@ export interface PersistFormOptions<
   fields: readonly TField[];
   /**
    * Where the draft is saved. With `undefined`, such as from a storage that can't be made
-   * here, nothing is saved, and `onError` hears of it.
+   * here, nothing is saved, and `onError` hears of it. Up to 0.8.1, that was `localStorage`.
    * @default JSON in `localStorage`, when it is left out
    */
   // oxlint-disable-next-line typescript/no-explicit-any -- a storage made without a type argument has to fit
