@@ -1,5 +1,5 @@
 // `require()` finds every entry of both packages, and gets the same file as `import`, so
-// that nobody ends up with two copies of the core. Run `bun run build` first. CI runs it
+// that Node loads one copy of the core for both. Run `bun run build` first. CI runs it
 // in the oldest Node that the packages support.
 const { createRequire } = require("node:module");
 const { join, resolve } = require("node:path");
@@ -23,6 +23,13 @@ async function main() {
     for (const [entry, target] of Object.entries(entries)) {
       if (entry === "./package.json") continue;
       const id = join(name, entry);
+      // The first condition that fits counts, so TypeScript must meet `types` first.
+      const conditions = Object.keys(target);
+      if (
+        conditions.indexOf("types") > conditions.indexOf("import") ||
+        conditions.at(-1) !== "default"
+      )
+        throw new Error(`${id}: wrong order, ${conditions.join(", ")}`);
       const file = requireFrom.resolve(id);
       if (file !== resolve(directory, target.import))
         throw new Error(`require("${id}") leads to ${file}`);

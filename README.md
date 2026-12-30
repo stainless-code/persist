@@ -36,30 +36,39 @@ const { hydrated } = useHydrated(prefsHydration);
 
 ## Troubleshooting
 
-**Jest: "Cannot find module" or "Cannot use import statement outside a module".** Persist is made of ES modules, and Jest leaves those in `node_modules` as they are. Tell it to compile them, here with React Native:
+**Jest: "Must use import to load ES Module", "Cannot use import statement outside a module" or "Unexpected token 'export'".** Persist is made of ES modules, and Jest has to compile them. It needs a `babel.config.js` with `@babel/preset-env`, and these two lines:
 
 ```js
 // jest.config.js
 module.exports = {
-  preset: "react-native",
+  transform: { "\\.[mc]?[jt]sx?$": "babel-jest" },
+  transformIgnorePatterns: ["node_modules/(?!(\\.pnpm|@stainless-code)/)"],
+};
+```
+
+With React Native, it is this. With pnpm, install `babel-jest` too.
+
+```js
+// jest.config.js
+module.exports = {
+  preset: "@react-native/jest-preset", // up to React Native 0.84: "react-native"
   transform: { "\\.mjs$": "babel-jest" },
   transformIgnorePatterns: [
-    "node_modules/(?!((jest-)?react-native|@react-native(-community)?|@stainless-code)/)",
+    "node_modules/(?!(\\.pnpm|(jest-)?react-native|@react-native(-community)?|@stainless-code)/)",
   ],
 };
 ```
 
-Without React Native, it is this:
+**Errors with Valtio, Preact, Solid or Seroval in CommonJS code.** These libraries have one copy for `require()` and another one for `import`, and Persist uses the one for `import`. Load the same one:
 
-```js
-// jest.config.js
-module.exports = {
-  transform: { "\\.m?[jt]sx?$": "babel-jest" },
-  transformIgnorePatterns: ["node_modules/(?!@stainless-code/)"],
-};
-```
+| What you see                                                                           | What helps                                                             |
+| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Valtio: `Please use proxy object`, `Cannot read properties of undefined (reading '2')` | `await import("valtio")`                                               |
+| Preact: `Cannot read properties of undefined (reading '__H')`                          | `await import("preact")` and `await import("preact-render-to-string")` |
+| Seroval, with `createReference`: `Seroval Error (step: 1)`                             | `await import("seroval")`                                              |
+| Solid: no error, but the placeholder never goes away                                   | `await import("solid-js")`                                             |
 
-**`require()` with Valtio, Preact or Solid.** These libraries have one copy for `require()` and another one for `import`, and Persist uses the one for `import`. If your app loads the other one, Valtio and Preact throw an error, and Solid never ends its subscription. Load the library with `import` too. Jest with the setting above isn't affected.
+A plain `import` isn't enough if TypeScript or Babel turn it into `require()`.
 
 ## Documentation
 
