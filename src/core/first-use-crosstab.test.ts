@@ -280,6 +280,65 @@ describe("first use with two tabs", () => {
     );
   });
 
+  it("saves a change from before the first load, which the other tab starts", async () => {
+    const place = createPlace();
+    const open = (skipHydration: boolean) => {
+      const { storage, target } = place.openTab();
+      const tab = createTabState();
+      const api = persistSource(tab.source, {
+        name: "app:settings",
+        partialize: ({ theme, draft }) => ({ theme, draft }),
+        storage: storage<{ theme: string; draft: string }>(),
+        crossTab: true,
+        crossTabEventTarget: target,
+        skipHydration,
+        onError() {},
+      });
+      return { ...tab, api };
+    };
+    const a = open(true);
+    await settle(5);
+    a.set({ draft: "hello" });
+    const b = open(false);
+    await settle(5);
+    // Saves the start values of both.
+    b.set({ ui: 1 });
+    await b.api.flush();
+    await settle(10);
+    expect(a.read().draft).toBe("hello");
+    expect(await a.api.flush()).toBe(true);
+    await settle(10);
+    expect(JSON.parse(place.read("app:settings")!).state.draft).toBe("hello");
+    expect(b.read().draft).toBe("hello");
+  });
+
+  it("migrates an old entry that another tab saves once more", async () => {
+    const place = createPlace();
+    const { storage, target } = place.openTab();
+    const other = place.openTab().storage<object>();
+    const part = storage<{ theme: string }>();
+    const old = { state: { theme: "light" }, version: 0, timestamp: 1 };
+    other.setItem("app:settings", old);
+    const tab = createTabState();
+    const api = persistSource(tab.source, {
+      name: "app:settings",
+      partialize: ({ theme }) => ({ theme }),
+      storage: part,
+      crossTab: true,
+      crossTabEventTarget: target,
+      onError() {},
+    });
+    await settle(10);
+    api.setOptions({ version: 1, migrate: () => ({ theme: "new" }) });
+    other.setItem("app:settings", old);
+    await settle(10);
+    expect(tab.read().theme).toBe("new");
+    expect(JSON.parse(place.read("app:settings")!)).toMatchObject({
+      state: { theme: "new" },
+      version: 1,
+    });
+  });
+
   it("treats an expired entry of the start values as no news", async () => {
     const place = createPlace();
     const { storage, target } = place.openTab();

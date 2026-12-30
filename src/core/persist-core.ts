@@ -2356,6 +2356,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // started with. That is no news, and a change that waits here stays.
       const isNews =
         !isFromTab ||
+        resolved.migrated ||
         !live ||
         !known ||
         formOf({ ...live, timestamp: known.at }, known.form) !== known.form;
@@ -2366,8 +2367,12 @@ export function persistSource<TState, TPersistedState = TState>(
             : resolved.state,
         );
       if (resolved.migrated) known = undefined;
-      else if (!isNews) known = loaded;
-      else if (live && resolved.state !== undefined) knowLoaded(loaded);
+      else if (!isNews) {
+        known = loaded;
+        // A change from before the first load, with `skipHydration`, waits nowhere yet.
+        writeAfterLoad ||=
+          !!loaded && formOfState(getPersistedSlice, loaded) !== loaded.form;
+      } else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
 
       if (resolved.migrated) {
