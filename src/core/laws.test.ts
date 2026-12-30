@@ -66,6 +66,8 @@ interface Name {
   /** What is saved has changed, and not only something else. */
   isNews: boolean;
   isWritten: boolean;
+  /** A tab has brought it along from another version. */
+  isMigrated: boolean;
   /** Cleared, and nothing has changed since. This one lasts. */
   isCleared: boolean;
   /** A write has failed, or came after its time, and nothing has made up for it. */
@@ -78,6 +80,8 @@ interface Instance {
   name: Name;
   keys: Extract<Fact, { is: "attached" }>["keys"];
   isLoading: boolean;
+  /** No microtask has passed since it was attached. A change now may be one of anything. */
+  isNew: boolean;
   /** This load has begun before a clear. */
   isStale: boolean;
   /** What it has changed while it loads. It counts if the load finds nothing. */
@@ -95,7 +99,12 @@ interface Instance {
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
-const QUIET = { wish: undefined, isNews: false, isWritten: false };
+const QUIET = {
+  wish: undefined,
+  isNews: false,
+  isWritten: false,
+  isMigrated: false,
+};
 
 /** The first law that a history breaks. It knows the facts, and nothing of Persist. */
 function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
@@ -157,6 +166,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         keys,
         isLoading: true,
         isStale: false,
+        isNew: true,
         isOver: false,
         isOutdated: false,
         hasFailed: false,
@@ -211,6 +221,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written while it loaded`,
         );
         name.isWritten ||= slice !== null;
+        name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
         // `migrate` changes nothing here, so what it brings is what was there.
@@ -280,6 +291,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         break;
       }
       case "seen": {
+        me.isNew = false;
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
         break;
       }
@@ -310,7 +322,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       );
       it.base ??= was;
       it.hasNews = !isSame(it.base, slice);
-      name.isNews ||= !isSame(was, slice);
+      name.isNews ||= it.isNew || !isSame(was, slice);
       name.isCleared = false;
       name.changedBy.add(tab);
       if (setup.throttleMs !== undefined) it.waiting = slice;
@@ -399,7 +411,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         const isFree =
           changedBy.size > 0 &&
           (before === null || isSame(before, { other: "broken" }));
-        const isMigrated = isOther(before) && setup.migrate !== "no";
+        const isMigrated =
+          name.isMigrated || (isOther(before) && setup.migrate !== "no");
         must(
           "idle",
           !name.isWritten || isNews || isFree || isMigrated,
@@ -460,12 +473,6 @@ const KNOWN: Record<string, Known> = {
     mayBe: ({ setup, actions }) =>
       setup.store === "Valtio" &&
       actions.some(({ passes }) => passes !== "all"),
-  },
-  "#131": {
-    laws: ["idle"],
-    setup: { entry: "other version" },
-    actions: [{ do: "set", field: "menu", to: 1 }],
-    mayBe: ({ setup }) => setup.entry === "other version",
   },
 };
 

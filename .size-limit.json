@@ -2,7 +2,7 @@
   {
     "name": "core",
     "path": "dist/core/index.mjs",
-    "limit": "5.35 KB",
+    "limit": "5.45 KB",
     "gzip": true
   },
   {
@@ -50,7 +50,7 @@
   {
     "name": "tanstack-form",
     "path": "dist/sources/tanstack-form.mjs",
-    "limit": "6.5 KB",
+    "limit": "6.6 KB",
     "gzip": true
   }
 ]

@@ -69,4 +69,6 @@ Without `onOutdated`, `onError` hears about it once. Either way, `getSaveStatus(
 
 When the version differs and there is no `migrate`, the saved data isn't loaded. The store keeps its defaults, and `onError` hears about it. The old data stays in the storage until something that you save changes. If you add `migrate` before that, it is still there.
 
+One moment is different: a change of *anything* in the same moment as `persistStore`, such as `store.setState({ isMobile })` on the next line, already replaces the old data. So raise `version` and add `migrate` in one step.
+
 If the old data is simply wrong, [start over for everyone](/guides/old-data#start-over-for-everyone) instead.

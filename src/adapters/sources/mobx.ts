@@ -72,6 +72,8 @@ export function persistObservable<
           // A field that the merge gave back as it was stays the object it is, such
           // as a store that this one refers to.
           const now = toJS(observable);
+          if (Array.isArray(next) && Array.isArray(observable))
+            observable.length = next.length;
           for (const key of Object.keys(next) as (keyof TState)[]) {
             const isBack =
               next[key] === given[key] && isUntouched(next[key], now[key]);

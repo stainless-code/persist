@@ -183,8 +183,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
   ) => TPersistedState | Promise<TPersistedState>;
   /**
    * Combine persisted state with current state on hydrate.
-   * @default shallow spread of persisted over current (`persistAtom` replaces
-   * instead — a spread would corrupt primitive atom values)
+   * @default shallow spread of persisted over current for objects. A list, a number, a
+   * text or a `Map` is taken as it was saved, and so is everything with `persistAtom`. A
+   * saved value of another kind than the state isn't loaded, and `onError` hears of it.
    */
   merge?: (persistedState: unknown, currentState: TState) => TState;
   /**
@@ -856,17 +857,33 @@ export function createSessionStorage<S>(
   return createJSONStorage<S>(() => sessionStorage, options);
 }
 
+/** `[object Object]` also for an object of a class, and not for a list or a `Map`. */
+const kindOf = (value: unknown): string =>
+  Object.prototype.toString.call(value);
+
 /**
  * Default merge: shallow-spread persisted over current. Single definition
  * referenced by both the options initializer and the hydrate fallback.
+ *
+ * Only two objects have fields to spread. Any other state is taken as it was saved. A saved
+ * value of another kind can't replace an object or a list: the app would find a store that
+ * is none. It isn't loaded then, as with a broken entry.
  */
 const shallowSpreadMerge = <TState>(
   persistedState: unknown,
   currentState: TState,
-): TState => ({
-  ...currentState,
-  ...(persistedState as Partial<TState>),
-});
+): TState => {
+  const kind = kindOf(currentState);
+  if (typeof currentState !== "object" || currentState === null)
+    return persistedState as TState;
+  if (kindOf(persistedState) !== kind)
+    throw new Error(
+      "[persistStore] What is saved is another kind of value than the state. Add `merge`.",
+    );
+  return kind === "[object Object]"
+    ? { ...currentState, ...(persistedState as Partial<TState>) }
+    : (persistedState as TState);
+};
 
 /**
  * Spread `patch` into `base` skipping explicit `undefined` values, so a caller
