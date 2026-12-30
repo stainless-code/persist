@@ -62,10 +62,11 @@ const answerOf = (
   const of = (state: Look["state"]) =>
     looks.filter((look) => look.state === state);
   const names = (some: Look[]) => some.map(({ name }) => name).join(", ");
-  const [failed, waiting, partly, empty] = [
+  const [failed, waiting, partly, unsure, empty] = [
     of("failed"),
     of("waiting"),
     of("partly"),
+    of("unsure"),
     of("empty"),
   ];
   if (failed.length > 0) {
@@ -84,6 +85,12 @@ const answerOf = (
     return {
       answer: <b class="wait">Almost.</b>,
       sub: `${names(partly)}: ${partly[0]!.short}.`,
+    };
+  }
+  if (unsure.length > 0) {
+    return {
+      answer: <b class="wait">Can’t say yet.</b>,
+      sub: `${names(unsure)}: changed right when Persist was attached. Reload once to see.`,
     };
   }
   if (empty.length === looks.length) {
@@ -465,7 +472,7 @@ export const Panel = ({
                       class={
                         look.state === "failed"
                           ? "bad"
-                          : ["waiting", "partly"].includes(look.state)
+                          : ["waiting", "partly", "unsure"].includes(look.state)
                             ? "wait"
                             : ""
                       }
