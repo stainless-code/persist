@@ -95,15 +95,7 @@ An old tab doesn't overwrite what a newer version of your app has saved. [Ask pe
 
 A tab that finds nothing in the storage keeps what it has, and its next change saves all of it again. With `crossTab`, you can say what it does instead.
 
-**After a logout,** load the page anew. Then nothing is left in memory:
-
-```ts
-persistStore(store, {
-  // …
-  crossTab: true,
-  onCrossTabRemove: () => location.reload(),
-});
-```
+**After a logout,** let go of the stores and load the page anew. Then nothing is left in memory. [Several users](/guides/several-users#change-the-user) has the lines for it, also for a login, and for each storage. They don't need `crossTab`.
 
 **With [`skipPersist`](/guides/save-a-part#dont-save-the-defaults),** another tab also removes the entry when its state is back to the defaults. Then put them back here, too:
 
