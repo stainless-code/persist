@@ -52,4 +52,4 @@ Set it. Without `onError`, you see the error in the console during development, 
 
 ## Change options later
 
-`saved.setOptions({ … })` replaces options while the app runs. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start.
+`saved.setOptions({ … })` replaces options while the app runs. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and another one throws an error. With another name, the state of now would be saved there. For another user, [let go of the store and attach it again](/guides/several-users). The same moves a store to another storage: it keeps its state, and if nothing is saved in the new one yet, the next change saves it there.

@@ -32,8 +32,8 @@ The browser saves, encrypts and compresses. Your framework reads cookies and dra
 
 ## Nothing happens behind your back
 
-- Other tabs, schemas and time limits are off until you ask for them.
-- Each store is saved because you wrote a line for it. There is no hidden list of stores.
+- Sharing changes between tabs, schemas and time limits are off until you ask for them. One protection is always on: an old tab can't overwrite [what a newer version of your app has saved](/guides/change-the-shape#a-tab-that-is-still-open).
+- Each store is saved because you wrote a line for it. Only during development, each store tells [the devtools](/guides/inspect) that it's there.
 - Nothing is written before loading has finished.
 - Each error goes to [`onError`](/concepts/load-and-save#when-something-goes-wrong), with the step in which it happened.
 

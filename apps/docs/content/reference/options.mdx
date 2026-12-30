@@ -48,7 +48,6 @@ related:
 | Option | What it does | Default |
 | --- | --- | --- |
 | `onError` | Gets each error, and `{ name, phase }`. The phase is `write`, `hydrate`, `migrate` or `crossTab` | The console during development, nothing in production |
-| `onRehydrateStorage` | Is called before loading. It may return a function that is called after it | Off |
 
 ## Several tabs and stores
 
@@ -93,7 +92,7 @@ const saved = persistStore(store, options);
 | `saved.onHydrate(listener)` | Calls you when loading starts. Returns a function to stop |
 | `saved.onFinishHydration(listener)` | Calls you when loading is over, also when it failed. Returns a function to stop |
 | `saved.clearStorage()` | Removes the entry. The state stays in memory |
-| `saved.setOptions(options)` | Changes options. `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
+| `saved.setOptions(options)` | Changes options. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
 | `saved.destroy()` | Stops listening, and writes what was still waiting |
 

@@ -48,7 +48,23 @@ const saved = persistStore(usePrefs, {
 export const prefsReady = toHydrationSignal(saved);
 ```
 
-`name`, `storage`, `partialize`, `version`, `migrate`, `merge`, `onRehydrateStorage` and `skipHydration` have the same names and do the same. What was `usePrefs.persist.rehydrate()` is now `saved.rehydrate()`.
+`name`, `storage`, `partialize`, `version`, `migrate`, `merge` and `skipHydration` have the same names and do the same. What was `usePrefs.persist.rehydrate()` is now `saved.rehydrate()`.
+
+`onRehydrateStorage` becomes two lines. Errors go to `onError`, like all others, and `onFinishHydration` calls you when loading is over, also when it failed:
+
+```ts
+// before
+onRehydrateStorage: () => (state, error) => {
+  if (error) report(error);
+  else start();
+},
+```
+
+```ts
+// after
+const saved = persistStore(usePrefs, { name: "app:prefs", storage, onError: report });
+saved.onFinishHydration(start);
+```
 
 ## From redux-persist
 
@@ -126,5 +142,5 @@ export const prefsReady = toHydrationSignal(saved);
 | `key` | `name` |
 | `pick`, `omit` | `partialize` |
 | `serializer` | [your own format](/guides/set-map-date) |
-| `beforeHydrate`, `afterHydrate` | `onRehydrateStorage` |
+| `beforeHydrate`, `afterHydrate` | `saved.onHydrate`, `saved.onFinishHydration` |
 | `debug` | `onError` |

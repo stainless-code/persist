@@ -848,13 +848,9 @@ describe("after a load", () => {
       onError: (_, { phase }) => void errors.push(phase),
     });
     isBroken = true;
-    const ends: unknown[] = [];
-    api.setOptions({
-      onRehydrateStorage: () => (_, error) => ends.push(error),
-    });
     await api.rehydrate();
     expect(errors).toEqual([]);
-    expect(ends).toEqual([undefined]);
+    expect(api.hasHydrated()).toBe(true);
     store.touch();
     expect(errors).toEqual(["write"]);
   });
@@ -1164,38 +1160,18 @@ describe("`skipPersist`", () => {
 });
 
 describe("what still writes", () => {
-  it("isn’t a new wrapper around the same storage", async () => {
+  it("is a new version or buster, once", async () => {
     const disk = createDisk();
-    const store = createSource();
-    const storage = text(disk.sync)!;
-    const api = await open(store, { storage });
-    const newer = save({ theme: "blue" }, { timestamp: Date.now() + 5 });
-    disk.entries.set("app", newer);
-    api.setOptions({ storage: text(disk.sync) });
-    store.touch();
-    expect(disk.log).toEqual([]);
-  });
-
-  it("is a new version, buster or storage", async () => {
-    const disk = createDisk();
-    const other = createDisk(disk.entries);
     const store = createSource({ theme: "dark" });
     const api = await open(store, { storage: text(disk.sync) });
     store.touch();
-    for (const options of [
-      { version: 3 },
-      { buster: "b" },
-      { storage: text(other.sync)! },
-      { name: "app" },
-      { buster: "b" },
-    ]) {
-      disk.log.length = other.log.length = 0;
+    for (const options of [{ version: 3 }, { buster: "b" }, { buster: "b" }]) {
+      disk.log.length = 0;
       api.setOptions(options);
       store.touch();
-      const isNew = "version" in options || "storage" in options;
-      if (isNew) expect([...disk.log, ...other.log]).toEqual(["set"]);
+      if ("version" in options) expect(disk.log).toEqual(["set"]);
     }
-    expect([...disk.log, ...other.log]).toEqual([]);
+    expect(disk.log).toEqual([]);
     expect(parse(disk)).toMatchObject({ version: 3, buster: "b" });
   });
 
@@ -1693,17 +1669,6 @@ describe("a look that is interrupted", () => {
     await settle();
     expect(errors).toEqual(["write"]);
     expect(retries).toBe(0);
-  });
-
-  it("by another name writes nothing under that name", async () => {
-    const { api, disk, store } = await start();
-    store.set({ theme: "of ada" });
-    await api.flush();
-    disk.entries.clear();
-    store.touch();
-    api.setOptions({ name: "bob" });
-    await settle(10);
-    expect(disk.entries.get("bob")).toBeUndefined();
   });
 
   it("by `destroy` goes on", async () => {

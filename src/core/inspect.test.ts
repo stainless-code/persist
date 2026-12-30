@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { MemoryStorage } from "../testing/memory-storage";
 import { createMockSource } from "../testing/mock-source";
@@ -116,14 +116,34 @@ describe("what the devtools see", () => {
     expect(hub()?.stores.size).toBe(0);
   });
 
-  it("is the storage in use after `setOptions`", () => {
+  it("tells plain JavaScript that `onRehydrateStorage` is gone", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const options = {
+      name: "cart",
+      storage: createJSONStorage<{ count: number }>(() => new MemoryStorage()),
+    };
+    const old = { ...options, onRehydrateStorage() {} };
+    setUp("production", true);
+    persistSource(createMockSource({ count: 0 }), old);
+    setUp("development", false);
+    persistSource(createMockSource({ count: 0 }), options);
+    expect(warn).not.toHaveBeenCalled();
+    persistSource(createMockSource({ count: 0 }), old);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![0]).toContain("onFinishHydration");
+    warn.mockRestore();
+  });
+
+  it("lets the devtools swap the storage, and nobody else", () => {
     setUp("development", true);
     const { api } = save();
     const other = createJSONStorage<{ count: number }>(
       () => new MemoryStorage(),
     )!;
-    api.setOptions({ storage: other });
     const [store] = stores();
+    const swap = { storage: other } as object;
+    expect(() => api.setOptions(swap)).toThrow("`storage`");
+    store!.api.setOptions(swap);
     expect(store?.getStorage()).toBe(other);
   });
 

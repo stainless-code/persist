@@ -67,7 +67,7 @@ const persist = persistSource(
 
 ## `PersistApi` (keep the reference)
 
-`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration`, `setOptions`, `clearStorage`, `getOptions`, `destroy`.
+`flush()` (resolves to whether the latest change is in the storage, never rejects), `getSaveStatus()` (`saved` / `saving` / `failed`), `onSaveStatus`, `rehydrate()`, `hasHydrated()`, `onHydrate`, `onFinishHydration` (also after a load that failed, errors go to `onError`), `setOptions` (throws for `name`, `storage`, `registry` and the `crossTab` options: `destroy()` and attach again), `clearStorage`, `getOptions`, `destroy`.
 
 ## Hydration signal for UI
 

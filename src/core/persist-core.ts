@@ -163,14 +163,6 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    */
   partialize?: (state: TState) => TPersistedState;
   /**
-   * Called at the start of every (re)hydrate with the pre-hydration state.
-   * Optionally returns a callback invoked when that hydrate settles —
-   * `(state, undefined)` on success, `(undefined, error)` on failure.
-   */
-  onRehydrateStorage?: (
-    state: TState,
-  ) => ((state?: TState, error?: unknown) => void) | void;
-  /**
    * Schema version stamped on every write. A stored payload with a different
    * version goes through {@link migrate} on hydrate.
    * @default 0
@@ -355,12 +347,20 @@ export interface PersistOptions<TState, TPersistedState = TState> {
 type PersistListener<S> = (state: S) => void;
 
 /**
+ * The devtools may also swap the storage, to try what a full one does.
+ * @internal
+ */
+export type InspectedApi = Omit<PersistApi<any, any>, "setOptions"> & {
+  setOptions: (options: Partial<PersistOptions<any, any>>) => void;
+};
+
+/**
  * A store as `@stainless-code/persist-devtools` sees it.
  * @internal
  */
 export interface InspectedStore {
   source: PersistableSource<any>;
-  api: PersistApi<any, any>;
+  api: InspectedApi;
   /**
    * The state before anything was loaded. Missing when nobody can say, because it changed
    * in the same moment as the store was attached.
@@ -415,13 +415,18 @@ export type SaveStatus = "saved" | "saving" | "failed";
 /** Lifecycle handle returned by `persistSource` / `persistStore` / `persistAtom`. */
 export interface PersistApi<TState, TPersistedState = TState> {
   /**
-   * Merge new options (explicit `undefined` entries are ignored). Structural
-   * options wired at create time — `registry`, `crossTab`,
-   * `crossTabEventTarget` — are NOT re-wired here: passing them after creation
-   * updates `getOptions()` but attaches no listener / registration.
+   * Replace options while the app runs. An `undefined` is ignored. `name`, `storage`,
+   * `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start, and
+   * another one throws: with another name, the state of now would be saved there. To
+   * change the user, `destroy()` this, empty the store, and attach it again.
    */
   setOptions: (
-    options: Partial<PersistOptions<TState, TPersistedState>>,
+    options: Partial<
+      Omit<
+        PersistOptions<TState, TPersistedState>,
+        "name" | "storage" | "registry" | "crossTab" | "crossTabEventTarget"
+      >
+    >,
   ) => void;
   /**
    * Write a waiting change now, and wait until the storage has it. The write starts
@@ -1073,17 +1078,22 @@ function joinInspectHub(store: InspectedStore): Inspection {
  */
 function inspect(
   source: PersistableSource<any>,
-  api: PersistApi<any, any>,
+  api: InspectedApi,
   rest?: Pick<
     InspectedStore,
     "getStorage" | "isOutdated" | "isOwnMerge" | "save"
   >,
 ): Inspection | undefined {
   try {
-    if (
-      process.env.NODE_ENV === "development" &&
-      typeof document !== "undefined"
-    ) {
+    if (process.env.NODE_ENV === "development") {
+      // TypeScript says it by itself. Plain JavaScript would wait for a call forever.
+      const options = api.getOptions();
+      if ("onRehydrateStorage" in options) {
+        console.warn(
+          `[persistStore] '${options.name}' has \`onRehydrateStorage\`, which is gone since 0.8.0. Use \`onFinishHydration\` and \`onError\`: https://stainless-code.com/persist/start/move`,
+        );
+      }
+      if (typeof document === "undefined") return undefined;
       return joinInspectHub({
         source,
         api,
@@ -1158,6 +1168,15 @@ const loading = /* @__PURE__ */ new WeakSet<object>();
 
 /** The store that a load is changing at this very moment. */
 let merging: object | undefined;
+
+/** They belong to one instance from its start to its end. `setOptions` leaves them out. */
+const FIXED_OPTIONS = [
+  "name",
+  "storage",
+  "registry",
+  "crossTab",
+  "crossTabEventTarget",
+] as const;
 
 /** What a write ends in. `unchanged`: there was nothing to write. */
 type WriteResult = boolean | "unchanged";
@@ -1830,14 +1849,9 @@ export function persistSource<TState, TPersistedState = TState>(
     return { state: stored.state, migrated: false };
   };
 
-  // Hydration-start prologue: notify start listeners and capture the optional
-  // post-rehydration callback from `onRehydrateStorage`. Either may throw —
-  // the caller's catch owns containment.
-  const beginHydration = ():
-    | ((state?: TState, error?: unknown) => void)
-    | undefined => {
+  // Either may throw: the caller's catch owns containment.
+  const beginHydration = () => {
     for (const cb of hydrationListeners) cb(source.getState());
-    return options.onRehydrateStorage?.(source.getState()) || undefined;
   };
 
   // Expiry classification (runs before version/migrate — see isStoredExpired):
@@ -1914,26 +1928,16 @@ export function persistSource<TState, TPersistedState = TState>(
     else if (!writeAfterLoad) known = { ...loaded, form, isOwed: true };
   };
 
-  // Shared finish/fail epilogue: settle the post-rehydration callback, flip
+  // Shared finish/fail epilogue: flip
   // the flag, notify finish-hydration listeners. Failed hydrate still ends
   // hydration — flip the flag or subscribe-writes stay gated forever.
   // The flag flips BEFORE the callbacks run so a throwing user callback
   // can't double-settle: the caller checks `hasHydratedFlag` and treats a
   // post-settle throw as report-only (listeners never run twice).
-  const settleHydration = (
-    postRehydrationCallback:
-      | ((state?: TState, error?: unknown) => void)
-      | undefined,
-    failure?: { error: unknown },
-  ) => {
+  const settleHydration = () => {
     hasHydratedFlag = true;
     endLoading();
     if (lookAgain) lookForNewer();
-    if (failure) {
-      postRehydrationCallback?.(undefined, failure.error);
-    } else {
-      postRehydrationCallback?.(source.getState(), undefined);
-    }
     for (const cb of finishHydrationListeners) cb(source.getState());
   };
 
@@ -2000,19 +2004,12 @@ export function persistSource<TState, TPersistedState = TState>(
     // write below capture fresh generations of their own.
     writeGeneration++;
 
-    // Assigned inside the try: a throwing `onHydrate` listener or
-    // `onRehydrateStorage` factory must land in the catch below (reported +
-    // hydration ended), not escape as an unhandled rejection from the
-    // fire-and-forget `void hydrate()` / crossTab `void api.rehydrate()` calls.
-    let postRehydrationCallback:
-      | ((state?: TState, error?: unknown) => void)
-      | undefined;
     // Distinguish a throwing user `migrate()` (phase "migrate") from storage
     // read failures (phase "hydrate") in the shared catch.
     let errorPhase: "hydrate" | "migrate" = "hydrate";
 
     try {
-      postRehydrationCallback = beginHydration();
+      beginHydration();
 
       const { name } = options;
       const start = era;
@@ -2027,14 +2024,14 @@ export function persistSource<TState, TPersistedState = TState>(
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(first)) {
         becomeOutdated();
-        settleHydration(postRehydrationCallback);
+        settleHydration();
         return;
       }
       const stored = await storage!.getItem(name);
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
-        settleHydration(postRehydrationCallback);
+        settleHydration();
         return;
       }
       if (!isReload && start === era) rememberStart(stored);
@@ -2060,7 +2057,7 @@ export function persistSource<TState, TPersistedState = TState>(
         if (currentVersion !== hydrationVersion) return;
         if (start === era && isNewer(stamp)) {
           becomeOutdated();
-          settleHydration(postRehydrationCallback);
+          settleHydration();
           return;
         }
       }
@@ -2087,7 +2084,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // A version nobody can migrate says nothing here: its error is told already.
       if (resolved.state !== undefined) inspection?.tell("loaded");
       else if (!live) inspection?.tell(expired ? "expired" : "empty");
-      settleHydration(postRehydrationCallback);
+      settleHydration();
       // Re-schedule the write this hydrate cancelled on entry, OR a user
       // setState that the subscribe gate dropped during the async window: the
       // state it captured is still the current state (post-merge), and dropping
@@ -2096,14 +2093,14 @@ export function persistSource<TState, TPersistedState = TState>(
     } catch (error: unknown) {
       if (currentVersion !== hydrationVersion) return;
       reportError(error, errorPhase);
-      // A throw AFTER settleHydration (a throwing finish listener or
-      // post-rehydration callback) is report-only: `hasHydratedFlag` is this
+      // A throw AFTER settleHydration (a throwing finish listener)
+      // is report-only: `hasHydratedFlag` is this
       // invocation's settled-sentinel (the version guard above excludes a
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
       if (hasHydratedFlag) return scheduleWaitingWrite();
       try {
-        settleHydration(postRehydrationCallback, { error });
+        settleHydration();
       } catch (settleError) {
         reportError(settleError, "hydrate");
       } finally {
@@ -2118,26 +2115,37 @@ export function persistSource<TState, TPersistedState = TState>(
   // reference is safe.
   const unregisterClear = options.registry?.register(() => api.clearStorage());
 
+  /** Any option, also the storage, which the devtools swap to try what a full one does. */
+  const change = (
+    newOptions: Partial<PersistOptions<TState, TPersistedState>>,
+  ) => {
+    // Skip explicit `undefined` entries so `{ merge: undefined }` can't
+    // clobber the default — only real values win.
+    const isOtherVersion =
+      newOptions.version !== undefined &&
+      newOptions.version !== options.version;
+    if (isOtherVersion) {
+      hasLoaded = isOutdated = isAskingStart = false;
+      accepted = latestQuestion = undefined;
+      era++;
+    }
+    options = mergeDefined(options, newOptions);
+    if (newOptions.storage) {
+      storage = newOptions.storage;
+    }
+  };
+
   const api: PersistApi<TState, TPersistedState> = {
     setOptions(newOptions) {
-      // Skip explicit `undefined` entries so `{ merge: undefined }` can't
-      // clobber the default — only real values win.
-      const next = newOptions.storage;
-      const isOther = (key: "name" | "version") =>
-        newOptions[key] !== undefined && newOptions[key] !== options[key];
-      // A wrapper around the same place, as the devtools use it, is no other one.
-      const isOtherPlace =
-        next !== undefined && (next.raw ?? next) !== (storage?.raw ?? storage);
-      if (isOther("name") || isOther("version") || isOtherPlace) {
-        hasLoaded = isOutdated = isAskingStart = false;
-        accepted = latestQuestion = undefined;
-        era++;
+      const other: Partial<PersistOptions<TState, TPersistedState>> =
+        newOptions;
+      for (const key of FIXED_OPTIONS) {
+        if (other[key] === undefined || other[key] === options[key]) continue;
+        throw new Error(
+          `[persistStore] \`${key}\` of '${options.name}' is fixed from the start. Call destroy(), then attach the store again: https://stainless-code.com/persist/guides/several-users`,
+        );
       }
-      if (isOtherPlace || isOther("name")) known = undefined;
-      options = mergeDefined(options, newOptions);
-      if (newOptions.storage) {
-        storage = newOptions.storage;
-      }
+      change(newOptions);
     },
     async flush() {
       let hasWaited = false;
@@ -2227,15 +2235,19 @@ export function persistSource<TState, TPersistedState = TState>(
     },
   };
 
-  inspection = inspect(source, api, {
-    getStorage: () => storage,
-    isOutdated: () => isOutdated,
-    isOwnMerge: () => options.merge !== shallowSpreadMerge,
-    save() {
-      known = undefined;
-      if (hasHydratedFlag) writeSafe();
+  inspection = inspect(
+    source,
+    { ...api, setOptions: change },
+    {
+      getStorage: () => storage,
+      isOutdated: () => isOutdated,
+      isOwnMerge: () => options.merge !== shallowSpreadMerge,
+      save() {
+        known = undefined;
+        if (hasHydratedFlag) writeSafe();
+      },
     },
-  });
+  );
 
   knowStart(NOTHING.at);
   // After the devtools know the store, so that they hear of the first load too.

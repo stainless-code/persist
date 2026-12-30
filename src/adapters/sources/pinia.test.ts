@@ -387,9 +387,9 @@ describe("what an app had before it could use IndexedDB", () => {
       partialize: (state) => ({
         todos: state.todos.filter((todo) => todo !== store.todos[store.draft]),
       }),
-      onRehydrateStorage: () => (state) => {
-        if (state) state.ready = true;
-      },
+    });
+    persist.onFinishHydration((state) => {
+      state.ready = true;
     });
     await waitForHydration(persist.hasHydrated);
     expect(store.ready).toBe(true);

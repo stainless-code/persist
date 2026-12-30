@@ -222,18 +222,6 @@ describe("a tab that is older than what is saved", () => {
     expect(heard).toEqual([]);
   });
 
-  it("starts anew with another name", async () => {
-    const { api, source } = await open();
-    source.setState(() => ({ notes: ["x"] }));
-    saveNewer();
-    tell();
-    await settle();
-    api.setOptions({ name: "notes:bob" });
-    source.setState(() => ({ notes: ["bob"] }));
-    expect(memory.getItem("notes:bob")).toContain("bob");
-    expect(api.getSaveStatus()).toBe("saved");
-  });
-
   it("listens to nothing after `destroy`", async () => {
     let listening = 0;
     const add = page.addEventListener.bind(page);
@@ -467,19 +455,7 @@ describe("a tab that is older than what is saved", () => {
     expect(api.hasHydrated()).toBe(true);
   });
 
-  it("starts anew with another storage, and says nothing after `destroy`", async () => {
-    const { api, heard, source } = await open();
-    source.setState(() => ({ notes: ["x"] }));
-    const other = new MemoryStorage();
-    other.setItem("notes", '{"state":{"notes":["bob"]},"version":2}');
-    api.setOptions({
-      storage: createStorage<Notes>(() => other, jsonCodec()),
-      migrate: (state) => state as Notes,
-    });
-    await api.rehydrate();
-    expect(source.getState()).toEqual({ notes: ["bob"] });
-    expect(heard).toEqual([]);
-
+  it("says nothing after `destroy`", async () => {
     const late = await open({ skipHydration: true }, slow(20));
     await late.api.rehydrate();
     late.source.setState(() => ({ notes: ["y"] }));
@@ -623,44 +599,6 @@ describe("a tab that is older than what is saved", () => {
     source.setState(() => ({ notes: ["mine"] }));
     expect(heard).toEqual([]);
     expect(saved().state).toEqual({ notes: ["mine"] });
-  });
-
-  it("doesn’t mix up two storages when one is swapped during a save", async () => {
-    const other = new MemoryStorage();
-    other.setItem(
-      "notes",
-      '{"state":{"notes":["b"]},"version":2,"timestamp":1}',
-    );
-    const { api, heard, source } = await open(
-      { migrate: (state) => state as Notes, skipHydration: true },
-      overlapping(0, 10),
-    );
-    await api.rehydrate();
-    source.setState(() => ({ notes: ["a"] }));
-    api.setOptions({ storage: createStorage<Notes>(() => other, jsonCodec()) });
-    await wait(20);
-    await api.rehydrate();
-    expect(heard).toEqual([]);
-    expect(source.getState()).toEqual({ notes: ["b"] });
-  });
-
-  it("goes on when a load began before the first save under another name", async () => {
-    const { api, heard, source } = await open(
-      { onError: () => {}, skipHydration: true },
-      overlapping(10, 5),
-    );
-    await api.rehydrate();
-    memory.setItem(
-      "notes:2",
-      '{"state":{"notes":["b"]},"version":2,"timestamp":1}',
-    );
-    api.setOptions({ name: "notes:2" });
-    source.setState(() => ({ notes: ["mine"] }));
-    await api.rehydrate();
-    source.setState(() => ({ notes: ["mine", "too"] }));
-    await wait(20);
-    expect(heard).toEqual([]);
-    expect(JSON.parse(memory.getItem("notes:2")!).version).toBe(1);
   });
 
   it("looks again when it heard of a newer tab before the start was known", async () => {
