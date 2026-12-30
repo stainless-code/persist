@@ -39,6 +39,8 @@ This protects data on the disk. It doesn't protect it from a script that runs in
 
 With the wrong key, nothing is loaded, and `onError` gets the error.
 
+Where the browser can't encrypt, such as on a page over plain `http`, nothing is saved, and `onError` hears of it. It never ends up in localStorage as plain text.
+
 ## Compress
 
 ```ts

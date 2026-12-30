@@ -23,6 +23,15 @@ related:
 | `name` | The key in the storage. Each store needs its own | You have to give it |
 | `storage` | [Where it is saved](/storage) | JSON in localStorage |
 
+Persist never swaps the storage you have chosen for another one. If the browser blocks it, or can't make it, the function that makes it returns `undefined`. Then nothing is saved, and `onError` hears of it. To save in localStorage in one place and somewhere else in another, leave the option out:
+
+```ts
+persistStore(store, {
+  name: "app:prefs",
+  ...(isNative && { storage: createMmkvStorage() }),
+});
+```
+
 ## What is saved
 
 | Option | What it does | Default |

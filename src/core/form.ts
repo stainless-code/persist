@@ -48,8 +48,9 @@ export interface PersistFormOptions<
    */
   fields: readonly TField[];
   /**
-   * Where the draft is saved.
-   * @default JSON in `localStorage`
+   * Where the draft is saved. With `undefined`, such as from a storage that can't be made
+   * here, nothing is saved, and `onError` hears of it.
+   * @default JSON in `localStorage`, when it is left out
    */
   // oxlint-disable-next-line typescript/no-explicit-any -- a storage made without a type argument has to fit
   storage?: PersistStorage<any>;
@@ -105,13 +106,14 @@ export function persistFormSource<
   TField extends keyof TValues & string,
 >(
   form: FormSource<TValues>,
-  {
-    fields,
-    storage = createJSONStorage(() => localStorage),
-    ...options
-  }: PersistFormOptions<TValues, TField>,
+  { fields, ...options }: PersistFormOptions<TValues, TField>,
 ): PersistApi<Pick<TValues, TField>> {
   type Draft = Pick<TValues, TField>;
+  // Known here too, as the draft of a form that was closed while it was sent goes later.
+  const storage =
+    "storage" in options
+      ? options.storage
+      : createJSONStorage<any>(() => localStorage);
   const pick = (values: Partial<TValues>): Draft =>
     copy(
       Object.fromEntries(fields.map((field) => [field, values[field]])),
@@ -313,7 +315,7 @@ export function persistFormSource<
     },
     {
       ...options,
-      storage,
+      ...(storage && { storage }),
       crossTab: false,
       // JSON has no `undefined`, and a cleared field would come back with its default.
       partialize: (values) =>
