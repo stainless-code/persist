@@ -125,6 +125,35 @@ for (const [name, wrap] of Object.entries(wrappers)) {
   }
 
   describe(name, () => {
+    it("stays deleted, when other things have changed just before", async () => {
+      const storage = createJSONStorage<{ text: string }>(() => wrap(memory))!;
+      const source = createMockSource({ text: "", other: 0 });
+      const saved = persistSource(source, {
+        name: "app",
+        storage,
+        partialize: ({ text }) => ({ text }),
+      });
+      await saved.flush();
+      source.setState((state) => ({ ...state, text: "secret" }));
+      await settle();
+      expect(memory.getItem("app")).not.toBeNull();
+      // Each of them looks whether the storage still has the entry.
+      source.setState((state) => ({ ...state, other: 1 }));
+      source.setState((state) => ({ ...state, other: 2 }));
+      void storage.removeItem("app");
+      await settle();
+      expect(memory.getItem("app")).toBeNull();
+      saved.destroy();
+    });
+
+    it("asks at once if no save is on its way, so before a removal", async () => {
+      const storage = wrap(memory);
+      await storage.setItem("k", "there");
+      const reads = [storage.getItem("k"), storage.getItem("k")];
+      void storage.removeItem("k");
+      expect(await Promise.all(reads)).toEqual(["there", "there"]);
+    });
+
     it("still removes at once, if the storage does", () => {
       const storage = wrap(memory);
       memory.setItem("k", "there");

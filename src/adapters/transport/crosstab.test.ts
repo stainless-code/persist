@@ -1,10 +1,24 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 
-import { persistSource } from "../../core/persist-core";
-import type { PersistStorage, StorageValue } from "../../core/persist-core";
+import { IDBFactory } from "fake-indexeddb";
+
+import {
+  createJSONStorage,
+  createPersistRegistry,
+  persistSource,
+} from "../../core/persist-core";
+import type {
+  PersistStorage,
+  StateStorage,
+  StorageValue,
+} from "../../core/persist-core";
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
+import { MemoryStorage } from "../../testing/memory-storage";
 import { createMockSource } from "../../testing/mock-source";
 import { waitForHydration } from "../../testing/wait-for-hydration";
+import { createCompressedStorage } from "../backends/compressed";
+import { createEncryptedStorage } from "../backends/encrypted";
+import { idbStateStorage } from "../backends/idb";
 import { createBroadcastCrossTab } from "./crosstab";
 
 function createSharedAsyncStorage<S>(
@@ -309,4 +323,202 @@ describe("createBroadcastCrossTab", () => {
   });
 
   itImportsOnlyFromCore(new URL("./crosstab.ts", import.meta.url));
+});
+
+describe("a removal, for the other tabs", () => {
+  interface State {
+    text: string;
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const encrypted = async (backend: StateStorage) => {
+    const key = await crypto.subtle.generateKey(
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"],
+    );
+    return createEncryptedStorage(() => backend, { key })!;
+  };
+  const compressed = async (backend: StateStorage) =>
+    createCompressedStorage(() => backend)!;
+  const wrappers: Record<
+    string,
+    (backend: StateStorage) => Promise<StateStorage>
+  > = {
+    "a storage as it is": async (backend) => backend,
+    "an encrypted one": encrypted,
+    "a compressed one": compressed,
+    "one that is both": async (backend) => encrypted(await compressed(backend)),
+    IndexedDB: async () => {
+      return idbStateStorage([`removals-${Math.random()}`, "entries"]);
+    },
+  };
+
+  const before = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  beforeAll(() => {
+    Object.defineProperty(globalThis, "indexedDB", {
+      configurable: true,
+      value: new IDBFactory(),
+    });
+  });
+  afterAll(() => {
+    if (before) Object.defineProperty(globalThis, "indexedDB", before);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  });
+
+  const open = async (wrap: (typeof wrappers)[string]) => {
+    const channelName = `removal-${Math.random()}`;
+    const { postMessage } = BroadcastChannel.prototype;
+    const sent: string[] = [];
+    // Bun hears a message only later. What counts is what was sent before the page goes.
+    BroadcastChannel.prototype.postMessage = function (message) {
+      sent.push(`${message.key} ${message.newValue ?? "is removed"}`);
+      postMessage.call(this, message);
+    };
+    const tabs = createBroadcastCrossTab<State>({ channelName })!;
+    const backend = await wrap(new MemoryStorage());
+    const bare = createJSONStorage<State>(() => backend)!;
+    return {
+      bare,
+      sent,
+      storage: tabs.wrap(bare),
+      close: () => {
+        tabs.close();
+        BroadcastChannel.prototype.postMessage = postMessage;
+      },
+    };
+  };
+
+  for (const [name, wrap] of Object.entries(wrappers)) {
+    describe(`in ${name}`, () => {
+      it("is sent before `clearAll` is over, as the page may be left then", async () => {
+        for (const isJustChanged of [false, true]) {
+          const { close, sent, storage } = await open(wrap);
+          const registry = createPersistRegistry();
+          const source = createMockSource<State>({ text: "" });
+          const saved = persistSource(source, {
+            name: "app",
+            storage,
+            registry,
+          });
+          await saved.flush();
+          source.setState(() => ({ text: "secret" }));
+          if (!isJustChanged) await settle();
+          sent.length = 0;
+          await registry.clearAll();
+          expect(sent.at(-1)).toBe("app is removed");
+          await settle();
+          expect(await storage.getItem("app")).toBeNull();
+          saved.destroy();
+          close();
+        }
+      });
+
+      it("is sent when this tab hasn’t saved it, also during the load", async () => {
+        for (const isLoaded of [false, true]) {
+          const { bare, close, sent, storage } = await open(wrap);
+          await bare.setItem("app", { state: { text: "secret" }, version: 0 });
+          const registry = createPersistRegistry();
+          const saved = persistSource(createMockSource<State>({ text: "" }), {
+            name: "app",
+            storage,
+            registry,
+          });
+          if (isLoaded) await saved.flush();
+          await registry.clearAll();
+          expect(sent).toEqual(["app is removed"]);
+          expect(await bare.getItem("app")).toBeNull();
+          saved.destroy();
+          close();
+        }
+      });
+
+      it("isn’t sent when there was nothing", async () => {
+        const { close, sent, storage } = await open(wrap);
+        await storage.removeItem("app");
+        await storage.setItem("app", { state: { text: "" }, version: 0 });
+        await storage.removeItem("app");
+        await storage.removeItem("app");
+        await settle();
+        expect(sent).toEqual(["app 1", "app is removed"]);
+        close();
+      });
+    });
+  }
+
+  it("isn’t sent when it fails, and only the one who asked hears of that", async () => {
+    const { close, sent, storage } = await open(async () => ({
+      getItem: () => '{"state":{"text":"there"},"version":0}',
+      setItem() {},
+      removeItem: () => Promise.reject(new Error("blocked")),
+    }));
+    await expect(Promise.resolve(storage.removeItem("app"))).rejects.toThrow(
+      "blocked",
+    );
+    await settle();
+    expect(sent).toEqual([]);
+    close();
+  });
+
+  it("is sent when nobody can read what is there", async () => {
+    const { close, sent, storage } = await open(async () => ({
+      getItem: () => {
+        throw new Error("unreadable");
+      },
+      setItem() {},
+      removeItem() {},
+    }));
+    await storage.removeItem("app");
+    expect(sent).toEqual(["app is removed"]);
+    close();
+  });
+
+  it("makes no loop, when each tab answers it with another one", async () => {
+    for (const [name, wrap] of Object.entries(wrappers)) {
+      const backend = await wrap(new MemoryStorage());
+      const channelName = `loop-${Math.random()}`;
+      const heard: string[] = [];
+      const start = (tab: string, isSkipping: boolean) => {
+        const tabs = createBroadcastCrossTab<State>({ channelName })!;
+        const registry = createPersistRegistry();
+        const source = createMockSource<State>({ text: "" });
+        const saved = persistSource(source, {
+          name: "app",
+          storage: tabs.wrap(createJSONStorage<State>(() => backend)!),
+          crossTab: true,
+          crossTabEventTarget: tabs.crossTabEventTarget,
+          registry,
+          ...(isSkipping && { skipPersist: ({ text }: State) => text === "" }),
+          onCrossTabRemove: () => {
+            heard.push(tab);
+            if (heard.length > 20) return;
+            if (isSkipping) return source.setState(() => ({ text: "" }));
+            // Loads the page anew, and that clears everything as it starts.
+            saved.destroy();
+            tabs.close();
+            void start(tab, false).registry.clearAll();
+          },
+        });
+        return { registry, saved, source, tabs };
+      };
+      for (const isSkipping of [true, false]) {
+        heard.length = 0;
+        const [one, two] = [start("one", isSkipping), start("two", isSkipping)];
+        await Promise.all([one.saved.flush(), two.saved.flush()]);
+        one.source.setState(() => ({ text: "x" }));
+        await settle();
+        expect(two.source.state.text).toBe("x");
+        two.source.setState(() => ({ text: "y" }));
+        await settle();
+        if (isSkipping) one.source.setState(() => ({ text: "" }));
+        else await one.registry.clearAll();
+        await settle();
+        await settle();
+        expect(heard, `${name}, skipping: ${isSkipping}`).toEqual(["two"]);
+        for (const { saved, tabs } of [one, two]) {
+          saved.destroy();
+          tabs.close();
+        }
+      }
+    }
+  });
 });
