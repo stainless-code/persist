@@ -104,7 +104,10 @@ interface Instance {
   waiting?: Slice;
   isOver: boolean;
   isOutdated: boolean;
-  /** What is saved isn't what it was before the first change since a rest, a load or a clear. */
+  /**
+   * What is saved isn't what it was before the first change since a rest, a load, a clear
+   * or a save of its own.
+   */
   hasNews: boolean;
   base?: Slice;
   /** Its app has changed something that is saved here, or has cleared it, ever. */
@@ -308,6 +311,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           `${text(slice)} was written over an entry that couldn't be read`,
         );
         me.misses = 0;
+        // Whoever goes back to it has no news, and the change of another tab stays.
+        if (slice && !isMigration) me.base = slice as Slice;
         name.isMigrated ||= isMigration;
         if (me.waiting && has(slice, me.waiting)) me.waiting = undefined;
         const { before } = name;
@@ -625,6 +630,18 @@ const KNOWN: Record<string, Known> = {
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a change back to its own last save, over a newer one of another tab": {
+    setup: { tabs: "two", throttleMs: 50 },
+    actions: [
+      { do: "set", tab: 1, field: "a", to: 1 },
+      { do: "wait", ms: 50 },
+      { do: "set", tab: 1, field: "a", to: 3 },
+      { do: "set", field: "a", to: 3 },
+      { do: "destroy" },
+      { do: "set", tab: 1, field: "a", to: 1 },
+      { do: "destroy", tab: 1 },
+    ],
+  },
   "a change while the start is being saved after a failed read": {
     setup: { storage: "coded", reactsTo: "error" },
     actions: [
