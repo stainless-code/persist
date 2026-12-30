@@ -21,7 +21,12 @@ import {
 import { persistStore as persistTanStack } from "../src/adapters/sources/tanstack-store";
 import { persistProxy } from "../src/adapters/sources/valtio";
 import { persistStore as persistZustand } from "../src/adapters/sources/zustand";
-import { createPersistRegistry, createStorage, jsonCodec } from "../src/core";
+import {
+  createPersistRegistry,
+  createSessionStorage,
+  createStorage,
+  jsonCodec,
+} from "../src/core";
 import type { PersistApi, PersistOptions, StateStorage } from "../src/core";
 import { until } from "../src/testing/until";
 
@@ -64,7 +69,13 @@ const handle = (
   get state() {
     return read();
   },
-  setState: (update) => change(update(read())),
+  setState: (update) => {
+    const all = read();
+    const gone = Object.fromEntries(
+      Object.keys(all).map((field) => [field, undefined]),
+    );
+    change({ ...gone, ...update(all) });
+  },
   persist,
 });
 
@@ -171,7 +182,10 @@ const STORAGES: Record<string, () => StateStorage> = {
 
 const opened: PersistApi<any, any>[] = [];
 const channels: BroadcastChannel[] = [];
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+});
 afterEach(() => {
   for (const channel of channels.splice(0)) channel.close();
   for (const api of opened.splice(0)) api.destroy();
@@ -181,43 +195,67 @@ interface Page {
   user: string;
   cart: Handle;
   prefs: Handle;
+  filters: Handle;
   /** Where it has gone, and what it has said before that. */
   went: string[];
+  /** Whether something else is on the screen in place of the page. */
+  isGone: () => boolean;
   has: (name: string) => Promise<State | undefined>;
   add: (item: string) => void;
   /** Another page comes back from memory with the back button, or it doesn't. */
   goBack: (persisted: boolean) => void;
   onLogin: () => Promise<void>;
   logout: () => Promise<void>;
+  /** The guest's cart is taken along. */
+  taken: Promise<void>;
 }
 interface PageOptions extends Partial<Options> {
   make?: () => Handle;
   backend?: StateStorage;
+  endSession?: () => Promise<void>;
+  /** For a page that is still busy with the storage. */
+  isStillLoading?: boolean;
 }
+const PAGE = [
+  "const registry =",
+  "async function onLogin()",
+  "async function clearAndGo()",
+  "async function takeGuestCart()",
+];
 /** Loads the page of this user in a tab. The old one lives on, as in a browser. */
 const load = async (
-  user: string | undefined,
+  user: string | undefined | Promise<string>,
   {
     make = STORES.Zustand!,
     backend = localStorage,
+    endSession = async () => {},
+    isStillLoading = false,
     ...options
   }: PageOptions = {},
 ): Promise<Page> => {
-  const [cart, prefs] = [make(), make()];
+  const [cart, prefs, filters] = [make(), make(), make()];
   const storage = createStorage<any>(() => backend, jsonCodec())!;
   const went: string[] = [];
-  let show!: (event: { persisted: boolean }) => void;
+  const screen: string[] = [];
+  const listeners: Record<string, (event: { persisted: boolean }) => void> = {};
   const scope = {
     cart,
     prefs,
+    filters,
     storage,
     createPersistRegistry,
+    createSessionStorage,
     currentUser: () => user,
+    endSession,
     location: {
       assign: (to: string) => went.push(to),
       reload: () => went.push("reload"),
     },
-    addEventListener: (_: string, listener: typeof show) => (show = listener),
+    document: {
+      body: { replaceChildren: (text: string) => screen.push(text) },
+    },
+    addEventListener: (type: string, listener: (typeof listeners)[string]) =>
+      (listeners[type] = listener),
     BroadcastChannel: class extends BroadcastChannel {
       constructor(name: string) {
         super(name);
@@ -237,28 +275,55 @@ const load = async (
       return api;
     },
   };
-  const code = [
-    example("const registry ="),
-    example("async function onLogin()"),
-    example("async function clearAndGo()"),
-    example("async function takeGuestCart()"),
-    "return { user, onLogin, logout };",
-  ].join("\n");
+  let code = PAGE.map(example).join("\n");
+  // Nobody waits for it on the page, and a test has to.
+  const call = /^takeGuestCart\(\);$/m;
+  expect(code).toMatch(call);
+  code = code.replace(call, "const taken = takeGuestCart();");
+  // What the page says for a `currentUser` that asks the server.
+  if (user instanceof Promise)
+    code = code.replace("currentUser() ??", "(await currentUser()) ??");
   const page = await new Function(
     ...Object.keys(scope),
-    `return (async () => { ${code} })();`,
+    `return (async () => { ${code}\nreturn { user, onLogin, logout, taken }; })();`,
   )(...Object.values(scope));
+  if (!isStillLoading) await page.taken;
   await settle();
   return {
     ...page,
     cart,
     prefs,
+    filters,
     went,
+    isGone: () => screen.length > 0,
     has: async (name) => (await storage.getItem(name))?.state,
-    add: (item) => cart.setState(({ items }) => ({ items: [...items, item] })),
-    goBack: (persisted) => show({ persisted }),
+    add: (item) =>
+      cart.setState((all) => ({ ...all, items: [...all.items, item] })),
+    goBack: (persisted) => listeners["pageshow"]?.({ persisted }),
   };
 };
+/** Holds back what is asked for until it is opened. */
+const gate = () => {
+  let open!: () => void;
+  const isOpen = new Promise<void>((resolve) => (open = resolve));
+  return { isOpen, open };
+};
+/** A storage of your own, which does each call by itself, as a server does. */
+const own = ({
+  read = () => Promise.resolve() as Promise<unknown>,
+  save = 0,
+  name: held = "",
+} = {}): StateStorage => ({
+  async getItem(name) {
+    if (name.endsWith(held)) await read();
+    return localStorage.getItem(name);
+  },
+  async setItem(name, raw) {
+    if (save > 0) await settle(save);
+    localStorage.setItem(name, raw);
+  },
+  removeItem: async (name) => localStorage.removeItem(name),
+});
 
 describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
   describe.each(Object.entries(STORAGES))("in %s", (_storage, open) => {
@@ -274,6 +339,7 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
         ada.add("ada's last");
         await ada.onLogin();
         expect(ada.went).toEqual(["/"]);
+        expect(ada.isGone()).toBe(true);
         const bea = await load("bea", options);
         expect([bea.cart.state, bea.prefs.state]).toEqual([empty(), empty()]);
         bea.add("bea's");
@@ -298,6 +364,7 @@ describe.each(Object.entries(STORES))("the guide with %s", (_, make) => {
       ada.add("in the middle of it");
       await left;
       expect(ada.went).toEqual(["/login"]);
+      expect(ada.isGone()).toBe(true);
       ada.add("ada's answer");
       ada.prefs.setState(() => ({ theme: "dark" }));
       await settle(20);
@@ -376,6 +443,7 @@ describe("another tab", () => {
     await one.onLogin();
     await until(() => two.went.length === 1);
     expect(two.went).toEqual(["reload"]);
+    expect(two.isGone()).toBe(true);
     // The server says who is logged in, and that is Bea by now.
     two.add("bea's, from the server");
     await settle();
@@ -398,18 +466,197 @@ describe("another tab", () => {
         await settle(80);
         clearInterval(busy);
         expect(two.went).toEqual(["reload"]);
+        expect(two.isGone()).toBe(true);
         expect(left()).toEqual([]);
       }
     },
   );
 });
 
-it("loads a page anew that the back button brings back from memory", async () => {
+it("lets go of a page that the back button brings back from memory, and loads it anew", async () => {
   const page = await load("ada");
+  page.add("ada's");
   page.goBack(false);
+  await settle();
   expect([...page.went]).toEqual([]);
+  expect(page.isGone()).toBe(false);
   page.goBack(true);
+  await settle();
   expect([...page.went]).toEqual(["reload"]);
+  expect(page.isGone()).toBe(true);
+  // By now, the server answers for somebody else.
+  page.add("bea's, from the server");
+  await settle();
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+});
+
+it("lets go of a tab that somebody else logs in under, while it asks who is logged in", async () => {
+  const one = await load("ada");
+  one.add("ada's");
+  let answer!: (user: string) => void;
+  const opening = load(new Promise<string>((resolve) => (answer = resolve)));
+  await one.onLogin();
+  await settle(20);
+  // The server had been asked before the login.
+  answer("ada");
+  const two = await opening;
+  expect([...two.went]).toEqual(["reload"]);
+  expect(two.isGone()).toBe(true);
+  two.add("bea's, from the server");
+  await settle();
+  expect((await two.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+});
+
+it("keeps what is in `sessionStorage` for its user, and removes it at a logout", async () => {
+  const ada = await load("ada");
+  ada.filters.setState(() => ({ items: ["ada's filter"] }));
+  await ada.onLogin();
+  const bea = await load("bea");
+  expect(bea.filters.state).toEqual(empty());
+  const again = await load("ada");
+  expect(again.filters.state.items).toEqual(["ada's filter"]);
+  await again.logout();
+  expect((await load("ada")).filters.state).toEqual(empty());
+});
+
+it("removes all, though somebody logs in in another tab while the server ends the session", async () => {
+  const server = gate();
+  const one = await load("ada", { endSession: () => server.isOpen });
+  const two = await load("ada");
+  one.add("ada's");
+  const logout = one.logout();
+  await settle(20);
+  // No tab hears of it while the session is still there.
+  expect([...two.went]).toEqual([]);
+  await two.onLogin();
+  await settle(20);
+  expect([...one.went]).toEqual([]);
+  server.open();
+  await logout;
+  await settle();
+  expect(left()).toEqual([]);
+  expect([...one.went]).toEqual(["/login", "reload"]);
+});
+
+it("keeps all when the session can't be ended, and the next click tries again", async () => {
+  let isDown = true;
+  const page = await load("ada", {
+    async endSession() {
+      if (isDown) throw new Error("offline");
+    },
+  });
+  page.add("ada's");
+  await expect(page.logout()).rejects.toThrow("offline");
+  expect([...page.went]).toEqual([]);
+  expect(page.isGone()).toBe(false);
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["ada's"]);
+  isDown = false;
+  await page.logout();
+  expect([...page.went]).toEqual(["/login"]);
+  expect(left()).toEqual([]);
+});
+
+it("removes also what is still on its way at a logout, in a storage of your own", async () => {
+  const page = await load("ada", { backend: own({ save: 100 }) });
+  page.add("ada's");
+  await page.logout();
+  await settle(150);
+  expect(left()).toEqual([]);
+});
+
+it("saves at a login what was changed while a store still loaded", async () => {
+  const storage = gate();
+  const page = await load("ada", {
+    backend: own({ read: () => storage.isOpen }),
+    isStillLoading: true,
+  });
+  page.add("while it loads");
+  const login = page.onLogin();
+  await settle();
+  storage.open();
+  await login;
+  expect((await page.has("app:cart:ada"))?.items).toEqual(["while it loads"]);
+});
+
+it("keeps the guest's cart when the page is let go while it is read", async () => {
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const storage = gate();
+  const ada = await load("ada", {
+    backend: own({ read: () => storage.isOpen, name: ":guest" }),
+    isStillLoading: true,
+  });
+  await settle();
+  ada.goBack(true);
+  await settle();
+  storage.open();
+  await ada.taken;
+  expect((await ada.has("app:cart:guest"))?.items).toEqual(["the guest's"]);
+});
+
+it("takes a guest's cart into a cart with more in it", async () => {
+  const before = await load("bea");
+  before.cart.setState((all) => ({ ...all, theme: "a coupon" }));
+  await before.onLogin();
+  const guest = await load(undefined);
+  guest.add("the guest's");
+  await guest.onLogin();
+  const bea = await load("bea");
+  expect(bea.cart.state).toEqual({
+    items: ["the guest's"],
+    theme: "a coupon",
+  });
+});
+
+it("runs in React Native without the lines that the page names", async () => {
+  const user = { name: "ada" };
+  const cart = STORES["TanStack Store"]!();
+  const reloads: string[] = [];
+  const code = PAGE.map(example)
+    .join("\n")
+    .split("\n")
+    .filter((line) => !/tabs|pageshow|document|filters/.test(line))
+    .join("\n")
+    .replaceAll(/location\.assign\(.*\)/g, "reloadAppAsync()")
+    .replace(/^takeGuestCart\(\);$/m, "const taken = takeGuestCart();");
+  const scope = {
+    cart,
+    prefs: STORES["TanStack Store"]!(),
+    Store: class {
+      constructor(state: Partial<State>) {
+        const store = STORES["TanStack Store"]!();
+        store.setState(() => state);
+        return store;
+      }
+    },
+    storage: createStorage<any>(() => localStorage, jsonCodec())!,
+    createPersistRegistry,
+    createSessionStorage,
+    currentUser: () => user.name,
+    endSession: async () => {},
+    reloadAppAsync: () => reloads.push(user.name),
+    persistStore: (store: Handle, given: Options) => {
+      const api = store.persist(given);
+      opened.push(api);
+      return api;
+    },
+    // None of these is there.
+    location: undefined,
+    document: undefined,
+    addEventListener: undefined,
+    BroadcastChannel: undefined,
+  };
+  // Not an async function: React Native can't `await` outside of one.
+  const page = new Function(
+    ...Object.keys(scope),
+    `${code}\nreturn { onLogin, logout, taken };`,
+  )(...Object.values(scope));
+  await page.taken;
+  cart.setState(() => ({ items: ["ada's"] }));
+  await page.logout();
+  expect(reloads).toEqual(["ada"]);
+  expect(left()).toEqual([]);
 });
 
 it("leaves the page at a logout, also when an entry can't be removed, and lets a login go on", async () => {

@@ -14,10 +14,15 @@ related:
 
 ## An entry for each user
 
-Put the user into the name, and attach all stores in one place:
+Put the user into the name, and attach all stores in one place. The four blocks of code on this page are one file, in the order in which they stand.
 
 ```ts ts2js
-import { createPersistRegistry } from "{{pkg}}";
+import { createPersistRegistry, createSessionStorage } from "{{pkg}}";
+
+// Listen before you ask who is logged in: that may change while you wait.
+const tabs = new BroadcastChannel("app:user");
+let isOld = false;
+tabs.onmessage = () => (isOld = true);
 
 const user = currentUser() ?? "guest";
 const registry = createPersistRegistry();
@@ -25,74 +30,84 @@ const registry = createPersistRegistry();
 const saved = [
   persistStore(prefs, { name: `app:prefs:${user}`, storage, registry }),
   persistStore(cart, { name: `app:cart:${user}`, storage, registry }),
+  persistStore(filters, { name: `app:filters:${user}`, storage: createSessionStorage(), registry }),
 ];
 ```
 
-`persistStore` and `storage` are those of [your store](/stores). `prefs` and `cart` are TanStack Stores here. `currentUser` is a function of yours. It says who is logged in when the page loads. The name is fixed from there on.
+`persistStore` and `storage` are those of [your store](/stores). `prefs`, `cart` and `filters` are TanStack Stores here. `currentUser` is a function of yours that says who is logged in. Let it ask right then, with `await` if it asks the server: a name that was written into the page may be old.
+
+`filters` is for this tab only. `sessionStorage` survives a reload, and a logout too, so it needs the user in its name and the registry like the rest.
 
 What belongs to everybody on this device, such as the theme, gets a name without the user.
 
 ## Change the user
 
-**Load the page anew.** Everything of the last user ends with the old page: the stores, caches of server answers, timers, open connections, and answers that are still on their way. You can't forget one of them.
+**Load the page anew.** What the last user has in memory ends with the old page: the stores, caches of server answers, timers, open connections, and answers that are still on their way. We have tried it without a reload: each time we looked, there was one more way from one user to the next.
 
 ```ts ts2js
 async function saveAll() {
   const done = await Promise.all(saved.map((store) => store.flush()));
-  return done.every(Boolean);
+  return !isOld && done.every(Boolean); // After `letGo`, nothing is saved any more.
 }
 
-/** The old page lives until the next one is there. From here on, it saves nothing. */
+/** The old page lives until the next one is there. From here on, it saves and shows nothing. */
 function letGo() {
+  isOld = true;
   for (const store of saved) store.destroy();
+  document.body.replaceChildren("One moment. If this stays, reload the page.");
 }
-
-// Somebody has logged in or out in another tab.
-const tabs = new BroadcastChannel("app:user");
-tabs.onmessage = () => {
-  letGo();
-  location.reload();
-};
-
-// The back button can bring a whole page back from memory.
-addEventListener("pageshow", (event) => {
-  if (event.persisted) location.reload();
-});
 
 /** A logout that is still at work. */
 let leaving: Promise<void> | undefined;
 
+// Somebody may have logged in or out: in another tab, or before the back button.
+async function startOver() {
+  await leaving?.catch(() => {});
+  letGo();
+  location.reload();
+}
+tabs.onmessage = startOver;
+if (isOld) startOver(); // Also what was heard before this line.
+
+// The back button can bring a whole page back from memory.
+addEventListener("pageshow", (event) => event.persisted && startOver());
+
 export async function onLogin() {
   tabs.postMessage("login");
   await leaving?.catch(() => {});
-  await saveAll();
+  await saveAll(); // `destroy` doesn't wait for a store that still loads.
   letGo();
   location.assign("/");
 }
 ```
 
-Call `onLogin` when the server has said yes. If people log in on another site and come back, your page has loaded anew already. Then only send the message to the other tabs.
+Call `onLogin` when the server has said yes. If people log in on another site and come back, your page has loaded anew already. Then only run `tabs.postMessage("login")`, once, on the page they come back to.
 
-- **Show a placeholder** from the click on. What somebody types until the next page is there isn't saved any more.
+- **Show a placeholder** from the click on, so that nobody goes on in the last user's page while your server answers.
+- **`letGo` puts a sentence in place of the page.** Nothing of the last user stays on the screen, also if somebody cancels a "leave this page?" prompt. Write it in your own words.
 - **The next page has to wait, too,** until [the saved state is in](/frameworks). Otherwise what is saved replaces what somebody has just typed.
-- **In React Native,** there is no page and no other tab. Leave out the lines with `tabs` and `pageshow`, and call `reloadAppAsync()` from `expo` in place of `location.assign`.
+- **In React Native,** there is no page and no other tab. Leave out the lines with `tabs`, `pageshow`, `document` and `filters`, and call `reloadAppAsync()` from `expo` in place of `location.assign`. `currentUser` has to answer at once there.
 
 You need version 0.7.3 or later. Before, `flush` could miss the last change of Valtio and Pinia, and a deleted entry could come back in [an encrypted or compressed storage](/guides/encrypt).
 
 ## Clear everything at logout
 
-`clearAll` removes what each store in the registry has saved. End the session first, so that all tabs come back without the user:
+`clearAll` removes what each store in the registry has saved. `endSession` is a function of yours that logs out at the server. It has to succeed when the session is gone already, too.
 
 ```ts ts2js
 export function logout() {
-  return (leaving ??= clearAndGo());
+  return (leaving ??= clearAndGo().catch((error) => {
+    leaving = undefined; // The next click tries again.
+    throw error;
+  }));
 }
 
 async function clearAndGo() {
+  await endSession(); // First, so that every page comes back without the user.
   tabs.postMessage("logout");
   // The other tabs let go first. Otherwise one could save its state again.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  await saveAll();
+  await saveAll(); // A save that is on its way could end after the removal.
   try {
     const cleared = registry.clearAll();
     letGo();
@@ -105,7 +120,6 @@ async function clearAndGo() {
 
 - **The state is still in memory** after `clearAll`, and the next change would save it again, such as an answer of the server that comes late. That's why `letGo` comes right after it.
 - **If an entry can't be removed,** `clearAll` tries the others and rejects after that. The page is left all the same.
-- **A tab that is busy or asleep** hears the message later. If it saves something before that, it brings back its own entry. It has the name of the user who has logged out, so nobody else gets to see it in your app.
 
 For one store, call `clearStorage()` on what `persistStore` has returned. With Pinia, [wait for `flush()`](/stores/pinia#before-you-let-go-of-it) before that.
 
@@ -114,19 +128,20 @@ For one store, call `clearStorage()` on what `persistStore` has returned. With P
 **What is saved is still there** after the page has loaded. So a guest's cart needs no way around the reload. Take it along when the next page starts:
 
 ```ts ts2js
-if (user !== "guest") {
-  await saveAll(); // The user's own cart is in now.
-  await takeGuestCart();
-}
+takeGuestCart();
 
 async function takeGuestCart() {
+  if (user === "guest") return;
+  await saveAll(); // The user's own cart is in now.
   const guest = new Store({ items: [] as string[] });
+  // With your cart's `version` and `migrate`, if it has them.
   const savedGuest = persistStore(guest, { name: "app:cart:guest", storage });
   await savedGuest.flush();
   const { items } = guest.state;
   if (items.length > 0) {
     // Without doubles: another tab may do the same right now.
     cart.setState((mine) => ({
+      ...mine,
       items: [...new Set([...mine.items, ...items])],
     }));
     const isSaved = await saveAll();
@@ -140,9 +155,13 @@ async function takeGuestCart() {
 
 Whoever logs in next gets this cart, also if somebody else has filled it. If you don't want that, ask first.
 
-- **Something for this tab only,** such as an open filter or the page somebody was on: `sessionStorage` survives a reload.
 - **A call, a video or an upload** that is running ends. Ask people to finish it before they log in.
 
-### Why there is no way without a reload here
+## What this page doesn't cover
 
-We have built it, with new stores for each user, and tried it in the browser. Each time we looked, there was one more way for the data of one user to get to the next one, or to come back after a logout: a late answer, a login in the middle of a logout, what somebody types while the next stores load, a second tab. An app has to get all of them right, for each store, cache and timer that it will ever have. With a reload, the lines above are enough, whatever your app is made of.
+- **A session that ends by itself** clears nothing. If nothing should stay, call `logout()` when your server says so.
+- **A logout that the server answers late** can sign out whoever has logged in meanwhile. Not if that answer leaves the cookie alone.
+- **A browser closed during a logout** can leave the user's entries on the device, under their name. Their next logout removes them.
+- **A busy or sleeping tab** hears the message later, and keeps the page on its screen until then. If it saves something before that, it brings back its own entry, under the name of the user who has logged out.
+- **The `sessionStorage` of other tabs** isn't cleared. It has the user's name too.
+- **Two apps on one address** would share `app:user` and `app:cart:guest`. Give each a prefix of its own.
