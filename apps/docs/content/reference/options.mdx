@@ -61,7 +61,7 @@ related:
 
 ## merge
 
-Saved fields go over the current ones, one level deep. For nested settings, say it yourself:
+Saved fields go over the current ones, one level deep, when both are plain objects. A saved list, number or text replaces the current state as it is, and so does a saved object when the current state is not an object. For nested settings, say it yourself:
 
 ```ts
 persistStore(store, {

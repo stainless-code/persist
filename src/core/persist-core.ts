@@ -183,8 +183,9 @@ export interface PersistOptions<TState, TPersistedState = TState> {
   ) => TPersistedState | Promise<TPersistedState>;
   /**
    * Combine persisted state with current state on hydrate.
-   * @default shallow spread of persisted over current (`persistAtom` replaces
-   * instead — a spread would corrupt primitive atom values)
+   * @default shallow spread of persisted over current when both are plain
+   * objects; the saved state as it is otherwise, so a list, a number or a text
+   * comes back as it was saved (`persistAtom` replaces in every case)
    */
   merge?: (persistedState: unknown, currentState: TState) => TState;
   /**
@@ -851,17 +852,27 @@ export function createSessionStorage<S>(
   return createJSONStorage<S>(() => sessionStorage, options);
 }
 
+/** A plain object, as JSON gives back: not a list, a class, a Map or a Date. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 /**
- * Default merge: shallow-spread persisted over current. Single definition
- * referenced by both the options initializer and the hydrate fallback.
+ * Default merge: shallow-spread persisted over current when both sides are
+ * plain objects, and take the saved state as it is otherwise. Spreading a
+ * list, a number or a text gives an object (or `{}`), which is never the state
+ * the app saved. Single definition referenced by both the options initializer
+ * and the hydrate fallback.
  */
 const shallowSpreadMerge = <TState>(
   persistedState: unknown,
   currentState: TState,
-): TState => ({
-  ...currentState,
-  ...(persistedState as Partial<TState>),
-});
+): TState =>
+  isPlainObject(persistedState) && isPlainObject(currentState)
+    ? { ...currentState, ...(persistedState as Partial<TState>) }
+    : (persistedState as TState);
 
 /**
  * Spread `patch` into `base` skipping explicit `undefined` values, so a caller
@@ -1868,7 +1879,8 @@ export function persistSource<TState, TPersistedState = TState>(
   };
 
   // Merge step: land the resolved state into the source via the configured
-  // merge (default shallow spread). `undefined` = nothing usable — the source
+  // merge (default: spread plain objects, take anything else as saved).
+  // `undefined` = nothing usable — the source
   // keeps its current/initial state.
   const applyResolvedState = (migratedState: TPersistedState | undefined) => {
     if (migratedState === undefined) return;

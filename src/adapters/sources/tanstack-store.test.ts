@@ -82,3 +82,28 @@ describe("persistAtom", () => {
 describe("tanstack-store dependency isolation", () => {
   itImportsOnlyFromCore(new URL("./tanstack-store.ts", import.meta.url));
 });
+
+describe("persistStore with a list state (#122)", () => {
+  it("brings a saved list back as a list", async () => {
+    const memory = new MemoryStorage();
+    const store = new Store<string[]>(["bread"]);
+    const jsonStorage = createJSONStorage<string[]>(() => memory)!;
+    await jsonStorage.setItem("list-store", {
+      state: ["milk"],
+      version: 0,
+    });
+
+    const persist = persistStore(store, {
+      name: "list-store",
+      storage: jsonStorage,
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(store.state).toEqual(["milk"]);
+
+    store.setState(() => ["milk", "eggs"]);
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const stored = await jsonStorage.getItem("list-store");
+    expect(stored?.state).toEqual(["milk", "eggs"]);
+    persist.destroy();
+  });
+});

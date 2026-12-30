@@ -222,3 +222,32 @@ describe("persistStore", () => {
 describe("redux dependency isolation", () => {
   itImportsOnlyFromCore(new URL("./redux.ts", import.meta.url));
 });
+
+describe("persistStore with a Redux list state (#122)", () => {
+  const listReducer: Reducer<string[]> = (state = ["bread"], action) =>
+    action.type === "ADD" ? [...state, "milk"] : state;
+  const add = { type: "ADD" as const };
+  const wrapped = persistableReducer(listReducer);
+
+  it("brings a saved list back as a list", async () => {
+    const memory = new MemoryStorage();
+    const jsonStorage = createJSONStorage<string[]>(() => memory)!;
+    await jsonStorage.setItem("redux-list", {
+      state: ["milk"],
+      version: 0,
+    });
+    const store = createStore(wrapped);
+    const persist = persistStore(store, {
+      name: "redux-list",
+      storage: jsonStorage,
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(store.getState()).toEqual(["milk"]);
+
+    store.dispatch(add);
+    await new Promise((resolve) => queueMicrotask(resolve));
+    const stored = await jsonStorage.getItem("redux-list");
+    expect(stored?.state).toEqual(["milk", "milk"]);
+    persist.destroy();
+  });
+});

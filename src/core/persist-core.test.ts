@@ -2577,3 +2577,105 @@ describe("persistSource write-during-async-hydrate", () => {
     persist.destroy();
   });
 });
+
+describe("default merge and non-object states (#122)", () => {
+  let memory: MemoryStorage;
+
+  beforeEach(() => {
+    memory = new MemoryStorage();
+  });
+
+  it("brings a saved list back as a list", async () => {
+    const storage = createJSONStorage<string[]>(() => memory)!;
+    await storage.setItem("list-state", {
+      state: ["milk", "eggs"],
+      version: 0,
+    });
+    const source = createMockSource<string[]>(["bread"]);
+    const persist = persistSource(source, { name: "list-state", storage });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toEqual(["milk", "eggs"]);
+    persist.destroy();
+  });
+
+  it("brings a saved number back as a number", async () => {
+    const storage = createJSONStorage<number>(() => memory)!;
+    await storage.setItem("number-state", { state: 5, version: 0 });
+    const source = createMockSource<number>(0);
+    const persist = persistSource(source, { name: "number-state", storage });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toBe(5);
+    persist.destroy();
+  });
+
+  it("brings saved text back as text", async () => {
+    const storage = createJSONStorage<string>(() => memory)!;
+    await storage.setItem("text-state", { state: "dark", version: 0 });
+    const source = createMockSource<string>("light");
+    const persist = persistSource(source, { name: "text-state", storage });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toBe("dark");
+    persist.destroy();
+  });
+
+  it("keeps nested fields for object states, as before", async () => {
+    const storage = createJSONStorage<{ count: number; extra: string }>(
+      () => memory,
+    )!;
+    await storage.setItem("object-state", {
+      state: { count: 42, extra: "persisted" },
+      version: 0,
+    });
+    const source = createMockSource({ count: 0, extra: "initial" });
+    const persist = persistSource(source, { name: "object-state", storage });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toEqual({ count: 42, extra: "persisted" });
+    persist.destroy();
+  });
+
+  it("takes a saved list when the current state is an object", async () => {
+    const storage = createJSONStorage<unknown>(() => memory)!;
+    await storage.setItem("kind-changed", { state: ["milk"], version: 0 });
+    const source = createMockSource<unknown>({});
+    const persist = persistSource(source, {
+      name: "kind-changed",
+      storage,
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toEqual(["milk"]);
+    persist.destroy();
+  });
+
+  it("takes a saved object when the current state is a list", async () => {
+    const storage = createJSONStorage<unknown>(() => memory)!;
+    await storage.setItem("kind-changed-object", {
+      state: { items: ["milk"] },
+      version: 0,
+    });
+    const source = createMockSource<unknown>(["bread"]);
+    const persist = persistSource(source, {
+      name: "kind-changed-object",
+      storage,
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state).toEqual({ items: ["milk"] });
+    persist.destroy();
+  });
+
+  it("keeps a partialized non-object slice when the state is an object", async () => {
+    const storage = createJSONStorage<string[]>(() => memory)!;
+    await storage.setItem("partial-list", {
+      state: ["milk"],
+      version: 0,
+    });
+    const source = createMockSource({ items: ["bread"] as string[] });
+    const persist = persistSource(source, {
+      name: "partial-list",
+      storage,
+      partialize: (state) => state.items,
+    });
+    await waitForHydration(persist.hasHydrated);
+    expect(source.state as unknown).toEqual(["milk"]);
+    persist.destroy();
+  });
+});
