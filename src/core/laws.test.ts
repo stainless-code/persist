@@ -196,8 +196,9 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         // also over a change of the other tab.
         const isOwn = isMixed || isMigration || me.hasFailed;
         if (isLate || (isOwn && !hasChangedIt)) {
-          name.wish = undefined;
+          Object.assign(name, { wish: undefined, before: slice });
           for (const it of others) Object.assign(it, NO_NEWS);
+          name.changedBy.add(me.tab);
         }
         break;
       }

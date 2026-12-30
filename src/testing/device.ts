@@ -123,6 +123,8 @@ function takeClock() {
   Date.now = () => now;
   return {
     timers,
+    /** Later for `Date.now`. A timer rings only in a task of its own. */
+    tick: () => void now++,
     pass(ms: number) {
       now += ms;
       for (const [id, { at, ring }] of timers)
@@ -433,6 +435,7 @@ export async function play(
   };
   const rest = async () => {
     for (let steps = 0; steps < 500; steps++) {
+      await run();
       clock.pass(1);
       await run();
       const next = texts.shift() ?? answers.shift() ?? news.shift();
@@ -529,7 +532,7 @@ export async function play(
     for (const action of [...actions, { do: "rest" } as Action]) {
       tell({ is: "action", action });
       // No two actions are in the same millisecond.
-      clock.pass(1);
+      clock.tick();
       act(action);
       if (action.do === "rest") await rest();
       else if (action.passes === "a tick") await Promise.resolve();

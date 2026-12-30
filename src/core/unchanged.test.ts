@@ -1212,7 +1212,7 @@ describe("what still writes", () => {
         for (let i = 0; i < steps; i++) await null;
         void api.clearStorage();
         store.set({ theme: "red" });
-        await settle(10);
+        await settle(40);
         expect(parse(disk)?.state.theme, `${steps}`).toBe("red");
       }
     });
