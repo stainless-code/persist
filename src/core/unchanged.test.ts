@@ -661,8 +661,7 @@ describe("what is really there", () => {
       await settle(250);
       expect(disk.entries.size, kind).toBe(0);
       touch();
-      await settle(20);
-      expect(disk.entries.size, kind).toBe(1);
+      await until(() => disk.entries.size === 1);
     }
   });
 

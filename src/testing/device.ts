@@ -347,8 +347,11 @@ export async function play(
     const name = `${keys.join("")}:${user}`;
     let isMigration = false;
     let isInCall = true;
-    const write = (raw: unknown) =>
+    const write = (raw: unknown) => {
       tell({ is: "write", at, slice: read(raw, tab.id), isMigration });
+      // It writes once. A second read doesn't tell when it is over.
+      isMigration = false;
+    };
     const noting = (is: "failed" | "unread", call: () => any) => {
       const fail = (error: unknown) => {
         tell({ is, at });
