@@ -265,6 +265,35 @@ describe("nodeFsStateStorage", () => {
   );
 
   it(
+    "calls run in their order when one folder is opened twice, once through a link",
+    inDir(async (base) => {
+      await realFs.mkdir(join(base, "real"));
+      await realFs.symlink(join(base, "real"), join(base, "link"), "junction");
+      const one = nodeFsStateStorage({ dir: join(base, "real", "state") });
+      const two = nodeFsStateStorage({ dir: join(base, "link", "state") });
+      disk.writeFile = async (file, data, options) => {
+        if (String(data).startsWith("slow"))
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        await real.writeFile(file, data, options);
+      };
+      // The folder doesn't exist at first, and it is deleted and made again.
+      for (const _ of [1, 2]) {
+        for (const [first, second] of [
+          [one, two],
+          [two, one],
+        ] as const) {
+          const calls = [first.setItem("k", "slow"), second.setItem("k", "2")];
+          expect(await first.getItem("k")).toBe("2");
+          calls.push(first.setItem("k", "slow 3"), second.removeItem("k"));
+          expect(await first.getItem("k")).toBeNull();
+          await Promise.all(calls);
+        }
+        await rm(join(base, "real", "state"), { recursive: true });
+      }
+    }),
+  );
+
+  it(
     "a full disk leaves the last good entry and no other file, and the next write runs",
     inDir(async (dir) => {
       const storage = nodeFsStateStorage({ dir });

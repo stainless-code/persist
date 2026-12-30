@@ -1,5 +1,6 @@
 // Node fs storage backend — no peer dep (node:fs is a Node built-in). One file per key; for server/SSR/CLI.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import {
   chmod,
   chown,
@@ -12,7 +13,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import type { StateStorage } from "../../core/persist-core";
 
@@ -32,20 +33,36 @@ const hashKey = (s: string): string => {
 };
 
 /**
- * The latest write or removal of each file that isn't over yet. By path and for the whole
- * program, as an app may open one folder twice.
+ * The latest write or removal of each file that isn't over yet. By its real path and for
+ * the whole program, as an app may open one folder twice.
  */
 const lines = new Map<string, Promise<void>>();
 
+/**
+ * Two paths can lead to one folder, through a link. A folder that isn't there yet has the
+ * name it will get. It answers at once, so the calls stay in the order they were made.
+ */
+const realPath = (path: string): string => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+};
+const lineOf = (path: string): string =>
+  join(realPath(dirname(path)), basename(path));
+
 /** Runs after the calls for this file that came before, also when one of them fails. */
 const inLine = (path: string, run: () => Promise<void>): Promise<void> => {
-  const call = (lines.get(path) ?? Promise.resolve()).then(run);
+  const line = lineOf(path);
+  const call = (lines.get(line) ?? Promise.resolve()).then(run);
   const mine = call
     .catch(() => {})
     .then(() => {
-      if (lines.get(path) === mine) lines.delete(path);
+      if (lines.get(line) === mine) lines.delete(line);
     });
-  lines.set(path, mine);
+  lines.set(line, mine);
   return call;
 };
 
@@ -144,7 +161,7 @@ export function nodeFsStateStorage(
   return {
     getItem: async (name) => {
       const path = pathFor(name);
-      await lines.get(path);
+      await lines.get(lineOf(path));
       try {
         return await readFile(path, "utf8");
       } catch (err) {
