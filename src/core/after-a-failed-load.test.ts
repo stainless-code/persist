@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 
+import { Store } from "@tanstack/store";
+import fc from "fast-check";
+import { observable, runInAction, toJS } from "mobx";
+import { createPinia, defineStore } from "pinia";
 import { proxy } from "valtio/vanilla";
 import { createStore } from "zustand/vanilla";
 
 import { createEncryptedStorage } from "../adapters/backends/encrypted";
+import { persistObservable } from "../adapters/sources/mobx";
+import { persistStore as persistPinia } from "../adapters/sources/pinia";
+import { persistStore as persistTanStack } from "../adapters/sources/tanstack-store";
 import { persistProxy } from "../adapters/sources/valtio";
 import { persistStore } from "../adapters/sources/zustand";
 import { until } from "../testing/until";
-import { createJSONStorage } from "./persist-core";
+import { createJSONStorage, createStorage, jsonCodec } from "./persist-core";
 import type { PersistApi, PersistOptions, StateStorage } from "./persist-core";
 
 interface State {
@@ -90,7 +97,7 @@ for (const isSlow of [true, false])
 
       it("reads again before it saves, and what is saved wins", async () => {
         const { disk, store, api, heard } = await start(1, entry());
-        store.setState({ theme: "dark" });
+        store.setState({ notes: ["new"] });
         expect(await api.flush()).toBe(true);
         expect(store.getState()).toEqual({ ...initial, ...theirs });
         expect(disk.state()).toEqual(theirs);
@@ -116,7 +123,7 @@ for (const isSlow of [true, false])
           const isSaved = api.flush();
           await until(() => {
             expect(api.hasHydrated()).toBe(true);
-            return disk.reads === 2;
+            return disk.reads >= 2;
           });
           expect(await isSaved).toBe(true);
           expect(api.hasHydrated()).toBe(true);
@@ -147,7 +154,8 @@ for (const isSlow of [true, false])
         }
         expect(store.getState().theme).toBe("blue");
         expect(heard).toEqual(["hydrate", "hydrate"]);
-        expect(disk.reads).toBe(2);
+        // A look for a newer version, and the read itself.
+        expect(disk.reads).toBe(3);
       });
 
       it("doesn’t read again for something that isn’t saved", async () => {
@@ -159,7 +167,11 @@ for (const isSlow of [true, false])
         expect(disk.state()).toEqual(theirs);
         store.setState({ theme: "dark" });
         await api.flush();
-        expect(store.getState()).toEqual({ ...initial, ...theirs, menu: true });
+        expect(store.getState()).toEqual({
+          ...theirs,
+          menu: true,
+          theme: "dark",
+        });
       });
 
       it("reads again for a change that came while it loaded", async () => {
@@ -206,7 +218,7 @@ for (const isSlow of [true, false])
           skipPersist: ({ theme }) => theme === "dark",
         });
         await until(api.hasHydrated);
-        store.setState({ theme: "dark" });
+        store.setState({ theme: "dark", notes: ["new"] });
         await api.flush();
         expect(disk.state()).toEqual(theirs);
       });
@@ -231,8 +243,308 @@ it("reads again with Valtio, which tells its changes later, also with flush()", 
     await wait();
     state.theme = "dark";
     expect(await api.flush()).toBe(true);
-    expect(disk.state()).toEqual(theirs);
+    expect(disk.state()).toEqual({ ...theirs, theme: "dark" });
     expect(state.notes).toEqual(["mine"]);
+  }
+});
+
+describe("a change after a load that failed", () => {
+  interface Todos {
+    theme: string;
+    todos: string[];
+    selected: string | null;
+  }
+  const none: Todos = { theme: "light", todos: [], selected: null };
+  type Change = Partial<Todos>;
+  /** `first` starts the second read, and `meanwhile` comes while it is on its way. */
+  const play = async (
+    saved: object,
+    [first, meanwhile]: [Change, Change?],
+    options: Partial<PersistOptions<Todos, any>> = {},
+    start = none,
+  ) => {
+    const disk = createDisk(true, entry(saved));
+    disk.failing = 1;
+    const store = createStore(() => start);
+    const api = persistStore(store, {
+      name: "app",
+      storage: createJSONStorage<any>(() => disk.raw),
+      onError() {},
+      ...options,
+    });
+    ends.push(api.destroy);
+    await until(api.hasHydrated);
+    store.setState(first);
+    if (meanwhile) {
+      await until(() => disk.reads === 2);
+      store.setState(meanwhile);
+    }
+    expect(await api.flush()).toBe(true);
+    expect(disk.state() as unknown).toEqual(store.getState());
+    return store.getState();
+  };
+
+  it("stays, next to what is saved in other fields", async () => {
+    const saved = { ...none, todos: ["a"] };
+    const dark = { theme: "dark" };
+    expect(await play(saved, [dark])).toEqual({ ...saved, ...dark });
+    // Also one that comes during the read.
+    const selected = { selected: "a" };
+    expect(await play(saved, [dark, selected])).toEqual({
+      ...saved,
+      ...dark,
+      ...selected,
+    });
+  });
+
+  it("stays in a field that the entry doesn’t have yet", async () => {
+    expect(await play({ todos: ["a"] }, [{ theme: "dark" }])).toEqual({
+      ...none,
+      todos: ["a"],
+      theme: "dark",
+    });
+  });
+
+  it("goes as a whole when the storage has something else in one of its fields", async () => {
+    // Half of it would be `selected: "new"`, and no such todo.
+    const saved = { ...none, todos: ["a", "b"] };
+    const change = { todos: ["new"], selected: "new" };
+    expect(await play(saved, [change])).toEqual(saved);
+    expect(
+      await play(saved, [{ todos: ["new"] }, { selected: "new" }]),
+    ).toEqual(saved);
+  });
+
+  it("goes as a whole also when half of it came during the first read", async () => {
+    const saved = { ...none, todos: ["a", "b"] };
+    const disk = createDisk(true, entry(saved));
+    disk.failing = 1;
+    const store = createStore(() => none);
+    const api = persistStore(store, {
+      name: "app",
+      storage: createJSONStorage<any>(() => disk.raw),
+      onError() {},
+    });
+    ends.push(api.destroy);
+    store.setState({ todos: ["new"] });
+    await until(() => disk.reads === 2);
+    store.setState({ selected: "new" });
+    await api.flush();
+    expect(disk.state() as unknown).toEqual(saved);
+  });
+
+  it("is up to a `merge` of the app", async () => {
+    const saved = { ...none, todos: ["a"] };
+    const merge = (stored: unknown, now: Todos) => ({
+      ...now,
+      ...(stored as Todos),
+    });
+    expect(await play(saved, [{ theme: "dark" }], { merge })).toEqual(saved);
+    expect(
+      await play(saved, [{ todos: ["new"] }], {
+        merge: (stored: any, now) => ({
+          ...stored,
+          todos: [...stored.todos, ...now.todos],
+        }),
+      }),
+    ).toEqual({ ...none, todos: ["a", "new"] });
+  });
+
+  it("keeps the rest of a field of which only a part is saved", async () => {
+    const start = { settings: { theme: "light", isOpen: true }, notes: [""] };
+    const disk = createDisk(
+      true,
+      entry({ settings: { theme: "light" }, notes: ["mine"] }),
+    );
+    disk.failing = 1;
+    const store = createStore(() => start);
+    const api = persistStore(store, {
+      name: "app",
+      storage: createJSONStorage<any>(() => disk.raw),
+      partialize: ({ settings: { theme }, notes }) => ({
+        settings: { theme },
+        notes,
+      }),
+      onError() {},
+    });
+    ends.push(api.destroy);
+    await until(api.hasHydrated);
+    store.setState({ settings: { theme: "dark", isOpen: true } });
+    await api.flush();
+    expect(store.getState()).toEqual({
+      settings: { theme: "dark", isOpen: true },
+      notes: ["mine"],
+    });
+  });
+
+  it("stays in each store, also in one that changes its state in place", async () => {
+    type Options = PersistOptions<any, any>;
+    const make = () => ({ theme: "light", notes: [] as string[] });
+    const opens: Record<
+      string,
+      (options: Options) => [PersistApi<any, any>, () => void, () => any]
+    > = {
+      Valtio(options) {
+        const state = proxy(make());
+        const api = persistProxy(state, options);
+        return [api, () => void (state.theme = "dark"), () => state];
+      },
+      MobX(options) {
+        const state = observable(make());
+        const change = () => runInAction(() => void (state.theme = "dark"));
+        return [persistObservable(state, options), change, () => toJS(state)];
+      },
+      Pinia(options) {
+        const store = defineStore("all", { state: make })(createPinia());
+        const change = () => void (store.theme = "dark");
+        return [persistPinia(store, options), change, () => store.$state];
+      },
+      TanStack(options) {
+        const store = new Store(make());
+        const change = () =>
+          store.setState((state) => ({ ...state, theme: "dark" }));
+        return [persistTanStack(store, options), change, () => store.state];
+      },
+    };
+    for (const [name, attach] of Object.entries(opens)) {
+      const disk = createDisk(true, entry());
+      disk.failing = 1;
+      const [api, change, read] = attach({
+        name: "app",
+        storage: createJSONStorage<any>(() => disk.raw),
+        onError() {},
+      });
+      ends.push(api.destroy);
+      await until(api.hasHydrated);
+      change();
+      expect(await api.flush(), name).toBe(true);
+      const expected = { theme: "dark", notes: ["mine"] };
+      expect(JSON.parse(JSON.stringify(read())), name).toEqual(expected);
+      expect(disk.state(), name).toEqual(expected);
+    }
+  });
+
+  it("goes when nobody can say what has changed", async () => {
+    // Persist can't look into an object of a class.
+    class Money {
+      constructor(readonly cents: number) {}
+    }
+    const start = { ...none, money: new Money(0) };
+    const saved = { ...none, todos: ["a"], money: { cents: 5 } };
+    const disk = createDisk(true, entry(saved));
+    disk.failing = 1;
+    const store = createStore(() => start);
+    const api = persistStore(store, {
+      name: "app",
+      storage: createJSONStorage<any>(() => disk.raw),
+      onError() {},
+    });
+    ends.push(api.destroy);
+    await until(api.hasHydrated);
+    store.setState({ theme: "dark" });
+    await api.flush();
+    expect(disk.state() as unknown).toEqual(saved);
+  });
+
+  it("follows one rule, whatever the fields are", async () => {
+    const field = fc.constantFrom<unknown>("", "x", null, 0, [], ["x"], {});
+    const all = fc.record({ theme: field, todos: field, selected: field });
+    await fc.assert(
+      fc.asyncProperty(all, all, all, async (start, saved, change) => {
+        const keys = Object.keys(start) as (keyof Todos)[];
+        const isSame = (a: unknown, b: unknown) =>
+          JSON.stringify(a) === JSON.stringify(b);
+        const mine = keys.filter((key) => !isSame(change[key], start[key]));
+        if (mine.length === 0) return;
+        const isFree = mine.every((key) => isSame(saved[key], start[key]));
+        const expected = { ...saved };
+        if (isFree) for (const key of mine) expected[key] = change[key];
+        expect(
+          await play(saved, [change as Change], {}, start as Todos),
+        ).toEqual(expected as Todos);
+      }),
+      { numRuns: 60 },
+    );
+  });
+});
+
+describe("a newer version that the second read finds", () => {
+  const newer = JSON.stringify({ state: theirs, version: 9, timestamp: 1 });
+  for (const isSlow of [true, false])
+    for (const throttleMs of [undefined, 20])
+      it(`stays, with a storage that answers ${isSlow ? "later" : "at once"} and \`throttleMs\` ${throttleMs}`, async () => {
+        const disk = createDisk(isSlow, entry());
+        disk.failing = 1;
+        let count = 0;
+        const { api, heard, store } = open(disk.raw, {
+          throttleMs,
+          migrate: (old) => old as Saved,
+          onOutdated: () => void count++,
+        });
+        await until(api.hasHydrated);
+        disk.items.set("app", newer);
+        store.setState({ theme: "dark" });
+        expect(await api.flush()).toBe(false);
+        expect(api.getSaveStatus()).toBe("failed");
+        store.setState({ theme: "red" });
+        expect(await api.flush()).toBe(false);
+        expect(api.getSaveStatus()).toBe("failed");
+        expect(disk.items.get("app")).toBe(newer);
+        expect(store.getState().theme).toBe("red");
+        expect(count).toBe(1);
+        expect(heard).toEqual(["hydrate"]);
+      });
+
+  it("isn’t removed by a schema, a `maxAge` or a `buster` of this version either", async () => {
+    const other = JSON.stringify({
+      state: { shape: "new" },
+      version: 9,
+      timestamp: 1,
+    });
+    const codec = {
+      ...jsonCodec<Saved>(),
+      decode(text: string) {
+        const found = jsonCodec<Saved>().decode(text);
+        if (!found.state.notes) throw new Error("another shape");
+        return found;
+      },
+      peek: (text: string) => JSON.parse(text),
+    };
+    const disk = createDisk(true, other);
+    disk.failing = 1;
+    const { api, store } = open(disk.raw, {
+      storage: createStorage<Saved>(() => disk.raw, codec, {
+        clearCorruptOnFailure: true,
+      }),
+      maxAge: 1000,
+      buster: "old",
+      onOutdated() {},
+    });
+    await until(api.hasHydrated);
+    store.setState({ theme: "dark" });
+    expect(await api.flush()).toBe(false);
+    expect(disk.items.get("app")).toBe(other);
+  });
+});
+
+it("still reads again when `rehydrate()` has failed too, also in the middle of it", async () => {
+  for (const isDuring of [true, false]) {
+    const disk = createDisk(true, entry());
+    disk.failing = 3;
+    const { api, store } = open(disk.raw);
+    await until(api.hasHydrated);
+    if (isDuring) {
+      store.setState({ notes: ["new"] });
+      await until(() => disk.reads === 2);
+      await api.rehydrate();
+    } else {
+      await api.rehydrate();
+      await api.rehydrate();
+      store.setState({ notes: ["new"] });
+    }
+    disk.failing = 0;
+    await api.flush();
+    expect(disk.state()).toEqual(theirs);
   }
 });
 
@@ -448,6 +760,27 @@ describe("a migration that another tab clears", () => {
         expect(await api.flush()).toBe(true);
         expect(disk.state()?.theme).toBe("dark");
       });
+
+  it("tells `onError` when the entry is broken by then, and leaves it", async () => {
+    const disk = createDisk(
+      true,
+      JSON.stringify({ state: theirs, version: 0 }),
+    );
+    const { api, heard, store } = open(disk.raw, {
+      version: 1,
+      async migrate(old) {
+        disk.items.set("app", "{broken");
+        return old as Saved;
+      },
+    });
+    await api.flush();
+    expect(heard).toEqual(["hydrate"]);
+    expect(disk.items.get("app")).toBe("{broken");
+    // As with any broken entry, the next change replaces it.
+    store.setState({ theme: "dark" });
+    expect(await api.flush()).toBe(true);
+    expect(disk.state()?.theme).toBe("dark");
+  });
 
   it("is saved as before when only that look fails", async () => {
     const disk = createDisk(true, entry());

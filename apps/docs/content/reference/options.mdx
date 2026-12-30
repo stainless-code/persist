@@ -23,7 +23,7 @@ related:
 | `name` | The key in the storage. Each store needs its own | You have to give it |
 | `storage` | [Where it is saved](/storage) | JSON in localStorage |
 
-Persist never swaps the storage you have chosen for another one. If the browser blocks it, or can't make it, the function that makes it returns `undefined`. Then nothing is saved, and `onError` hears of it. To save in localStorage in one place and somewhere else in another, leave the option out:
+Persist never swaps the storage you have chosen for another one. If the browser blocks it, nothing is saved, and `onError` hears of it. `storage: undefined` means that there is no storage here, and functions such as `createSessionStorage` return it then. IndexedDB and Secure Store only fail when Persist loads, and `createMmkvStorage` throws. To save in localStorage in one place and somewhere else in another, leave the option out:
 
 ```ts
 persistStore(store, {
@@ -117,5 +117,7 @@ const saved = persistStore(store, options);
 | `saved.setOptions(options)` | Changes options. `name`, `storage`, `registry`, `crossTab` and `crossTabEventTarget` are fixed from the start |
 | `saved.getOptions()` | Returns the current options |
 | `saved.destroy()` | Stops listening, and writes what was still waiting. While it loads, [call `flush()` first](/concepts/load-and-save) |
+
+`onFinishHydration` calls you after each load that the start, you or another tab has asked for. After [a load that couldn't read](/concepts/load-and-save), the next change reads again, and that one it doesn't tell. If you pass on what is loaded, such as the language, listen to your store instead: `store.subscribe(…)` hears of every load.
 
 For your UI, take [the signal](/frameworks) instead of `hasHydrated`: it tells your framework when to draw again.

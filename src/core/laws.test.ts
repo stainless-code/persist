@@ -111,6 +111,8 @@ interface Instance {
   misses: number;
   /** A read has worked since then. */
   hasRead: boolean;
+  /** The second read has found an entry of a newer version. */
+  hasMet: boolean;
 }
 
 const NO_NEWS = { hasNews: false, base: undefined };
@@ -198,6 +200,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         isUnread: false,
         misses: 0,
         hasRead: false,
+        hasMet: false,
       });
     }
     if (!("at" in fact)) continue;
@@ -211,6 +214,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         must("ready", !fact.isReady, "it says it has loaded, and begins to");
         must("quiet", me.asked > 0, "it begins to load, and nobody has asked");
         me.asked--;
+        me.hasMet = false;
         me.isLoading = true;
         me.isStale = false;
         break;
@@ -219,7 +223,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
         must("ready", fact.isReady, "it tells that it has loaded, and says no");
         must("ready", me.isLoading, "it tells of one load twice");
         me.isLoading = false;
-        me.misses = me.isUnread ? me.misses + 1 : 0;
+        // However often the app loads, the save still reads once more.
+        me.misses = me.isUnread ? 1 : 0;
         if (me.isUnread) me.hasRead = me.isUnread = false;
         if (me.meanwhile && name.changedBy.size === 1 && !othersMigrate(me)) {
           name.wish = me.meanwhile;
@@ -255,6 +260,11 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "early",
           !me.isLoading || isMigration || me.isOver,
           `${text(slice)} was written while it loaded`,
+        );
+        must(
+          "outdated",
+          !me.hasMet || me.isOver,
+          "a tab has found a newer version, and has written over it",
         );
         name.isWritten ||= slice !== null;
         must(
@@ -305,6 +315,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
       }
       case "read": {
         me.hasRead = true;
+        me.hasMet ||= fact.isNewer && !me.isLoading && me.misses === 1;
         // A new load may have overtaken the one that couldn't.
         if (me.isLoading) me.isUnread = false;
         break;
@@ -331,7 +342,7 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           if (it === me || !it.waiting) Object.assign(it, NO_NEWS);
         me.isStale = true;
         Object.assign(me, { meanwhile: undefined, waiting: undefined });
-        Object.assign(me, { misses: 0, isUnread: false });
+        Object.assign(me, { misses: 0, isUnread: false, hasMet: false });
         // Open: what another tab has on its way may come after it.
         name.isCleared =
           others.every((it) => !it.isLoading && !it.hasFailed) &&
@@ -367,6 +378,8 @@ function judge(setup: Setup, facts: readonly Fact[]): Broken | undefined {
           "a tab that knows it is old says that it has saved",
         );
         if (fact.status === "saved" && fact.isReady) judgeSaved(fact);
+        // Such as a change of something that isn't saved. No write follows, and nothing waits.
+        if (fact.status === "saved") me.waiting = undefined;
         break;
       }
       default:
@@ -543,6 +556,26 @@ const KNOWN: Record<string, Known> = {};
 
 /** Once broken, and too rare to come up in the 5000. */
 const FOUND: Record<string, Pick<Known, "setup" | "actions">> = {
+  "a menu that closes before another tab clears": {
+    setup: { store: "Valtio", tabs: "old and new", throttleMs: 50 },
+    actions: [
+      { do: "set", tab: 1, field: "a", to: 3 },
+      { do: "set", tab: 1, field: "menu", to: 1 },
+      { do: "flush", tab: 1 },
+      { do: "set", tab: 1, field: "menu", to: 1 },
+      { do: "clear" },
+      { do: "set", tab: 1, field: "a", to: 3 },
+    ],
+  },
+  "a newer version that the second read finds": {
+    setup: { tabs: "old and new", storage: "slow" },
+    actions: [
+      { do: "fail a read" },
+      { do: "rest" },
+      { do: "set", tab: 1, field: "a", to: 1 },
+      { do: "set", field: "a", to: 1 },
+    ],
+  },
   "a change right after a reset, over an entry of its own": {
     setup: {
       tabs: "two",
