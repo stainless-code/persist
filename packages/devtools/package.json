@@ -39,20 +39,24 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.mts",
-      "import": "./dist/index.mjs"
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
     },
     "./angular": {
       "types": "./dist/angular.d.mts",
-      "import": "./dist/angular.mjs"
+      "import": "./dist/angular.mjs",
+      "default": "./dist/angular.mjs"
     },
     "./svelte": {
       "types": "./dist/svelte.d.mts",
       "svelte": "./dist/svelte.mjs",
-      "import": "./dist/svelte.mjs"
+      "import": "./dist/svelte.mjs",
+      "default": "./dist/svelte.mjs"
     },
     "./vue": {
       "types": "./dist/vue.d.mts",
-      "import": "./dist/vue.mjs"
+      "import": "./dist/vue.mjs",
+      "default": "./dist/vue.mjs"
     },
     "./package.json": "./package.json"
   },
