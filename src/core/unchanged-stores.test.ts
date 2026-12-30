@@ -224,6 +224,11 @@ const places: Record<string, () => Promise<Place>> = {
 };
 
 const settle = (ms = 40) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Looks again and again, so that a busy machine only makes it slower. */
+const until = async (isDone: () => boolean | Promise<boolean>) => {
+  const end = Date.now() + 4000;
+  while (!(await isDone()) && Date.now() < end) await settle(1);
+};
 const book = (title: string) => ({ title, tags: ["new"] });
 
 /** Both parts of one store, as a page has them. */
@@ -354,18 +359,32 @@ for (const [store, createTab] of Object.entries(stores)) {
             const { close, place, saveBooks, saved, saveTheme, settings } =
               page;
             const [one, two] = [createTab(), createTab()];
+            const apis: PersistApi<Library, Part>[] = [];
             for (const tab of [one, two]) {
-              if (parts === "two parts") saveTheme(tab);
-              saveBooks(tab, { throttleMs });
+              if (parts === "two parts") apis.push(saveTheme(tab));
+              apis.push(saveBooks(tab, { throttleMs }));
             }
-            await settle();
+            const isAtRest = () =>
+              apis.every(
+                (api) => api.hasHydrated() && api.getSaveStatus() === "saved",
+              );
+            await until(isAtRest);
             const titles: string[] = [];
             for (const tab of [one, two, one, one, two]) {
               titles.push(`Book ${titles.length}`);
               tab.set({ books: titles.map(book) });
-              await settle();
+              // Saved, and loaded by the other tab.
+              await until(
+                () =>
+                  isAtRest() &&
+                  place.writes.length >= titles.length &&
+                  [one, two].every(
+                    (each) => each.read().books.length === titles.length,
+                  ),
+              );
             }
-            await settle();
+            // Nothing more may come after that.
+            await settle(80);
             // The settings are there after the first change, with what the store starts with.
             expect(place.writes).toEqual(titles.map(() => "books"));
             expect(settings.writes.length).toBeLessThan(2);
