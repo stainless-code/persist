@@ -908,6 +908,26 @@ describe("after a load", () => {
     });
   }
 
+  it("keeps data of another version when only something not saved changes right away", async () => {
+    for (const wait of [0, 20]) {
+      const old = save({ theme: "dark" }, { version: 1 });
+      const disk = createDisk(new Map([["app", old]]));
+      const store = createSource();
+      const api = persistSource<State, Part>(store.source, {
+        name: "app",
+        partialize: ({ ui: _, ...part }) => part,
+        storage: text(disk.sync),
+        version: 2,
+        onError() {},
+      });
+      apis.push(api);
+      if (wait) await settle(wait);
+      store.touch();
+      await settle(20);
+      expect(disk.entries.get("app")).toBe(old);
+    }
+  });
+
   it("keeps what can’t be read for a moment, but not over a change", async () => {
     const disk = createDisk(new Map([["app", raw]]));
     disk.blind();

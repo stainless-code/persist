@@ -1986,6 +1986,20 @@ export function persistSource<TState, TPersistedState = TState>(
     scheduleWrite();
   };
 
+  /**
+   * A load ended without usable data while an entry is in the storage (another
+   * version, or a `migrate` that failed). A change of something that isn't saved
+   * that came while it loaded is not a reason to replace that entry: the slice
+   * to save is still the one from the start.
+   */
+  const keepStartIfSliceUnchanged = (startSlice: Form | undefined) => {
+    if (!writeAfterLoad || known !== undefined || startSlice === undefined)
+      return;
+    if (formOfState(getPersistedSlice, NOTHING) !== startSlice) return;
+    known = { at: NOTHING.at, form: startSlice };
+    writeAfterLoad = false;
+  };
+
   const hydrate = async (): Promise<void> => {
     if (!storage) return;
 
@@ -2009,6 +2023,12 @@ export function persistSource<TState, TPersistedState = TState>(
     // Distinguish a throwing user `migrate()` (phase "migrate") from storage
     // read failures (phase "hydrate") in the shared catch.
     let errorPhase: "hydrate" | "migrate" = "hydrate";
+    // What the slice to save was when the load began. A change of something
+    // else while it loads keeps this slice, so it is no reason to write.
+    // Read only when a sync storage already shows an entry of another version,
+    // so that creating a store inside an effect reads no state.
+    let startSlice: Form | undefined;
+    let hadEntry = false;
 
     try {
       beginHydration();
@@ -2029,7 +2049,16 @@ export function persistSource<TState, TPersistedState = TState>(
         settleHydration();
         return;
       }
-      const stored = await storage!.getItem(name);
+      const read = storage!.getItem(name);
+      if (
+        !(read instanceof Promise) &&
+        read != null &&
+        typeof read.version === "number" &&
+        read.version !== options.version
+      ) {
+        startSlice = formOfState(getPersistedSlice, NOTHING);
+      }
+      const stored = await read;
       if (currentVersion !== hydrationVersion) return;
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
@@ -2039,6 +2068,7 @@ export function persistSource<TState, TPersistedState = TState>(
       if (!isReload && start === era) rememberStart(stored);
 
       const { expired, live } = partitionExpired(stored);
+      hadEntry = live !== null;
       if (expired) {
         await storage!.removeItem(options.name);
         if (currentVersion !== hydrationVersion) return;
@@ -2086,6 +2116,8 @@ export function persistSource<TState, TPersistedState = TState>(
       // A version nobody can migrate says nothing here: its error is told already.
       if (resolved.state !== undefined) inspection?.tell("loaded");
       else if (!live) inspection?.tell(expired ? "expired" : "empty");
+      if (live && resolved.state === undefined)
+        keepStartIfSliceUnchanged(startSlice);
       settleHydration();
       // Re-schedule the write this hydrate cancelled on entry, OR a user
       // setState that the subscribe gate dropped during the async window: the
@@ -2101,6 +2133,7 @@ export function persistSource<TState, TPersistedState = TState>(
       // newer hydrate's flag reset), and settling again would re-run every
       // listener and let a second throw escape the fire-and-forget callers.
       if (hasHydratedFlag) return scheduleWaitingWrite();
+      if (hadEntry) keepStartIfSliceUnchanged(startSlice);
       try {
         settleHydration();
       } catch (settleError) {
