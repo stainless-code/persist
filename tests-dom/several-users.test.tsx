@@ -200,6 +200,8 @@ interface Page {
   went: string[];
   /** Whether something else is on the screen in place of the page. */
   isGone: () => boolean;
+  /** What that is. */
+  onScreen: () => unknown[] | undefined;
   has: (name: string) => Promise<State | undefined>;
   add: (item: string) => void;
   /** Another page comes back from memory with the back button, or it doesn't. */
@@ -236,7 +238,7 @@ const load = async (
   const [cart, prefs, filters] = [make(), make(), make()];
   const storage = createStorage<any>(() => backend, jsonCodec())!;
   const went: string[] = [];
-  const screen: string[] = [];
+  const screen: unknown[][] = [];
   const listeners: Record<string, (event: { persisted: boolean }) => void> = {};
   const scope = {
     cart,
@@ -252,8 +254,9 @@ const load = async (
       reload: () => went.push("reload"),
     },
     document: {
+      createElement: (tag: string) => ({ tag }),
       documentElement: {
-        replaceChildren: (text: string) => screen.push(text),
+        replaceChildren: (...children: unknown[]) => screen.push(children),
       },
     },
     addEventListener: (type: string, listener: (typeof listeners)[string]) =>
@@ -298,6 +301,7 @@ const load = async (
     filters,
     went,
     isGone: () => screen.length > 0,
+    onScreen: () => screen.at(-1),
     has: async (name) => (await storage.getItem(name))?.state,
     add: (item) =>
       cart.setState((all) => ({ ...all, items: [...all.items, item] })),
@@ -538,6 +542,16 @@ it("removes all, though somebody logs in in another tab while the server ends th
   await settle();
   expect(left()).toEqual([]);
   expect([...one.went]).toEqual(["/login", "reload"]);
+});
+
+// jsdom never asks before a page is left, so this only says what the browser needs for it.
+it("leaves an empty body that isn't shown, without which a browser doesn't ask to leave", async () => {
+  const page = await load("ada");
+  await page.onLogin();
+  expect(page.onScreen()).toEqual([
+    expect.any(String),
+    { tag: "body", style: "display:none" },
+  ]);
 });
 
 it("lets go at once at a login elsewhere, though the server hasn't answered its own logout yet", async () => {

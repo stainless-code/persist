@@ -56,8 +56,10 @@ async function saveAll() {
 function letGo() {
   isOld = true;
   for (const store of saved) store.destroy();
-  // The `body` goes, too. Otherwise the old page could still put a dialog into it.
-  document.documentElement.replaceChildren("One moment, or reload the page.");
+  // A new `body` that stays hidden takes what the old page still puts in, such as a dialog.
+  // Without any `body`, the browser doesn't ask "leave this page?".
+  const hidden = Object.assign(document.createElement("body"), { style: "display:none" });
+  document.documentElement.replaceChildren("One moment, or reload the page.", hidden);
 }
 
 /** A logout that is still at work. */
@@ -163,7 +165,7 @@ Whoever logs in next gets this cart, also if somebody else has filled it. If you
 
 - **A session that ends by itself** clears nothing. If nothing should stay, call `logout()` when your server says so.
 - **A logout that the server answers late** can sign out whoever has logged in meanwhile. Not if that answer leaves the cookie alone.
-- **A browser closed during a logout** can leave the user's entries on the device, under their name. Their next logout removes them.
+- **A browser closed, or a page reloaded, during a logout** can leave the user's entries on the device, under their name. Their next logout removes them.
 - **A busy or sleeping tab** hears the message later, and keeps the page on its screen until then. If it saves something before that, it brings back its own entry, under the name of the user who has logged out.
 - **The `sessionStorage` of other tabs** isn't cleared. It has the user's name too.
 - **Two apps on one address** would share `app:user` and `app:cart:guest`. Give each a prefix of its own.
