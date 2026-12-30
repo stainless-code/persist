@@ -28,7 +28,7 @@ Persist never swaps the storage you have chosen for another one. If the browser 
 ```ts
 persistStore(store, {
   name: "app:prefs",
-  ...(isNative && { storage: createMmkvStorage() }),
+  ...(isNative && { storage: createMmkvStorage({ id: "app-prefs" }) }),
 });
 ```
 

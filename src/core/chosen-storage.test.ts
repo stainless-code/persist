@@ -145,12 +145,11 @@ describe("a storage that was chosen", () => {
             return () => {};
           },
         },
-        {
+        Object.assign(options, {
           name: "form",
-          fields: ["text"],
-          onError: (error) => heard.push((error as Error).message),
-          ...options,
-        },
+          fields: ["text"] as const,
+          onError: (error: unknown) => heard.push((error as Error).message),
+        }),
       );
       listener();
       await wait();
@@ -160,9 +159,16 @@ describe("a storage that was chosen", () => {
       api.destroy();
       return { heard, isSaved, isInLocal: local.getItem("form") !== null };
     };
-    const chosen = await open({ storage: undefined });
-    expect([chosen.isInLocal, chosen.isSaved]).toEqual([false, false]);
-    expect(chosen.heard).toHaveLength(1);
+    class Options {
+      get storage() {
+        return undefined;
+      }
+    }
+    for (const options of [{ storage: undefined }, new Options()]) {
+      const chosen = await open(options);
+      expect([chosen.isInLocal, chosen.isSaved]).toEqual([false, false]);
+      expect(chosen.heard).toHaveLength(1);
+    }
     expect(await open({})).toEqual({
       heard: [],
       isSaved: true,

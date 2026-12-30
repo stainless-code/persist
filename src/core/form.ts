@@ -106,14 +106,16 @@ export function persistFormSource<
   TField extends keyof TValues & string,
 >(
   form: FormSource<TValues>,
-  { fields, ...options }: PersistFormOptions<TValues, TField>,
+  allOptions: PersistFormOptions<TValues, TField>,
 ): PersistApi<Pick<TValues, TField>> {
   type Draft = Pick<TValues, TField>;
+  const { fields, ...options } = allOptions;
+  // Asked of `allOptions`, as the copy leaves out what an object has from its class.
+  const isChosen = "storage" in allOptions;
   // Known here too, as the draft of a form that was closed while it was sent goes later.
-  const storage =
-    "storage" in options
-      ? options.storage
-      : createJSONStorage<any>(() => localStorage);
+  const storage = isChosen
+    ? allOptions.storage
+    : createJSONStorage<any>(() => localStorage);
   const pick = (values: Partial<TValues>): Draft =>
     copy(
       Object.fromEntries(fields.map((field) => [field, values[field]])),
@@ -315,7 +317,7 @@ export function persistFormSource<
     },
     {
       ...options,
-      ...(storage && { storage }),
+      ...((isChosen || storage) && { storage }),
       crossTab: false,
       // JSON has no `undefined`, and a cleared field would come back with its default.
       partialize: (values) =>

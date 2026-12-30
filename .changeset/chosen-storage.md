@@ -10,12 +10,12 @@
 // before
 persistStore(store, {
   name,
-  storage: isNative ? createMmkvStorage() : undefined,
+  storage: isNative ? createMmkvStorage({ id: "app-prefs" }) : undefined,
 });
 // after
 persistStore(store, {
   name,
-  ...(isNative && { storage: createMmkvStorage() }),
+  ...(isNative && { storage: createMmkvStorage({ id: "app-prefs" }) }),
 });
 ```
 
