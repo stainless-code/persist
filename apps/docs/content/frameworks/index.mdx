@@ -56,4 +56,15 @@ You don't have to hold back changes yourself. Persist writes nothing until the s
 
 ## On the server
 
-There is no storage on a server, so the signal is `true` there and the server renders your defaults. In the browser it is `false` until the storage has answered. If the server should know a setting, such as the theme, [keep it in a cookie](/guides/server). For a page that is built in advance, [read the theme in the head](/guides/theme-without-flash).
+There is nothing to wait for on a server, so `useHydrated` says `true` there and the server renders your defaults. In the browser it is `false` until the storage has answered. If the server should know a setting, such as the theme, [keep it in a cookie](/guides/server). For a page that is built in advance, [read the theme in the head](/guides/theme-without-flash).
+
+When the browser takes over a page from a server, both have to draw the same at first:
+
+| Framework | On the server | First in the browser |
+| --- | --- | --- |
+| React, Vue, Solid, Angular, Lit | `true` | `true`, and then the real value |
+| Svelte | `true` | The real value. Svelte draws an `{#if}` anew that is different, without a warning |
+| Preact | `true` without a storage, otherwise what the store says | The real value, see [Preact](/frameworks/preact#with-a-server) |
+| Alpine | Doesn’t run there | The real value |
+
+Call it in a component, as on the page of your framework. Only there can it tell that a page comes from a server.

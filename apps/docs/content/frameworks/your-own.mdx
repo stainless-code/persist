@@ -21,7 +21,8 @@ import { createSubscriber } from "svelte/reactivity";
 import type { HydrationSignal } from "{{pkg}}";
 
 export function hydratedRune(signal: HydrationSignal | null) {
-  if (!signal) return { get current() { return true; } };
+  if (!signal || typeof document === "undefined")
+    return { get current() { return true; } };
   const subscribe = createSubscriber((update) => signal.subscribeHydrated(update));
   return {
     get current() {
@@ -35,7 +36,7 @@ export function hydratedRune(signal: HydrationSignal | null) {
 Yours has to do four things:
 
 1. **Ask after you subscribe.** The listener isn't called at the start and gets no value. Call `isHydrated()` then, and again each time it is called.
-2. **Say `true` on the server.** There is no storage to wait for.
+2. **Say `true` on the server**, also when the store there has a storage. There is nothing to wait for. If your framework takes over the page in the browser and wants the same there at first, say `true` for that first render too, and then ask `isHydrated()`.
 3. **Say `true` for `null`.** It means that nothing is saved.
 4. **Stop listening** when the component goes away.
 

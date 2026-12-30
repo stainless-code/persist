@@ -8,7 +8,8 @@ import type { HydrationSignal } from "../../core/hydration";
  * Mount a `HydrationSignal` into a Svelte `readable` store. Auto-subscribe
  * with `$hydratedStore`. Null/undefined signal → a store that stays `true`;
  * the subscription is tied to the store's subscriber lifecycle (start on first
- * subscriber, unsubscribe on the last). Yields `true` on the server.
+ * subscriber, unsubscribe on the last). Yields `true` on the server. In
+ * the browser, it has the real value from the start.
  *
  * @example
  * ```ts
@@ -19,7 +20,8 @@ import type { HydrationSignal } from "../../core/hydration";
 export function hydratedStore(
   signal: HydrationSignal | null | undefined,
 ): Readable<boolean> {
-  if (!signal) return readable(true);
+  // There is nothing to wait for on a server.
+  if (!signal || typeof document === "undefined") return readable(true);
   return readable(signal.isHydrated(), (set) => {
     const unsubscribe = signal.subscribeHydrated(() => {
       set(signal.isHydrated());

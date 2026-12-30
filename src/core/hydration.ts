@@ -7,7 +7,7 @@
  * Reactive hydration signal — the framework-agnostic subscribe target an
  * adapter mounts into its external-store mechanism (React
  * `useSyncExternalStore` via `useHydrated`, Svelte `createSubscriber` /
- * readable stores, Solid `from`, Vue `shallowRef` + watch). Non-generic:
+ * readable stores, Solid `createSignal`, Vue `shallowRef` + watch). Non-generic:
  * state reads stay on the store (`useSelector`); the signal only exposes
  * hydration.
  *

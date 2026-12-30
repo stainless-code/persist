@@ -24,3 +24,18 @@ export function CartPanel() {
 `useHydrated` only says whether the state is in. You read the state from the store, as always. [Do I have to wait at all?](/frameworks#do-i-have-to-wait)
 
 You need Preact 10.19 or newer. The hook works like the one for [React](/frameworks/react), so [several stores](/frameworks/react#several-stores) and [a store in one component](/frameworks/react#a-store-that-belongs-to-one-component) are the same here.
+
+## With a server
+
+Preact has no way for a hook to say something else on the server, or to tell that the browser takes over a page from there. So `hydrated` is what the store says in both places. Without a storage on the server, that is `true` there and `false` in the browser at first.
+
+Preact corrects such a difference inside of an element. It doesn't directly in the root that you give to `hydrate`: there, the page from the server stays next to the placeholder. So put an element around it:
+
+```tsx
+hydrate(
+  <main>
+    <CartPanel />
+  </main>,
+  document.body,
+);
+```

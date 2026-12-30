@@ -3,7 +3,10 @@ import { describe, expect, it } from "bun:test";
 import { get } from "svelte/store";
 
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
+import { inBrowser } from "../../testing/in-browser";
 import { hydratedStore } from "./svelte-store";
+
+inBrowser();
 
 function createFakeSignal() {
   let hydrated = false;
