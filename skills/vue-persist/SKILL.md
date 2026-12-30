@@ -45,7 +45,7 @@ const hydrated = useHydrated(prefsHydration);
 
 - **Calling outside setup / scope** — leak or no teardown.
 - **Treating the ref as store state.**
-- **SSR / null signal.** Null stays `true`; there is no separate server snapshot (unlike React `getServerSnapshot`).
+- **SSR / null signal.** Both are `true`. With `createSSRApp`, the first render in the browser is `true` as well, then the real value.
 
 ## API surface
 

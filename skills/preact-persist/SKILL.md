@@ -15,7 +15,7 @@ sources:
 
 # Preact hydration gate
 
-`@stainless-code/persist/frameworks/preact` mirrors the React adapter via `preact/compat` `useSyncExternalStore` (SSR snapshot always `true`). Not a state source — pair with a `./sources/*` adapter.
+`@stainless-code/persist/frameworks/preact` mirrors the React adapter via `preact/compat` `useSyncExternalStore` (but Preact has no SSR snapshot: on a server, `hydrated` is `true` without a storage, otherwise what the store says). Not a state source — pair with a `./sources/*` adapter.
 
 ## Install
 

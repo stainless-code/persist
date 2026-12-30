@@ -10,5 +10,11 @@
     "package": "domutils",
     "reason": "Only builds the website, through epub-gen-memory and svgo in Blume. The fix is in domutils 4, which they don't accept.",
     "expires": "2027-03-02"
+  },
+  {
+    "id": "GHSA-wp8c-jm64-5g84",
+    "package": "parse5",
+    "reason": "Only a test of the Lit adapter, through @lit-labs/ssr, which reads templates of our own there. The fix is in parse5 8, which it doesn't accept.",
+    "expires": "2027-03-02"
   }
 ]

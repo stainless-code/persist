@@ -15,7 +15,11 @@
     }
   },
   "ignore": [".codemap/**"],
-  "ignoreDependencies": ["@stainless-code/codemap", "solid-js-2"],
+  "ignoreDependencies": [
+    "@solidjs/web",
+    "@stainless-code/codemap",
+    "solid-js-2"
+  ],
   "ignoreBinaries": ["dedupe"],
   "ignoreWorkspaces": ["apps/*"]
 }
