@@ -2353,9 +2353,10 @@ export function persistSource<TState, TPersistedState = TState>(
 
       const loaded = live ? readKnown(live) : undefined;
       // Another tab may save what this one knows already, such as the state that both have
-      // started with. That is no news, and a change that waits here stays.
+      // started with. A change that waits here then stays, and is saved after this load.
       const isNews =
         !isFromTab ||
+        !writeAfterLoad ||
         resolved.migrated ||
         !live ||
         !known ||
@@ -2368,15 +2369,8 @@ export function persistSource<TState, TPersistedState = TState>(
             : resolved.state,
         );
       if (resolved.migrated) known = undefined;
-      else if (!isNews) {
-        known = loaded;
-        // A change from before the first load, with `skipHydration`, waits nowhere yet.
-        // Later, only a change saves, or it would replace a newer one of the other tab.
-        writeAfterLoad ||=
-          !hasEnded &&
-          !!loaded &&
-          formOfState(getPersistedSlice, loaded) !== loaded.form;
-      } else if (live && resolved.state !== undefined) knowLoaded(loaded);
+      else if (!isNews) known = loaded;
+      else if (live && resolved.state !== undefined) knowLoaded(loaded);
       // Otherwise there was nothing to use, and what was known before is still right.
 
       if (resolved.migrated) {

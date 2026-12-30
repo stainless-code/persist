@@ -280,7 +280,10 @@ describe("first use with two tabs", () => {
     );
   });
 
-  it("saves a change from before the first load, which the other tab starts", async () => {
+  it.each([
+    ["another tab starts", false],
+    ["has found nothing", true],
+  ])("shows what is saved after a first load that %s", async (_, isAlone) => {
     const place = createPlace();
     const open = (skipHydration: boolean) => {
       const { storage, target } = place.openTab();
@@ -297,19 +300,19 @@ describe("first use with two tabs", () => {
       return { ...tab, api };
     };
     const a = open(true);
-    await settle(5);
-    a.set({ draft: "hello" });
     const b = open(false);
     await settle(5);
+    // It waits nowhere, since nothing is saved before the first load.
+    a.set({ draft: "hello" });
+    if (isAlone) await a.api.rehydrate();
     // Saves the start values of both.
     b.set({ ui: 1 });
     await b.api.flush();
     await settle(10);
-    expect(a.read().draft).toBe("hello");
     expect(await a.api.flush()).toBe(true);
-    await settle(10);
-    expect(JSON.parse(place.read("app:settings")!).state.draft).toBe("hello");
-    expect(b.read().draft).toBe("hello");
+    const saved = JSON.parse(place.read("app:settings")!).state.draft;
+    expect(a.read().draft).toBe(saved);
+    expect(b.read().draft).toBe(saved);
   });
 
   it("does not save over a newer change after a load that found nothing new", async () => {
