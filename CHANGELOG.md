@@ -1,5 +1,11 @@
 # @stainless-code/persist
 
+## 0.9.1
+
+### Patch Changes
+
+- [#148](https://github.com/stainless-code/persist/pull/148) [`8cff82d`](https://github.com/stainless-code/persist/commit/8cff82df9cb432a81e718e6b41ee4e21a0ee64d7) Thanks [@mbogdanov](https://github.com/mbogdanov), [@SutuSebastian](https://github.com/SutuSebastian)! - With `crossTab`, a change that waits for `throttleMs` stays when another tab only saves what this one knows already, such as the defaults of a part that nobody has changed. Until now, it was replaced by that.
+
 ## 0.9.0
 
 ### Minor Changes
