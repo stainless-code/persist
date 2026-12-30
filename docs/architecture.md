@@ -157,6 +157,16 @@ Two runners, split by what they need:
 
 The split is structural — `tests-dom/` is a top-level directory outside `bun test ./src`'s scan, so the two runners never pick up the same file. `check` runs both in parallel; CI runs them as separate jobs (`Test`, `Test (DOM)`) gated by the single `CI complete` job. The bun suite's `src/adapters/frameworks/react.test.ts` header documents which contracts it pins and which it deliberately leaves to the vitest suite.
 
+### The laws
+
+A test shows one case that somebody thought of. `src/core/laws.test.ts` states what Persist promises for every case, and checks it with 5000 histories of an app that changes, clears, loads, lets go and comes back, on slow and failing storages and in two tabs. `src/testing/device.ts` plays them: no answer, timer or message moves until the history says so.
+
+- **When it fails**, it names the law, the sentence in the docs that promises it, the shortest history, and a command that plays only this one and prints all that happens. Then either the code is wrong, or the law is: change the docs first in that case, since a test compares the words.
+- **What is broken and known** is in `KNOWN`, by issue. A fix has to take its line out, or a test fails.
+- **CI plays the same histories each time.** After a change in the core, play 100,000 new ones: `bun run test:laws` (about 15 seconds).
+
+It leaves out what the docs leave open: two tabs that change at the same moment, a change while a store loads that `destroy()` ends, and what one tab still has on its way when another one clears.
+
 ## Reference
 
 - Public docs — [https://stainless-code.com/persist](https://stainless-code.com/persist) (`apps/docs`).

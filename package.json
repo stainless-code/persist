@@ -217,6 +217,7 @@
     "test": "bun test --isolate ./src ./packages/devtools/src scripts/upgrade-packages scripts/check-audit",
     "test:coverage": "bun test ./src --coverage --coverage-threshold=0.90 && bun test --isolate ./packages/devtools/src",
     "test:dom": "vitest run",
+    "test:laws": "LAWS_RUNS=100000 bun test src/core/laws.test.ts",
     "typecheck": "tsgo --noEmit && bun run --filter '@stainless-code/persist-devtools' typecheck",
     "upgrade-packages:evidence": "bun run scripts/upgrade-packages/evidence.ts",
     "version": "changeset version && bun scripts/sync-skill-versions.ts && bun install --lockfile-only && bun run format CHANGELOG.md packages/devtools/CHANGELOG.md"
@@ -245,6 +246,7 @@
     "alpinejs": "3.15.12",
     "expo-secure-store": "57.0.0",
     "fake-indexeddb": "6.2.9",
+    "fast-check": "4.11.1",
     "husky": "9.1.7",
     "idb-keyval": "6.2.6",
     "jotai": "2.20.1",
