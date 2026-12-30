@@ -42,7 +42,7 @@ Peer: `svelte` `>=3.0.0`.
 
 ## Contracts
 
-Null/undefined → `readable(true)`. SSR: hydrated `true`.
+Null/undefined → `readable(true)`. SSR: `true`; the browser has the real value from the start.
 
 ## Common mistakes
 

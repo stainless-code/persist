@@ -47,7 +47,7 @@ export class PrefsComponent {
 
 - **Calling outside injection context.**
 - **Treating the signal as store state.**
-- **SSR / null signal** — both surface as hydrated `true`.
+- **SSR / null signal** — both surface as hydrated `true`. With `provideClientHydration`, the first render in the browser is `true` as well, then the real value.
 
 ## API surface
 

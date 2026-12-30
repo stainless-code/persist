@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 
 import { itImportsOnlyFromCore } from "../../testing/assert-core-only-imports";
+import { inBrowser } from "../../testing/in-browser";
 import { hydratedRune } from "./svelte";
+
+inBrowser();
 
 function createFakeSignal() {
   let hydrated = false;

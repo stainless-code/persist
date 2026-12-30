@@ -37,7 +37,7 @@ const hydrated = useHydrated(prefsHydration); // in a component, or another plac
 
 ## Contracts
 
-Null/undefined signal → hydrated `true`. SSR policy: treat as hydrated `true`.
+Null/undefined signal → hydrated `true`. In a component, also `true` on the server, and in the browser while Solid takes over a page from there; then the real value.
 
 ## Common mistakes
 
