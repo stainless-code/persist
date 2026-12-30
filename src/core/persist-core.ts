@@ -110,7 +110,8 @@ export interface CreateStorageOptions {
   /**
    * Remove the storage key when `codec.decode` throws (corrupt-payload
    * self-heal). {@link PersistDecodeRethrowError} is never treated as corrupt.
-   * When off, a corrupt payload hydrates to nothing and stays in storage.
+   * When off, a corrupt payload hydrates to nothing, stays in storage, and is
+   * reported to `onError` (phase `"hydrate"`).
    * @default false
    */
   clearCorruptOnFailure?: boolean;
@@ -206,8 +207,10 @@ export interface PersistOptions<TState, TPersistedState = TState> {
    * routed here instead of `console.*`. The `console.error` / `console.warn`
    * fallback is dev-only (`process.env.NODE_ENV !== "production"`, a
    * bundler-replaceable check so prod tree-shakes it): prod without a sink is
-   * silent by design — wire `onError` for production observability. Errors
-   * never propagate into the caller's `setState` regardless.
+   * silent by design — wire `onError` for production observability. A saved
+   * entry that the codec or a schema rejects also goes here, with phase
+   * `"hydrate"`; `peek` never reports it. Errors never propagate into the
+   * caller's `setState` regardless.
    */
   onError?: (
     error: unknown,
@@ -703,7 +706,50 @@ export function passText<T extends object>(from: object, other: T): T {
   if (text !== undefined) textOf.set(other, text);
   const encode = encodeOf.get(from);
   if (encode) encodeOf.set(other, encode);
+  storageLinks.set(other, from);
   return other;
+}
+
+/**
+ * A wrapper made by {@link passText} keeps the storage it wraps, so a decode
+ * failure noted on the inner storage still reaches the store's `onError`.
+ */
+const storageLinks = new WeakMap<object, object>();
+
+/** Decode failures that `getItem` swallowed, waiting for the next load to tell. */
+const decodeFailures = new WeakMap<object, Map<string, unknown>>();
+
+/**
+ * Remember why `getItem` of `storage` returned `null` for `name` — the next
+ * hydrate reports it to `onError` with phase `"hydrate"`. `peek` never notes
+ * one, so another tab or the panel looking at the entry reports nothing.
+ */
+export function noteDecodeFailure(
+  storage: object,
+  name: string,
+  error: unknown,
+): void {
+  let byName = decodeFailures.get(storage);
+  if (!byName) {
+    byName = new Map();
+    decodeFailures.set(storage, byName);
+  }
+  byName.set(name, error);
+}
+
+/** Take the failure {@link noteDecodeFailure} kept, through any wrapper. */
+export function takeDecodeFailure(storage: object, name: string): unknown {
+  let current: object | undefined = storage;
+  while (current) {
+    const byName = decodeFailures.get(current);
+    if (byName?.has(name)) {
+      const error = byName.get(name);
+      byName.delete(name);
+      return error;
+    }
+    current = storageLinks.get(current);
+  }
+  return undefined;
 }
 
 /**
@@ -772,6 +818,7 @@ export function createStorage<S, TRaw = string>(
     } catch (error) {
       // Wrong-lane / programmer decode errors must surface — not clearCorrupt.
       if (error instanceof PersistDecodeRethrowError) throw error;
+      noteDecodeFailure(made, name, error);
       if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
         // Best-effort cleanup; an async backend's rejected removeItem must not
         // become an unhandled rejection outside every containment path.
@@ -2031,6 +2078,8 @@ export function persistSource<TState, TPersistedState = TState>(
       }
       const stored = await storage!.getItem(name);
       if (currentVersion !== hydrationVersion) return;
+      const decodeFailure = takeDecodeFailure(storage!, name);
+      if (decodeFailure !== undefined) reportError(decodeFailure, "hydrate");
       if (isReload && start === era && isNewer(stored)) {
         becomeOutdated();
         settleHydration();

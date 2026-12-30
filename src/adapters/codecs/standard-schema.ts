@@ -11,6 +11,7 @@ import type {
 import {
   createStorage,
   jsonCodec,
+  noteDecodeFailure,
   passText,
   PersistDecodeRethrowError,
 } from "../../core/persist-core";
@@ -186,6 +187,7 @@ export function withStandardSchema<S>(
       // Wrong lane (async ~standard on sync wrap) is a programmer error — never
       // treat as corrupt / clearCorrupt (would delete valid keys).
       if (isAsyncValidateSyncLaneError(error)) throw error;
+      noteDecodeFailure(wrapped, name, error);
       if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
         // Best-effort cleanup; async removeItem must not leak unhandled rejection.
         try {
@@ -199,7 +201,7 @@ export function withStandardSchema<S>(
     }
   };
 
-  return passText(storage, {
+  const wrapped: PersistStorage<S> = passText(storage, {
     getItem(name) {
       const value = storage.getItem(name) ?? null;
       if (value instanceof Promise) {
@@ -217,6 +219,7 @@ export function withStandardSchema<S>(
     ...passPeek(storage),
     raw: storage.raw,
   });
+  return wrapped;
 }
 
 /**
@@ -241,14 +244,15 @@ export function withStandardSchemaAsync<S>(
   schema: StandardSchemaV1<unknown, S>,
   options?: StandardSchemaStorageOptions,
 ): PersistStorage<S> {
-  return passText(storage, {
+  const wrapped: PersistStorage<S> = passText(storage, {
     async getItem(name) {
       const value = (await storage.getItem(name)) ?? null;
       if (value === null) return null;
       try {
         const state = await validateAsync(schema, value.state);
         return passText(value, { ...value, state });
-      } catch {
+      } catch (error) {
+        noteDecodeFailure(wrapped, name, error);
         if (options?.clearCorruptOnFailure && !areDevtoolsLooking()) {
           try {
             await storage.removeItem(name);
@@ -269,6 +273,7 @@ export function withStandardSchemaAsync<S>(
     ...passPeek(storage),
     raw: storage.raw,
   });
+  return wrapped;
 }
 
 /**
