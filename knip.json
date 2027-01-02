@@ -5,6 +5,7 @@
       "entry": [
         "scripts/*.ts",
         "scripts/upgrade-packages/*.ts",
+        "src/**/*.tear.ts",
         "src/**/*.test.ts",
         "tests-dom/*.test.tsx"
       ]

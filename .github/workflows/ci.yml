@@ -123,6 +123,28 @@ jobs:
       - name: Run React reactivity tests (vitest + jsdom)
         run: bun run test:dom
 
+  test-mbt:
+    name: 🧪 Test (MBT)
+    needs: skip-ci
+    if: needs['skip-ci'].outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "24"
+
+      - name: Run model-based tests
+        run: bun run test:mbt
+
   build:
     name: 🧰 Build
     needs: skip-ci
@@ -272,6 +294,7 @@ jobs:
         typecheck,
         test,
         test-dom,
+        test-mbt,
         build,
         check-pack,
         size,
@@ -290,6 +313,7 @@ jobs:
             needs.typecheck.result != 'success' ||
             needs.test.result != 'success' ||
             needs['test-dom'].result != 'success' ||
+            needs['test-mbt'].result != 'success' ||
             needs.build.result != 'success' ||
             needs['check-pack'].result != 'success' ||
             needs.size.result != 'success' ||
